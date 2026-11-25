@@ -157,38 +157,32 @@ export function useNotchSettings({
 	);
 
 	const toggleNotificationsSetting = useCallback(() => {
-		setNotificationsEnabled((prev) => {
-			const next = !prev;
-			localStorage.setItem("zenith-notifications-enabled", String(next));
-			invoke("save_setting", { key: "zenith-notifications-enabled", value: String(next) }).catch(
-				console.error
-			);
-			return next;
-		});
-	}, []);
+		const next = !notificationsEnabled;
+		setNotificationsEnabled(next);
+		localStorage.setItem("zenith-notifications-enabled", String(next));
+		invoke("save_setting", { key: "zenith-notifications-enabled", value: String(next) }).catch(
+			console.error
+		);
+	}, [notificationsEnabled]);
 
 	const toggleNotificationsSilentSetting = useCallback(() => {
-		setNotificationsSilent((prev) => {
-			const next = !prev;
-			localStorage.setItem("zenith-notifications-silent", String(next));
-			invoke("save_setting", { key: "zenith-notifications-silent", value: String(next) }).catch(
-				console.error
-			);
-			return next;
-		});
-	}, []);
+		const next = !notificationsSilent;
+		setNotificationsSilent(next);
+		localStorage.setItem("zenith-notifications-silent", String(next));
+		invoke("save_setting", { key: "zenith-notifications-silent", value: String(next) }).catch(
+			console.error
+		);
+	}, [notificationsSilent]);
 
 	const toggleNotificationsNotchSetting = useCallback(() => {
-		setNotificationsNotchEnabled((prev) => {
-			const next = !prev;
-			localStorage.setItem("zenith-notifications-notch-enabled", String(next));
-			invoke("save_setting", {
-				key: "zenith-notifications-notch-enabled",
-				value: String(next)
-			}).catch(console.error);
-			return next;
-		});
-	}, []);
+		const next = !notificationsNotchEnabled;
+		setNotificationsNotchEnabled(next);
+		localStorage.setItem("zenith-notifications-notch-enabled", String(next));
+		invoke("save_setting", {
+			key: "zenith-notifications-notch-enabled",
+			value: String(next)
+		}).catch(console.error);
+	}, [notificationsNotchEnabled]);
 
 	const [settingsTimerSoundEnabled, setSettingsTimerSoundEnabled] = useState(
 		() => localStorage.getItem("zenith-timer-sound-enabled") !== "false"

@@ -361,9 +361,10 @@ function App() {
 
 									<AnimatePresence mode="wait">
 										{!showAthanBanner && (isOpen && isMusicMode && !isCalendarMode ? (
-											<NotchMediaPanel mediaLayout={settings.mediaLayout} media={media} volume={telemetry.displayVolume} onVolumeChange={telemetry.handleVolumeChange} onLayoutChange={settings.updateMediaLayout} />
+											<NotchMediaPanel key="expanded-music" mediaLayout={settings.mediaLayout} media={media} volume={telemetry.displayVolume} onVolumeChange={telemetry.handleVolumeChange} onLayoutChange={settings.updateMediaLayout} />
 										) : (
 											<NotchStatusBar
+												key="standard-view-group"
 												notchRef={region.notchRef} scale={settings.scale} isOpen={isOpen} isHovered={visibility.isHovered}
 												notchMode={settings.notchMode} notchPanelMode={notchPanelMode}
 												settings={settings} telemetry={telemetry} weather={weather} media={media} timer={timer}
@@ -392,6 +393,7 @@ function App() {
 									<AnimatePresence>
 										{!showAthanBanner && notchPanelMode === "command-center" && (
 											<NotchCommandCenter
+												key="command-center-view"
 												settings={settings} telemetry={telemetry} dndActive={dndActive}
 												onToggleDnd={() => setDndActive((prev) => !prev)} onOpenPanel={setNotchPanelMode}
 												onOpenSystemTray={openSystemTray} onOpenSettingsWindow={openSettingsWindow}
@@ -401,6 +403,7 @@ function App() {
 									<AnimatePresence>
 										{!showAthanBanner && notchPanelMode === "translator" && toasts.notchTranslation && (
 											<NotchTranslatorToast
+												key="translator-notch-view"
 												notchTranslation={toasts.notchTranslation} copied={toasts.notchTranslationCopied}
 												isPaused={visibility.isHovered || visibility.isNotchHovered}
 												onDismiss={toasts.dismissNotchTranslation} onCopied={toasts.markNotchTranslationCopied}
@@ -409,11 +412,11 @@ function App() {
 									</AnimatePresence>
 									<AnimatePresence>
 										{!showAthanBanner && notchPanelMode === "converter" && toasts.notchConverterToast && (
-											<NotchConverterToast toast={toasts.notchConverterToast} isPaused={visibility.isHovered || visibility.isNotchHovered} onDismiss={toasts.dismissNotchConverterToast} />
+											<NotchConverterToast key="converter-notch-view" toast={toasts.notchConverterToast} isPaused={visibility.isHovered || visibility.isNotchHovered} onDismiss={toasts.dismissNotchConverterToast} />
 										)}
 									</AnimatePresence>
 									<AnimatePresence>
-										{!showAthanBanner && settings.settingsCalendarEnabled && isCalendarMode && <NotchCalendarPanel timer={timer} />}
+										{!showAthanBanner && settings.settingsCalendarEnabled && isCalendarMode && <NotchCalendarPanel key="calendar-timer-view" timer={timer} />}
 									</AnimatePresence>
 									<NotchPanelSlot show={settings.settingsPrayerEnabled && notchPanelMode === "prayer" && !showAthanBanner} slotKey="prayer-view" className="prayer-content-wrapper" stopClick>
 										<PrayerTimesPanel timeFormat24h={settings.timeFormat24h} prayerData={prayerTimes} />
@@ -425,7 +428,7 @@ function App() {
 										<AiChatNotchPanel config={settings.aiChatConfig} pendingDropPaths={shelf.pendingAiDropPaths} onConsumePendingDrop={shelf.consumePendingAiDrop} isDragHovering={shelf.isDragHovering} onPinChange={visibility.setNotchPinned} />
 									</NotchPanelSlot>
 									<AnimatePresence>
-										{!showAthanBanner && notchPanelMode === "shelf" && <NotchShelfPanel shelf={shelf} />}
+										{!showAthanBanner && notchPanelMode === "shelf" && <NotchShelfPanel key="shelf-view" shelf={shelf} />}
 									</AnimatePresence>
 								</motion.div>
 							)}
