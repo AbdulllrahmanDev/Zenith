@@ -714,14 +714,55 @@ function App() {
 		const win = getCurrentWebviewWindow();
 		const label = win.label;
 		setWindowLabel(label);
-		if (label && label !== "main") {
-			const syncVisible = () => {
-				win.isVisible().then(setIsNativeVisible).catch(() => {});
-			};
-			syncVisible();
-			window.addEventListener("resize", syncVisible);
-			return () => window.removeEventListener("resize", syncVisible);
-		}
+		if (!label || label === "main") return;
+
+		let disposed = false;
+		const unlisteners: Array<() => void> = [];
+		const syncVisible = () => {
+			if (disposed) return;
+			win.isVisible()
+				.then((visible) => {
+					if (!disposed) setIsNativeVisible(visible);
+				})
+				.catch(() => {});
+		};
+		const track = (promise: Promise<() => void>) => {
+			promise
+				.then((fn) => {
+					if (disposed) fn();
+					else unlisteners.push(fn);
+				})
+				.catch(() => {});
+		};
+
+		syncVisible();
+		window.addEventListener("resize", syncVisible);
+		document.addEventListener("visibilitychange", syncVisible);
+		track(
+			listen<{ target?: string } | boolean>("notch-edge-hover", (event) => {
+				const payload = event.payload;
+				if (
+					typeof payload === "object" &&
+					payload !== null &&
+					payload.target &&
+					payload.target !== label
+				) {
+					return;
+				}
+				syncVisible();
+			})
+		);
+		track(listen("settings-changed", syncVisible));
+		track(listen("settings-external-changed", syncVisible));
+		const fallbackInterval = setInterval(syncVisible, 15000);
+
+		return () => {
+			disposed = true;
+			clearInterval(fallbackInterval);
+			window.removeEventListener("resize", syncVisible);
+			document.removeEventListener("visibilitychange", syncVisible);
+			for (const unlisten of unlisteners) unlisten();
+		};
 	}, []);
 
 	// Only the main notch schedules alerts and plays the athan; the other notches follow it.
