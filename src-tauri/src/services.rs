@@ -709,11 +709,14 @@ pub fn setup_thumbnail_capture(_app_handle: AppHandle) {
                             while fg_rx.try_recv().is_ok() {}
                             refresh_foreground_metadata();
                         }
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            refresh_foreground_metadata();
+                        }
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
             });
+        trigger_foreground_metadata_refresh();
     }
 
     let (thumb_tx, thumb_rx) = sync_channel::<()>(1);
@@ -1867,24 +1870,6 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     let is_start = is_start_class
                         && ((title == "Start" || title == "Search")
                             || is_start_menu_process(process_id));
-                    FOREGROUND_IS_START_MENU.store(is_start, Ordering::Relaxed);
-                    let in_blocked = if MOUSE_CFG_GAME_MODE_ENABLED.load(Ordering::Relaxed)
-                        && !MOUSE_CFG_GAME_MODE_SCOPE_ALL.load(Ordering::Relaxed)
-                        && MOUSE_CFG_HAS_BLOCKED_APPS.load(Ordering::Relaxed)
-                    {
-                        process_name_for_pid(process_id)
-                            .map(|exe| {
-                                let lower = exe.to_ascii_lowercase();
-                                MOUSE_CFG_BLOCKED_APPS
-                                    .read()
-                                    .map(|list| list.iter().any(|b| b == &lower))
-                                    .unwrap_or(false)
-                            })
-                            .unwrap_or(false)
-                    } else {
-                        false
-                    };
-                    FOREGROUND_IN_BLOCKED_APPS.store(in_blocked, Ordering::Relaxed);
                     let is_shell = class_str == "Shell_TrayWnd"
                         || class_str == "Shell_SecondaryTrayWnd"
                         || is_start;
