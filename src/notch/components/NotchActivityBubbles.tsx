@@ -259,13 +259,11 @@ export function NotchTranslatorToast({
 
 export interface NotchConverterToastProps {
 	toast: NotchConverterToastState;
-	isPaused: boolean;
 	onDismiss: () => void;
 }
 
 export function NotchConverterToast({
 	toast,
-	isPaused,
 	onDismiss
 }: NotchConverterToastProps) {
 	const { t, dir } = useI18n();
@@ -374,16 +372,6 @@ export function NotchConverterToast({
 						<X size={13} strokeWidth={2.2} />
 					</button>
 				</div>
-			</div>
-			<div className="converter-notch-progress">
-				<div
-					key={toast.id}
-					className="converter-notch-progress-fill"
-					style={{
-						animationDuration: "5s",
-						animationPlayState: isPaused ? "paused" : "running"
-					}}
-				/>
 			</div>
 		</motion.div>
 	);

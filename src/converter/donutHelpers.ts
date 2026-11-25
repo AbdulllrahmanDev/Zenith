@@ -143,8 +143,8 @@ export const PROGRESS_RING_RADIUS = 15;
 export const PROGRESS_RING_CIRCUMFERENCE = 2 * Math.PI * PROGRESS_RING_RADIUS;
 export const INSTALL_CARD_WIDTH = 320;
 export const INSTALL_CARD_HEIGHT_EST = 220;
-export const PROGRESS_PILL_WIDTH_EST = 276;
-export const PROGRESS_PILL_HEIGHT_EST = 64;
+export const PROGRESS_PILL_WIDTH_EST = 56;
+export const PROGRESS_PILL_HEIGHT_EST = 56;
 
 export function readZenithAccentHex(): { accent: string; isLight: boolean } {
 	if (typeof document === "undefined") {

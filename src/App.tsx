@@ -412,7 +412,7 @@ function App() {
 									</AnimatePresence>
 									<AnimatePresence>
 										{!showAthanBanner && notchPanelMode === "converter" && toasts.notchConverterToast && (
-											<NotchConverterToast key="converter-notch-view" toast={toasts.notchConverterToast} isPaused={visibility.isHovered || visibility.isNotchHovered} onDismiss={toasts.dismissNotchConverterToast} />
+											<NotchConverterToast key="converter-notch-view" toast={toasts.notchConverterToast} onDismiss={toasts.dismissNotchConverterToast} />
 										)}
 									</AnimatePresence>
 									<AnimatePresence>

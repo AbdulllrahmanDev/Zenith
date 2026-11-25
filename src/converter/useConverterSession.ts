@@ -1367,7 +1367,8 @@ export function useConverterSession({
 		releaseOverlayLock
 	]);
 
-	// Auto-dismiss Progress Ring after completion / error / cancellation (pauses while hovered).
+	// Auto-dismiss Progress Ring after completion / error / cancellation.
+	// Never stall the done checkmark circle on hover so it disappears right away.
 	useEffect(() => {
 		if (autoDismissTimerRef.current !== null) {
 			window.clearTimeout(autoDismissTimerRef.current);
@@ -1378,12 +1379,11 @@ export function useConverterSession({
 			jobState.status === "converting" ||
 			jobState.status === "checking" ||
 			jobState.status === "downloading" ||
-			ringHovered
+			(ringHovered && jobState.status !== "done")
 		) {
 			return;
 		}
-		const delay =
-			jobState.status === "done" ? 3400 : jobState.status === "cancelled" ? 1800 : 5200;
+		const delay = jobState.status === "done" ? 850 : 1200;
 		const finishedId = jobState.jobId;
 		autoDismissTimerRef.current = window.setTimeout(() => {
 			autoDismissTimerRef.current = null;

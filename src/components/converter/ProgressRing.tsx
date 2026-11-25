@@ -1,10 +1,9 @@
 import { useLayoutEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, Check, Download, FolderOpen, X } from "lucide-react";
+import { AlertCircle, Check, Download, X } from "lucide-react";
 import {
 	clampBoxPosition,
-	extractBaseName,
 	PROGRESS_PILL_HEIGHT_EST,
 	PROGRESS_PILL_WIDTH_EST,
 	PROGRESS_RING_CIRCUMFERENCE,
@@ -24,8 +23,6 @@ export interface ProgressRingProps {
 	reportProgressBounds: () => void;
 	onRegionInvalidate: () => void;
 	onRevealOutput: () => void;
-	onDismiss: () => void;
-	onCancelJob: () => void;
 }
 
 export function ProgressRing({
@@ -38,9 +35,7 @@ export function ProgressRing({
 	setRingHovered,
 	reportProgressBounds,
 	onRegionInvalidate,
-	onRevealOutput,
-	onDismiss,
-	onCancelJob
+	onRevealOutput
 }: ProgressRingProps) {
 	const { t } = useI18n();
 	const c = t.converter;
@@ -122,7 +117,9 @@ export function ProgressRing({
 								className="zn-conv-ring-arc"
 								strokeDasharray={PROGRESS_RING_CIRCUMFERENCE}
 								strokeDashoffset={
-									activeRingJob.status === "done"
+									activeRingJob.status === "done" ||
+									activeRingJob.status === "error" ||
+									activeRingJob.status === "cancelled"
 										? 0
 										: activeRingJob.status === "checking" ||
 											  ((activeRingJob.status === "converting" ||
@@ -143,11 +140,11 @@ export function ProgressRing({
 						</svg>
 						<div className="zn-conv-ring-center">
 							{activeRingJob.status === "done" ? (
-								<Check size={14} strokeWidth={2.5} />
+								<Check size={18} strokeWidth={2.7} />
 							) : activeRingJob.status === "error" ? (
-								<AlertCircle size={14} strokeWidth={2.3} />
+								<AlertCircle size={16} strokeWidth={2.3} />
 							) : activeRingJob.status === "cancelled" ? (
-								<X size={13} strokeWidth={2.3} />
+								<X size={15} strokeWidth={2.4} />
 							) : activeRingJob.status === "checking" ? (
 								"..."
 							) : activeRingJob.status === "downloading" &&
@@ -157,74 +154,6 @@ export function ProgressRing({
 								`${Math.round(activeRingJob.fraction * 100)}%`
 							)}
 						</div>
-					</div>
-
-					<div className="zn-conv-ring-body">
-						<div className="zn-conv-ring-title">
-							{activeRingJob.inputs.length === 1
-								? `${extractBaseName(activeRingJob.inputs[0])} → ${activeRingJob.option.label}`
-								: `${c.donut.fileCount(activeRingJob.inputs.length)} → ${activeRingJob.option.label}`}
-						</div>
-						<div className="zn-conv-ring-sub">
-							{activeRingJob.status === "checking"
-								? c.donut.checkingRuntime
-								: activeRingJob.status === "downloading"
-									? c.donut.downloadingAsset
-									: activeRingJob.status === "converting"
-										? c.donut.convertingTitle
-										: activeRingJob.status === "done"
-											? `✓ ${c.donut.doneTitle} · ${c.donut.doneOutputsCount(
-													Math.max(1, activeRingJob.outputs.length)
-												)}`
-											: activeRingJob.status === "cancelled"
-												? c.donut.cancelledTitle
-												: activeRingJob.error || c.donut.failedTitle}
-						</div>
-					</div>
-
-					<div className="zn-conv-ring-actions">
-						{activeRingJob.status === "done" && (
-							<button
-								type="button"
-								className="zn-conv-ring-btn"
-								onClick={(e) => {
-									e.stopPropagation();
-									onRevealOutput();
-								}}
-								title={c.donut.openFolder}
-								aria-label={c.donut.openFolder}
-							>
-								<FolderOpen size={12} />
-							</button>
-						)}
-						<button
-							type="button"
-							className="zn-conv-ring-btn"
-							onClick={(e) => {
-								e.stopPropagation();
-								if (activeRingJob.status === "checking") {
-									onDismiss();
-								} else {
-									onCancelJob();
-								}
-							}}
-							title={
-								activeRingJob.status === "converting" ||
-								activeRingJob.status === "checking" ||
-								activeRingJob.status === "downloading"
-									? c.donut.cancelJob
-									: c.donut.dismiss
-							}
-							aria-label={
-								activeRingJob.status === "converting" ||
-								activeRingJob.status === "checking" ||
-								activeRingJob.status === "downloading"
-									? c.donut.cancelJob
-									: c.donut.dismiss
-							}
-						>
-							<X size={12} />
-						</button>
 					</div>
 				</motion.div>
 			)}

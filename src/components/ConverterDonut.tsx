@@ -123,8 +123,6 @@ export function ConverterDonut({
 				reportProgressBounds={session.reportProgressBounds}
 				onRegionInvalidate={handleInvalidate}
 				onRevealOutput={session.handleRevealOutput}
-				onDismiss={session.dismissWheelOrInstall}
-				onCancelJob={session.handleCancelJob}
 			/>
 		</div>
 	);
