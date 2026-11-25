@@ -217,7 +217,11 @@ pub async fn init_dock(app: AppHandle, mode: String) {
         // 2. Register as appbar (fixed) or manually position (auto-hide)
         if mode == "fixed" {
             // register_dock_appbar calls show() internally too, and handles retries
-            register_dock_appbar(dock_win.clone());
+            let dock_for_appbar = dock_win.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                register_dock_appbar(dock_for_appbar);
+            })
+            .await;
         } else {
             // Auto-hide mode: position at bottom of screen.
             // Retry until primary_monitor() is available (can fail on autostart before shell).
@@ -343,26 +347,29 @@ pub async fn toggle_dock(app: AppHandle, enable: bool) {
             .unwrap_or_else(|| "smart".to_string());
         init_dock(app, saved_mode).await;
     } else {
-        disable_dock(&app);
+        let app_clone = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || disable_dock(&app_clone)).await;
     }
 }
 
 #[tauri::command]
 pub async fn sync_appbar(app: AppHandle) {
-    // Reconcile the notch AppBar against the configured mode so a stale
-    // registration cannot survive DPI/power events (issue #109).
-    crate::services::reconcile_main_appbar(&app);
-    if let Some(dock_win) = app.get_webview_window("dock") {
-        // Skip dock re-registration if dock is disabled in settings.
-        if dock_enabled() && DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-            register_dock_appbar(dock_win);
-        } else {
-            if let Ok(hwnd) = dock_win.hwnd() {
+    let app_clone = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        // Reconcile the notch AppBar against the configured mode so a stale
+        // registration cannot survive DPI/power events (issue #109).
+        crate::services::reconcile_main_appbar(&app_clone);
+        if let Some(dock_win) = app_clone.get_webview_window("dock") {
+            // Skip dock re-registration if dock is disabled in settings.
+            if dock_enabled() && DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+                register_dock_appbar(dock_win);
+            } else if let Ok(hwnd) = dock_win.hwnd() {
                 re_assert_topmost(hwnd);
             }
         }
-    }
-    sync_overlays(&app);
+        sync_overlays(&app_clone);
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -374,7 +381,11 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
     }
     if let Some(dock_win) = app.get_webview_window("dock") {
         if mode == "fixed" {
-            register_dock_appbar(dock_win.clone());
+            let dock_for_appbar = dock_win.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                register_dock_appbar(dock_for_appbar);
+            })
+            .await;
         } else {
             let _ = dock_win.show();
             if let Ok(hwnd) = dock_win.hwnd() {
@@ -484,7 +495,10 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
             if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                register_dock_appbar(dock_clone);
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    register_dock_appbar(dock_clone);
+                })
+                .await;
             }
         });
     }
@@ -495,11 +509,19 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.show();
         if mode == "fixed" {
-            crate::services::apply_main_appbar_mode(&app, true);
+            let app_clone = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::apply_main_appbar_mode(&app_clone, true);
+            })
+            .await;
         } else {
             // Locked helper so a concurrent display/power event cannot
             // interleave between the mode decision and the AppBar call.
-            crate::services::apply_main_appbar_mode(&app, false);
+            let app_clone = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::apply_main_appbar_mode(&app_clone, false);
+            })
+            .await;
 
             let main_clone = main_win.clone();
             tauri::async_runtime::spawn(async move {
@@ -2192,24 +2214,28 @@ pub async fn get_app_icon(
 }
 
 #[tauri::command]
-pub fn save_pinned_apps(app: AppHandle, apps: Vec<AppInfo>) -> Result<(), String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| e.to_string())?
-        .join("pinned_apps.json");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let _guard = PINNED_FILE_LOCK.lock().map_err(|e| e.to_string())?;
-    if path.exists() {
-        let old = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str::<Vec<AppInfo>>(&old)
-            .map_err(|e| format!("Pinned apps file is invalid; refusing to overwrite it: {e}"))?;
-    }
-    let content = serde_json::to_string(&apps).map_err(|e| e.to_string())?;
-    crate::utils::atomic_write_file(&path, content.as_bytes())?;
-    Ok(())
+pub async fn save_pinned_apps(app: AppHandle, apps: Vec<AppInfo>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app
+            .path()
+            .app_config_dir()
+            .map_err(|e| e.to_string())?
+            .join("pinned_apps.json");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let _guard = PINNED_FILE_LOCK.lock().map_err(|e| e.to_string())?;
+        if path.exists() {
+            let old = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            serde_json::from_str::<Vec<AppInfo>>(&old)
+                .map_err(|e| format!("Pinned apps file is invalid; refusing to overwrite it: {e}"))?;
+        }
+        let content = serde_json::to_string(&apps).map_err(|e| e.to_string())?;
+        crate::utils::atomic_write_file(&path, content.as_bytes())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Apps pinned while running were saved under their executable's name
@@ -3832,8 +3858,11 @@ pub fn persist_setting_and_emit(
     Ok(settings)
 }
 
-#[tauri::command]
-pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
+pub(crate) fn save_setting_sync(
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<(), String> {
     let settings = persist_setting_and_emit(&app, key.clone(), value.clone())?;
 
     if key == "zenith-language" || key == "bloom-language" {
@@ -3874,22 +3903,41 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
 }
 
 #[tauri::command]
-pub fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value>, String> {
-    let path = match app.path().app_config_dir() {
-        Ok(p) => p.join("settings.json"),
-        Err(_) => return Ok(HashMap::new()),
-    };
-    crate::utils::read_settings_file(&path)
+pub async fn save_setting(
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_setting_sync(app, key, value))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = match app.path().app_config_dir() {
+            Ok(p) => p.join("settings.json"),
+            Err(_) => return Ok(HashMap::new()),
+        };
+        crate::utils::read_settings_file(&path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Whether settings.json exists and parses, which load_settings can't tell
 /// apart from a missing file since both load as an empty map.
 #[tauri::command]
-pub fn settings_file_readable(app: AppHandle) -> bool {
-    app.path().app_config_dir().ok().is_some_and(|dir| {
-        let path = dir.join("settings.json");
-        path.exists() && crate::utils::read_settings_file(&path).is_ok()
+pub async fn settings_file_readable(app: AppHandle) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.path().app_config_dir().ok().is_some_and(|dir| {
+            let path = dir.join("settings.json");
+            path.exists() && crate::utils::read_settings_file(&path).is_ok()
+        })
     })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -4240,8 +4288,8 @@ pub fn get_ram_usage() -> Result<f32, String> {
 }
 
 #[tauri::command]
-pub fn get_disk_space() -> Result<u64, String> {
-    unsafe {
+pub async fn get_disk_space() -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(|| unsafe {
         let mut free_bytes = 0u64;
         let mut total_bytes = 0u64;
         let mut total_free = 0u64;
@@ -4253,60 +4301,66 @@ pub fn get_disk_space() -> Result<u64, String> {
         )
         .map_err(|e| format!("GetDiskFreeSpaceEx failed: {e}"))?;
         Ok(free_bytes / (1024 * 1024 * 1024))
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn get_network_speed() -> Result<(u64, u64), String> {
-    use std::sync::{Mutex, OnceLock};
-    use std::time::Instant;
-    static LAST_SAMPLE: OnceLock<Mutex<Option<(Instant, u64, u64)>>> = OnceLock::new();
+pub async fn get_network_speed() -> Result<(u64, u64), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::Instant;
+        static LAST_SAMPLE: OnceLock<Mutex<Option<(Instant, u64, u64)>>> = OnceLock::new();
 
-    let (mut total_in, mut total_out) = (0u64, 0u64);
-    unsafe {
-        // GetIfTable2 allocates the table and writes its address here.
-        let mut out = std::mem::MaybeUninit::<
-            *mut windows::Win32::NetworkManagement::IpHelper::MIB_IF_TABLE2,
-        >::uninit();
-        let ret = windows::Win32::NetworkManagement::IpHelper::GetIfTable2(out.as_mut_ptr());
-        if !ret.is_ok() {
-            return Err(format!("GetIfTable2 failed: {ret:?}"));
+        let (mut total_in, mut total_out) = (0u64, 0u64);
+        unsafe {
+            // GetIfTable2 allocates the table and writes its address here.
+            let mut out = std::mem::MaybeUninit::<
+                *mut windows::Win32::NetworkManagement::IpHelper::MIB_IF_TABLE2,
+            >::uninit();
+            let ret = windows::Win32::NetworkManagement::IpHelper::GetIfTable2(out.as_mut_ptr());
+            if !ret.is_ok() {
+                return Err(format!("GetIfTable2 failed: {ret:?}"));
+            }
+            let Some(table) = std::ptr::NonNull::new(out.assume_init()) else {
+                return Err("GetIfTable2 returned no table".to_string());
+            };
+            let table_ptr = table.as_ptr();
+            // `Table` is declared with one element but holds `NumEntries` rows, so
+            // read them through a pointer to the whole allocation, not the array.
+            let rows = std::slice::from_raw_parts(
+                std::ptr::addr_of!((*table_ptr).Table)
+                    .cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(),
+                table.as_ref().NumEntries as usize,
+            );
+            for row in rows {
+                total_in = total_in.saturating_add(row.InOctets);
+                total_out = total_out.saturating_add(row.OutOctets);
+            }
+            windows::Win32::NetworkManagement::IpHelper::FreeMibTable(table_ptr as *const _);
         }
-        let Some(table) = std::ptr::NonNull::new(out.assume_init()) else {
-            return Err("GetIfTable2 returned no table".to_string());
-        };
-        let table_ptr = table.as_ptr();
-        // `Table` is declared with one element but holds `NumEntries` rows, so
-        // read them through a pointer to the whole allocation, not the array.
-        let rows = std::slice::from_raw_parts(
-            std::ptr::addr_of!((*table_ptr).Table)
-                .cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(),
-            table.as_ref().NumEntries as usize,
-        );
-        for row in rows {
-            total_in = total_in.saturating_add(row.InOctets);
-            total_out = total_out.saturating_add(row.OutOctets);
-        }
-        windows::Win32::NetworkManagement::IpHelper::FreeMibTable(table_ptr as *const _);
-    }
 
-    let now = Instant::now();
-    let mut last = LAST_SAMPLE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .map_err(|e| e.to_string())?;
-    let speed = if let Some((previous, sent, recv)) = *last {
-        let elapsed_ms = now.duration_since(previous).as_millis().max(1);
-        let rate = |current: u64, previous: u64| {
-            ((current.saturating_sub(previous) as u128 * 1000) / elapsed_ms).min(u64::MAX as u128)
-                as u64
+        let now = Instant::now();
+        let mut last = LAST_SAMPLE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .map_err(|e| e.to_string())?;
+        let speed = if let Some((previous, sent, recv)) = *last {
+            let elapsed_ms = now.duration_since(previous).as_millis().max(1);
+            let rate = |current: u64, previous: u64| {
+                ((current.saturating_sub(previous) as u128 * 1000) / elapsed_ms).min(u64::MAX as u128)
+                    as u64
+            };
+            (rate(total_out, sent), rate(total_in, recv))
+        } else {
+            (0, 0)
         };
-        (rate(total_out, sent), rate(total_in, recv))
-    } else {
-        (0, 0)
-    };
-    *last = Some((now, total_out, total_in));
-    Ok(speed)
+        *last = Some((now, total_out, total_in));
+        Ok(speed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -4558,50 +4612,53 @@ fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result<(), String
 }
 
 #[tauri::command]
-pub fn reset_settings(app: AppHandle) -> Result<(), String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| e.to_string())?
-        .join("settings.json");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+pub async fn reset_settings(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app
+            .path()
+            .app_config_dir()
+            .map_err(|e| e.to_string())?
+            .join("settings.json");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
 
-    // Keep non-Zenith keys (the file is user-editable) and the first-run/version
-    // sentinels (lifecycle markers, not preferences — keeping them avoids
-    // replaying the splash after a reset). Everything else falls back to
-    // defaults in both the backend and the frontends.
-    let keep = ["zenith-first-run", "zenith-app-version"];
-    let _guard = SETTINGS_FILE_LOCK.lock().map_err(|e| e.to_string())?;
-    let mut settings = crate::utils::read_settings_file(&path)?;
-    let removed: Vec<String> = settings
-        .keys()
-        .filter(|key| key.starts_with("zenith-") && !keep.contains(&key.as_str()))
-        .cloned()
-        .collect();
-    for key in &removed {
-        settings.remove(key);
-    }
+        // Keep non-Zenith keys (the file is user-editable) and the first-run/version
+        // sentinels (lifecycle markers, not preferences — keeping them avoids
+        // replaying the splash after a reset). Everything else falls back to
+        // defaults in both the backend and the frontends.
+        let keep = ["zenith-first-run", "zenith-app-version"];
+        let _guard = SETTINGS_FILE_LOCK.lock().map_err(|e| e.to_string())?;
+        let mut settings = crate::utils::read_settings_file(&path)?;
+        let removed: Vec<String> = settings
+            .keys()
+            .filter(|key| key.starts_with("zenith-") && !keep.contains(&key.as_str()))
+            .cloned()
+            .collect();
+        for key in &removed {
+            settings.remove(key);
+        }
 
-    crate::utils::write_settings_file(&path, &settings)?;
-    crate::utils::replace_settings_cache(settings);
-    drop(_guard);
+        crate::utils::write_settings_file(&path, &settings)?;
+        crate::utils::replace_settings_cache(settings);
+        drop(_guard);
 
-
-    apply_language(&app, None);
-    crate::converter::sync_trigger_config_from_settings(&app);
-    crate::converter::sync_explorer_menu_from_settings(&app);
-    // Mirror the external-edit watcher so every open window drops the removed
-    // keys from localStorage. The caller restarts Zenith right after, but this
-    // keeps the reset correct even if a window lingers.
-    for key in removed {
-        let _ = app.emit(
-            "settings-external-changed",
-            serde_json::json!({ "key": key, "value": null }),
-        );
-    }
-    Ok(())
+        apply_language(&app, None);
+        crate::converter::sync_trigger_config_from_settings(&app);
+        crate::converter::sync_explorer_menu_from_settings(&app);
+        // Mirror the external-edit watcher so every open window drops the removed
+        // keys from localStorage. The caller restarts Zenith right after, but this
+        // keeps the reset correct even if a window lingers.
+        for key in removed {
+            let _ = app.emit(
+                "settings-external-changed",
+                serde_json::json!({ "key": key, "value": null }),
+            );
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn setup_settings_watcher(app: AppHandle) {
@@ -4617,13 +4674,14 @@ pub fn setup_settings_watcher(app: AppHandle) {
     let _ = crate::state::SETTINGS_CACHE.set(std::sync::Mutex::new(HashMap::new()));
 
     std::thread::spawn(move || {
-        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
         use windows::Win32::Storage::FileSystem::{
-            CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, OPEN_EXISTING,
+            CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+            FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+            OPEN_EXISTING,
         };
         use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-        use windows::Win32::System::IO::OVERLAPPED;
+        use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
         unsafe {
             let dir_path: Vec<u16> = config_dir
@@ -4640,7 +4698,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     | windows::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
                 None,
             ) {
                 Ok(h) if h != INVALID_HANDLE_VALUE => h,
@@ -4657,12 +4715,15 @@ pub fn setup_settings_watcher(app: AppHandle) {
 
             let mut notify_buffer = [0u8; 4096];
             let mut bytes_returned = 0u32;
-            let mut overlapped = OVERLAPPED {
-                hEvent: h_event,
-                ..Default::default()
-            };
 
             loop {
+                if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut overlapped = OVERLAPPED {
+                    hEvent: h_event,
+                    ..Default::default()
+                };
                 let success = ReadDirectoryChangesW(
                     dir_handle,
                     notify_buffer.as_mut_ptr() as *mut _,
@@ -4674,17 +4735,30 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     None,
                 );
 
-                if success.is_err() {
-                    break;
+                if let Err(err) = success {
+                    if err.code() != windows::core::HRESULT::from_win32(ERROR_IO_PENDING.0) {
+                        break;
+                    }
                 }
 
-                WaitForSingleObject(h_event, INFINITE);
+                if WaitForSingleObject(h_event, INFINITE) != WAIT_OBJECT_0
+                    || crate::state::SHUTTING_DOWN.load(Ordering::Relaxed)
+                {
+                    break;
+                }
+                let mut bytes_transferred = 0u32;
+                if GetOverlappedResult(dir_handle, &overlapped, &mut bytes_transferred, false)
+                    .is_err()
+                {
+                    break;
+                }
 
                 std::thread::sleep(std::time::Duration::from_millis(200));
 
                 // Keep the file read and cache comparison in the same
                 // transaction as writes from the four webviews. Otherwise a
                 // delayed watcher read can roll the cache back after a save.
+                let mut synced_settings = None;
                 let changes = {
                     let Ok(_file_guard) = SETTINGS_FILE_LOCK.lock() else {
                         continue;
@@ -4695,7 +4769,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                             let mut cache = crate::state::SETTINGS_CACHE
                                 .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
                                 .lock()
-                                .unwrap();
+                                .unwrap_or_else(|e| e.into_inner());
 
                             let mut changed = Vec::new();
                             for (key, value) in &new_settings {
@@ -4711,9 +4785,13 @@ pub fn setup_settings_watcher(app: AppHandle) {
                                 .collect();
 
                             *cache = new_settings.clone();
+                            synced_settings = Some(new_settings);
                             (changed, removed)
                         })
                 };
+                if let Some(ref s) = synced_settings {
+                    crate::services::sync_hook_settings_from_map(s);
+                }
                 if let Some((changed, removed)) = changes {
                     // Both file and cache locks are released before emitting.
                     let mut converter_changed = false;
@@ -5263,8 +5341,10 @@ pub fn translator_save_card_position(app: AppHandle, x: i32, y: i32) {
 }
 
 #[tauri::command]
-pub fn translator_copy_text(text: String) -> bool {
-    crate::translator::copy_text(&text)
+pub async fn translator_copy_text(text: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || crate::translator::copy_text(&text))
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -5329,73 +5409,93 @@ pub fn set_notch_keyboard_focus(window: tauri::WebviewWindow, focused: bool) {
 }
 
 #[tauri::command]
-pub fn tasks_get_snapshot(app: AppHandle) -> crate::tasks::TasksSnapshot {
-    crate::tasks::get_snapshot(&app)
+pub async fn tasks_get_snapshot(app: AppHandle) -> crate::tasks::TasksSnapshot {
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::get_snapshot(&app))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-pub fn tasks_add_task(
+pub async fn tasks_add_task(
     app: AppHandle,
     title: String,
     notes: String,
     source: Option<String>,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::add_task(&app, title, notes, source)
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::add_task(&app, title, notes, source))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tasks_toggle_task(
+pub async fn tasks_toggle_task(
     app: AppHandle,
     id: String,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::toggle_task(&app, id)
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::toggle_task(&app, id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tasks_update_task(
+pub async fn tasks_update_task(
     app: AppHandle,
     id: String,
     title: String,
     notes: String,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::update_task(&app, id, title, notes)
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::update_task(&app, id, title, notes))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tasks_delete_task(
+pub async fn tasks_delete_task(
     app: AppHandle,
     id: String,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::delete_task(&app, id)
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::delete_task(&app, id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tasks_add_note(
+pub async fn tasks_add_note(
     app: AppHandle,
     title: String,
     content: String,
     sync_to_notion: bool,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::add_note(&app, title, content, sync_to_notion)
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::tasks::add_note(&app, title, content, sync_to_notion)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tasks_update_note(
+pub async fn tasks_update_note(
     app: AppHandle,
     id: String,
     title: String,
     content: String,
     trigger_sync: bool,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::update_note(&app, id, title, content, trigger_sync)
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::tasks::update_note(&app, id, title, content, trigger_sync)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tasks_delete_note(
+pub async fn tasks_delete_note(
     app: AppHandle,
     id: String,
 ) -> Result<crate::tasks::TasksSnapshot, String> {
-    crate::tasks::delete_note(&app, id)
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::delete_note(&app, id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -5404,8 +5504,10 @@ pub async fn tasks_sync_now(app: AppHandle) -> Result<crate::tasks::TasksSnapsho
 }
 
 #[tauri::command]
-pub fn tasks_google_get_status(app: AppHandle) -> crate::tasks::GoogleAuthStatus {
-    crate::tasks::get_google_auth_status(&app)
+pub async fn tasks_google_get_status(app: AppHandle) -> crate::tasks::GoogleAuthStatus {
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::get_google_auth_status(&app))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -5418,8 +5520,12 @@ pub async fn tasks_google_start_auth(
 }
 
 #[tauri::command]
-pub fn tasks_google_disconnect(app: AppHandle) -> Result<crate::tasks::GoogleAuthStatus, String> {
-    crate::tasks::google_disconnect(&app)
+pub async fn tasks_google_disconnect(
+    app: AppHandle,
+) -> Result<crate::tasks::GoogleAuthStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::tasks::google_disconnect(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -5438,29 +5544,39 @@ pub fn tasks_open_settings(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn ai_chat_get_state(app: AppHandle) -> crate::ai_chat::AiChatSnapshot {
-    crate::ai_chat::get_state(&app)
+pub async fn ai_chat_get_state(app: AppHandle) -> crate::ai_chat::AiChatSnapshot {
+    tauri::async_runtime::spawn_blocking(move || crate::ai_chat::get_state(&app))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-pub fn ai_chat_new_conversation(app: AppHandle) -> Result<crate::ai_chat::AiChatSnapshot, String> {
-    crate::ai_chat::new_conversation(&app)
+pub async fn ai_chat_new_conversation(
+    app: AppHandle,
+) -> Result<crate::ai_chat::AiChatSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::ai_chat::new_conversation(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn ai_chat_select_conversation(
+pub async fn ai_chat_select_conversation(
     app: AppHandle,
     id: String,
 ) -> Result<crate::ai_chat::AiChatSnapshot, String> {
-    crate::ai_chat::select_conversation(&app, id)
+    tauri::async_runtime::spawn_blocking(move || crate::ai_chat::select_conversation(&app, id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn ai_chat_delete_conversation(
+pub async fn ai_chat_delete_conversation(
     app: AppHandle,
     id: String,
 ) -> Result<crate::ai_chat::AiChatSnapshot, String> {
-    crate::ai_chat::delete_conversation(&app, id)
+    tauri::async_runtime::spawn_blocking(move || crate::ai_chat::delete_conversation(&app, id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -5482,8 +5598,10 @@ pub async fn ai_chat_send_message(
 }
 
 #[tauri::command]
-pub fn ai_chat_cancel(app: AppHandle) -> crate::ai_chat::AiChatSnapshot {
-    crate::ai_chat::cancel(&app)
+pub async fn ai_chat_cancel(app: AppHandle) -> crate::ai_chat::AiChatSnapshot {
+    tauri::async_runtime::spawn_blocking(move || crate::ai_chat::cancel(&app))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

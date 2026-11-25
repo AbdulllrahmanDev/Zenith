@@ -108,7 +108,7 @@ pub struct TasksStoreData {
     pub last_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TasksSyncStatus {
     pub syncing: bool,
     pub last_synced_at: Option<i64>,
@@ -118,7 +118,7 @@ pub struct TasksSyncStatus {
     pub notion_notes_configured: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TasksSnapshot {
     pub tasks: Vec<TaskItem>,
     pub notes: Vec<NoteItem>,
@@ -143,7 +143,7 @@ struct GoogleTokensFile {
     lists: Vec<GoogleTaskList>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GoogleAuthStatus {
     pub connected: bool,
     pub has_refresh_token: bool,
@@ -260,6 +260,63 @@ fn save_tokens(app: &AppHandle, tokens: &GoogleTokensFile) -> Result<(), String>
     let _guard = tokens_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let path = tokens_path(app)?;
     write_json_atomic(&path, tokens)
+}
+
+async fn load_store_async(app: &AppHandle) -> TasksStoreData {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || load_store(&app))
+        .await
+        .unwrap_or_default()
+}
+
+async fn mutate_store_async<F, R>(app: &AppHandle, f: F) -> Result<(R, TasksStoreData), String>
+where
+    F: FnOnce(&mut TasksStoreData) -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || mutate_store(&app, f))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+async fn load_tokens_async(app: &AppHandle) -> GoogleTokensFile {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || load_tokens(&app))
+        .await
+        .unwrap_or_default()
+}
+
+async fn save_tokens_async(app: &AppHandle, tokens: GoogleTokensFile) -> Result<(), String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || save_tokens(&app, &tokens))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+async fn build_snapshot_async(app: &AppHandle, store: TasksStoreData) -> TasksSnapshot {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || build_snapshot(&app, &store))
+        .await
+        .unwrap_or_default()
+}
+
+async fn emit_snapshot_async(app: &AppHandle) {
+    let app_clone = app.clone();
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        let store = load_store(&app_clone);
+        build_snapshot(&app_clone, &store)
+    })
+    .await
+    .unwrap_or_default();
+    let _ = app.emit("tasks-store-updated", snap);
+}
+
+async fn get_google_auth_status_async(app: &AppHandle) -> GoogleAuthStatus {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || get_google_auth_status(&app))
+        .await
+        .unwrap_or_default()
 }
 
 fn build_snapshot(app: &AppHandle, store: &TasksStoreData) -> TasksSnapshot {
@@ -1215,7 +1272,7 @@ pub async fn google_start_auth(
     }
 
     let lists = fetch_google_lists(&client, &access_token).await;
-    let existing = load_tokens(&app);
+    let existing = load_tokens_async(&app).await;
     let tokens_file = GoogleTokensFile {
         access_token,
         refresh_token: if refresh_token.is_empty() {
@@ -1226,9 +1283,9 @@ pub async fn google_start_auth(
         expires_at_ms: now_ms() + expires_in * 1000,
         lists,
     };
-    save_tokens(&app, &tokens_file)?;
+    save_tokens_async(&app, tokens_file).await?;
 
-    let auth_status = get_google_auth_status(&app);
+    let auth_status = get_google_auth_status_async(&app).await;
     let _ = app.emit("tasks-auth-updated", auth_status.clone());
     spawn_background_sync(app);
     Ok(auth_status)
@@ -1239,7 +1296,7 @@ async fn ensure_google_access_token(
     client: &Client,
     cfg: &TasksConfig,
 ) -> Result<Option<String>, String> {
-    let mut tokens = load_tokens(app);
+    let mut tokens = load_tokens_async(app).await;
     if tokens.access_token.is_empty() && tokens.refresh_token.is_empty() {
         return Ok(None);
     }
@@ -1301,7 +1358,7 @@ async fn ensure_google_access_token(
     if !lists.is_empty() {
         tokens.lists = lists;
     }
-    let _ = save_tokens(app, &tokens);
+    let _ = save_tokens_async(app, tokens).await;
     Ok(Some(new_access))
 }
 
@@ -1456,7 +1513,8 @@ async fn sync_google_tasks(
     let list_id = url_encode(&cfg.google_list_id);
 
     // 1. Push dirty Google tasks
-    let dirty_items: Vec<TaskItem> = load_store(app)
+    let dirty_items: Vec<TaskItem> = load_store_async(app)
+        .await
         .tasks
         .into_iter()
         .filter(|t| t.source == "google" && t.dirty)
@@ -1483,14 +1541,18 @@ async fn sync_google_tasks(
                     .await
                     .map_err(|e| format!("Google delete failed: {}", e))?;
                 if resp.status().is_success() || resp.status().as_u16() == 404 {
-                    let _ = mutate_store(app, |s| {
-                        s.tasks.retain(|t| t.id != item.id);
-                    });
+                    let item_id = item.id.clone();
+                    let _ = mutate_store_async(app, move |s| {
+                        s.tasks.retain(|t| t.id != item_id);
+                    })
+                    .await;
                 }
             } else {
-                let _ = mutate_store(app, |s| {
-                    s.tasks.retain(|t| t.id != item.id);
-                });
+                let item_id = item.id.clone();
+                let _ = mutate_store_async(app, move |s| {
+                    s.tasks.retain(|t| t.id != item_id);
+                })
+                .await;
             }
             continue;
         }
@@ -1515,12 +1577,14 @@ async fn sync_google_tasks(
                 .await
                 .map_err(|e| format!("Google update failed: {}", e))?;
             if resp.status().is_success() {
-                let _ = mutate_store(app, |s| {
-                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.id) {
+                let item_id = item.id.clone();
+                let _ = mutate_store_async(app, move |s| {
+                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item_id) {
                         t.dirty = false;
                         t.sync_error = None;
                     }
-                });
+                })
+                .await;
             }
         } else {
             let create_url = format!(
@@ -1541,14 +1605,17 @@ async fn sync_google_tasks(
                     .get("id")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
-                let _ = mutate_store(app, |s| {
-                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.id) {
+                let item_id = item.id.clone();
+                let list_id_val = cfg.google_list_id.clone();
+                let _ = mutate_store_async(app, move |s| {
+                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item_id) {
                         t.remote_id = new_rid;
-                        t.remote_list_id = Some(cfg.google_list_id.clone());
+                        t.remote_list_id = Some(list_id_val);
                         t.dirty = false;
                         t.sync_error = None;
                     }
-                });
+                })
+                .await;
             }
         }
     }
@@ -1616,9 +1683,10 @@ async fn sync_google_tasks(
         .unwrap_or_default();
 
     let ts = now_ms();
-    let _ = mutate_store(app, |s| {
+    let _ = mutate_store_async(app, move |s| {
         merge_remote_tasks(&mut s.tasks, "google", remote_items, ts);
-    });
+    })
+    .await;
     Ok(())
 }
 
@@ -1668,7 +1736,8 @@ async fn sync_notion_tasks(
     let schema = fetch_notion_db_schema(client, token, db_id).await?;
 
     // 1. Push dirty Notion tasks
-    let dirty_items: Vec<TaskItem> = load_store(app)
+    let dirty_items: Vec<TaskItem> = load_store_async(app)
+        .await
         .tasks
         .into_iter()
         .filter(|t| t.source == "notion" && t.dirty)
@@ -1687,14 +1756,18 @@ async fn sync_notion_tasks(
                     .await
                     .map_err(|e| format!("Notion archive failed: {}", e))?;
                 if resp.status().is_success() || resp.status().as_u16() == 404 {
-                    let _ = mutate_store(app, |s| {
-                        s.tasks.retain(|t| t.id != item.id);
-                    });
+                    let item_id = item.id.clone();
+                    let _ = mutate_store_async(app, move |s| {
+                        s.tasks.retain(|t| t.id != item_id);
+                    })
+                    .await;
                 }
             } else {
-                let _ = mutate_store(app, |s| {
-                    s.tasks.retain(|t| t.id != item.id);
-                });
+                let item_id = item.id.clone();
+                let _ = mutate_store_async(app, move |s| {
+                    s.tasks.retain(|t| t.id != item_id);
+                })
+                .await;
             }
             continue;
         }
@@ -1711,12 +1784,14 @@ async fn sync_notion_tasks(
                 .await
                 .map_err(|e| format!("Notion update failed: {}", e))?;
             if resp.status().is_success() {
-                let _ = mutate_store(app, |s| {
-                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.id) {
+                let item_id = item.id.clone();
+                let _ = mutate_store_async(app, move |s| {
+                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item_id) {
                         t.dirty = false;
                         t.sync_error = None;
                     }
-                });
+                })
+                .await;
             }
         } else {
             let resp = client
@@ -1737,14 +1812,17 @@ async fn sync_notion_tasks(
                     .get("id")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
-                let _ = mutate_store(app, |s| {
-                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.id) {
+                let item_id = item.id.clone();
+                let db_id_val = db_id.to_string();
+                let _ = mutate_store_async(app, move |s| {
+                    if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item_id) {
                         t.remote_id = new_rid;
-                        t.remote_list_id = Some(db_id.to_string());
+                        t.remote_list_id = Some(db_id_val);
                         t.dirty = false;
                         t.sync_error = None;
                     }
-                });
+                })
+                .await;
             }
         }
     }
@@ -1824,9 +1902,10 @@ async fn sync_notion_tasks(
         .unwrap_or_default();
 
     let ts = now_ms();
-    let _ = mutate_store(app, |s| {
+    let _ = mutate_store_async(app, move |s| {
         merge_remote_tasks(&mut s.tasks, "notion", remote_items, ts);
-    });
+    })
+    .await;
     Ok(())
 }
 
@@ -1840,7 +1919,8 @@ async fn sync_notion_notes(
     match fetch_notion_db_schema(client, token, target_id).await {
         Ok(schema) => {
             // 1. Push dirty Notion notes
-            let dirty_notes: Vec<NoteItem> = load_store(app)
+            let dirty_notes: Vec<NoteItem> = load_store_async(app)
+                .await
                 .notes
                 .into_iter()
                 .filter(|n| n.source == "notion" && n.dirty)
@@ -1859,14 +1939,18 @@ async fn sync_notion_notes(
                             .await
                             .map_err(|e| format!("Notion note archive failed: {}", e))?;
                         if resp.status().is_success() || resp.status().as_u16() == 404 {
-                            let _ = mutate_store(app, |s| {
-                                s.notes.retain(|n| n.id != note.id);
-                            });
+                            let note_id = note.id.clone();
+                            let _ = mutate_store_async(app, move |s| {
+                                s.notes.retain(|n| n.id != note_id);
+                            })
+                            .await;
                         }
                     } else {
-                        let _ = mutate_store(app, |s| {
-                            s.notes.retain(|n| n.id != note.id);
-                        });
+                        let note_id = note.id.clone();
+                        let _ = mutate_store_async(app, move |s| {
+                            s.notes.retain(|n| n.id != note_id);
+                        })
+                        .await;
                     }
                     continue;
                 }
@@ -1908,12 +1992,14 @@ async fn sync_notion_notes(
                         .await;
                     }
                     if resp.status().is_success() {
-                        let _ = mutate_store(app, |s| {
-                            if let Some(n) = s.notes.iter_mut().find(|n| n.id == note.id) {
+                        let note_id = note.id.clone();
+                        let _ = mutate_store_async(app, move |s| {
+                            if let Some(n) = s.notes.iter_mut().find(|n| n.id == note_id) {
                                 n.dirty = false;
                                 n.sync_error = None;
                             }
-                        });
+                        })
+                        .await;
                     }
                 } else {
                     let children: Vec<serde_json::Value> = if schema.notes_prop.is_none() {
@@ -1955,13 +2041,15 @@ async fn sync_notion_notes(
                             .get("id")
                             .and_then(|v| v.as_str())
                             .map(|s| s.to_string());
-                        let _ = mutate_store(app, |s| {
-                            if let Some(n) = s.notes.iter_mut().find(|n| n.id == note.id) {
+                        let note_id = note.id.clone();
+                        let _ = mutate_store_async(app, move |s| {
+                            if let Some(n) = s.notes.iter_mut().find(|n| n.id == note_id) {
                                 n.remote_id = new_rid;
                                 n.dirty = false;
                                 n.sync_error = None;
                             }
-                        });
+                        })
+                        .await;
                     }
                 }
             }
@@ -2020,9 +2108,10 @@ async fn sync_notion_notes(
             }
 
             let ts = now_ms();
-            let _ = mutate_store(app, |s| {
+            let _ = mutate_store_async(app, move |s| {
                 merge_remote_notes(&mut s.notes, remote_notes, ts);
-            });
+            })
+            .await;
             Ok(())
         }
         Err(_) => {
@@ -2054,7 +2143,8 @@ async fn sync_notion_notes(
                 }
             }
 
-            let dirty_match = load_store(app)
+            let dirty_match = load_store_async(app)
+                .await
                 .notes
                 .into_iter()
                 .find(|n| n.source == "notion" && n.remote_id.as_deref() == Some(target_id) && n.dirty);
@@ -2069,27 +2159,31 @@ async fn sync_notion_notes(
                     )
                     .await?;
                 }
-                let _ = mutate_store(app, |s| {
-                    if let Some(n) = s.notes.iter_mut().find(|n| n.id == dirty_note.id) {
+                let dirty_id = dirty_note.id.clone();
+                let _ = mutate_store_async(app, move |s| {
+                    if let Some(n) = s.notes.iter_mut().find(|n| n.id == dirty_id) {
                         n.dirty = false;
                         n.sync_error = None;
                     }
-                });
+                })
+                .await;
             }
 
             let content = fetch_notion_page_blocks_text(client, token, target_id).await?;
             let ts = now_ms();
-            let _ = mutate_store(app, |s| {
+            let target_owned = target_id.to_string();
+            let _ = mutate_store_async(app, move |s| {
                 merge_remote_notes(
                     &mut s.notes,
                     vec![RemoteNoteRecord {
-                        remote_id: target_id.to_string(),
+                        remote_id: target_owned,
                         title,
                         content,
                     }],
                     ts,
                 );
-            });
+            })
+            .await;
             Ok(())
         }
     }
@@ -2098,7 +2192,7 @@ async fn sync_notion_notes(
 pub async fn sync_now(app: AppHandle) -> Result<TasksSnapshot, String> {
     let _sync_guard = sync_async_mutex().lock().await;
     SYNC_IN_FLIGHT.store(true, Ordering::Relaxed);
-    emit_snapshot(&app);
+    emit_snapshot_async(&app).await;
 
     struct SyncFlagGuard;
     impl Drop for SyncFlagGuard {
@@ -2137,13 +2231,14 @@ pub async fn sync_now(app: AppHandle) -> Result<TasksSnapshot, String> {
         Some(errors.join(" · "))
     };
     let ts = now_ms();
-    let (_, store) = mutate_store(&app, |s| {
+    let (_, store) = mutate_store_async(&app, move |s| {
         s.last_synced_at = Some(ts);
         s.last_error = err_msg.clone();
-    })?;
+    })
+    .await?;
 
     drop(_flag_guard);
-    let snap = build_snapshot(&app, &store);
+    let snap = build_snapshot_async(&app, store).await;
     let _ = app.emit("tasks-store-updated", snap.clone());
     Ok(snap)
 }

@@ -130,7 +130,7 @@ struct AiChatStoreData {
     last_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AiChatSnapshot {
     pub conversations: Vec<ChatConversation>,
     pub active_conversation_id: Option<String>,
@@ -178,6 +178,17 @@ where
     let res = f(&mut store);
     write_json_atomic(&path, &store)?;
     Ok((res, store))
+}
+
+async fn mutate_store_async<F, R>(app: &AppHandle, f: F) -> Result<(R, AiChatStoreData), String>
+where
+    F: FnOnce(&mut AiChatStoreData) -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || mutate_store(&app, f))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn snapshot_from_store(mut store: AiChatStoreData) -> AiChatSnapshot {
@@ -844,7 +855,7 @@ pub async fn send_message(
         provider_used: None,
     };
 
-    let ((target_conv_id, history_snapshot), initial_store) = mutate_store(&app, |s| {
+    let ((target_conv_id, history_snapshot), initial_store) = mutate_store_async(&app, move |s| {
         s.last_error = None;
         let conv_idx = conversation_id
             .as_deref()
@@ -882,7 +893,8 @@ pub async fn send_message(
         let cid = conv.id.clone();
         s.active_conversation_id = Some(cid.clone());
         (cid, conv.messages.clone())
-    })?;
+    })
+    .await?;
 
     let my_gen = start_generation();
     let initial_snap = emit_snapshot(&app, initial_store);
@@ -953,7 +965,7 @@ pub async fn send_message(
         }
 
         let reply_ts = now_ms();
-        if let Ok((_, updated_store)) = mutate_store(&app_clone, |s| {
+        if let Ok((_, updated_store)) = mutate_store_async(&app_clone, move |s| {
             if let Some(conv) = s.conversations.iter_mut().find(|c| c.id == conv_id_clone) {
                 match result {
                     Ok((reply_text, provider_name)) => {
@@ -982,7 +994,9 @@ pub async fn send_message(
                     }
                 }
             }
-        }) {
+        })
+        .await
+        {
             emit_snapshot(&app_clone, updated_store);
         }
     });

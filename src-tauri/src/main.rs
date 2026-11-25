@@ -562,8 +562,11 @@ fn main() {
                     let h = handle_for_events.clone();
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                        reconcile_main_appbar(&h);
-                        sync_overlays(&h);
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            reconcile_main_appbar(&h);
+                            sync_overlays(&h);
+                        })
+                        .await;
                     });
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -587,8 +590,11 @@ fn main() {
                         let w = dock_for_events.clone();
                         tauri::async_runtime::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                            register_dock_appbar(w);
-                            sync_overlays(&h);
+                            let _ = tauri::async_runtime::spawn_blocking(move || {
+                                register_dock_appbar(w);
+                                sync_overlays(&h);
+                            })
+                            .await;
                         });
                     } else {
                         sync_overlays(&h);

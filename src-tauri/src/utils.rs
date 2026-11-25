@@ -1319,6 +1319,7 @@ pub fn init_settings_cache(app: &tauri::AppHandle) {
         .map(|p| p.join("settings.json"))
     {
         if let Ok(settings) = read_settings_file(&path) {
+            crate::services::sync_hook_settings_from_map(&settings);
             if let Ok(mut cache) = cache.lock() {
                 *cache = settings;
             }
@@ -1333,6 +1334,7 @@ pub fn init_settings_cache(app: &tauri::AppHandle) {
 /// on the main thread inside a WebView2 callback cannot unwind, which aborts
 /// the process.
 pub fn replace_settings_cache(new_settings: std::collections::HashMap<String, serde_json::Value>) {
+    crate::services::sync_hook_settings_from_map(&new_settings);
     let cache = crate::state::SETTINGS_CACHE
         .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(mut cache) = cache.lock() {
@@ -1572,7 +1574,7 @@ pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Op
                 DIB_RGB_COLORS,
             ) != 0
             {
-                for chunk in pixels.chunks_exact_mut(4) {
+                for chunk in pixels.as_chunks_mut::<4>().0 {
                     let b = chunk[0];
                     let r = chunk[2];
                     chunk[0] = r;

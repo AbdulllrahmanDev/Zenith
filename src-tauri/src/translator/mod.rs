@@ -1285,7 +1285,7 @@ pub fn close_overlay(app: &AppHandle) {
 
 pub fn save_card_position(app: &AppHandle, x: i32, y: i32) {
     let val = serde_json::json!({ "x": x, "y": y }).to_string();
-    let _ = crate::commands::save_setting(
+    let _ = crate::commands::save_setting_sync(
         app.clone(),
         KEY_CARD_POS.to_string(),
         serde_json::Value::String(val),

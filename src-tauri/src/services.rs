@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{
-    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32, AtomicU8, Ordering},
-    Mutex, OnceLock,
+    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU16, AtomicU32, AtomicU8, Ordering},
+    Mutex, OnceLock, RwLock,
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -33,6 +33,131 @@ const MASK_VK: u16 = 0xE8;
 
 /// Raw handle of the installed keyboard hook, 0 while none is installed.
 static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
+/// Lock-free mirror of `zenith-dock-win-number-enabled` (default `true`).
+static DOCK_WIN_NUMBER_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Lock-free mirrors of mouse-hook / radial settings so `mouse_hook_proc` never
+/// locks `SETTINGS_CACHE` or allocates on the hook thread.
+static MOUSE_CFG_RADIAL_ENABLED: AtomicBool = AtomicBool::new(true);
+/// Low byte = allowed `MouseBtn` bitmask, high byte = required modifier bitmask.
+/// Default is bare middle button (`1 << 2`).
+static MOUSE_CFG_TRIGGER_PACKED: AtomicU16 = AtomicU16::new(1 << 2);
+static MOUSE_CFG_TRIGGER_HOLD: AtomicBool = AtomicBool::new(true);
+static MOUSE_CFG_GAME_MODE_ENABLED: AtomicBool = AtomicBool::new(true);
+static MOUSE_CFG_GAME_MODE_SCOPE_ALL: AtomicBool = AtomicBool::new(true);
+static MOUSE_CFG_HAS_BLOCKED_APPS: AtomicBool = AtomicBool::new(false);
+static MOUSE_CFG_BLOCKED_APPS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+static FOREGROUND_IN_BLOCKED_APPS: AtomicBool = AtomicBool::new(false);
+static FOREGROUND_IS_START_MENU: AtomicBool = AtomicBool::new(false);
+
+const TRIGGER_BTN_LEFT: u16 = 1 << 0;
+const TRIGGER_BTN_RIGHT: u16 = 1 << 1;
+const TRIGGER_BTN_MIDDLE: u16 = 1 << 2;
+const TRIGGER_BTN_X1: u16 = 1 << 3;
+const TRIGGER_BTN_X2: u16 = 1 << 4;
+const TRIGGER_MOD_CTRL: u16 = 1 << 8;
+const TRIGGER_MOD_ALT: u16 = 1 << 9;
+const TRIGGER_MOD_SHIFT: u16 = 1 << 10;
+const TRIGGER_MOD_WIN: u16 = 1 << 11;
+
+pub(crate) fn parse_mouse_trigger_packed(trigger_setting: &str) -> u16 {
+    let lower = trigger_setting.to_ascii_lowercase();
+    let mut mask = 0u16;
+    for part in lower.split('+').map(|s| s.trim()) {
+        match part {
+            "ctrl" | "control" => mask |= TRIGGER_MOD_CTRL,
+            "alt" | "option" => mask |= TRIGGER_MOD_ALT,
+            "shift" => mask |= TRIGGER_MOD_SHIFT,
+            "win" | "super" => mask |= TRIGGER_MOD_WIN,
+            "left" | "mouse1" => mask |= TRIGGER_BTN_LEFT,
+            "right" | "mouse2" => mask |= TRIGGER_BTN_RIGHT,
+            "middle" | "wheel" | "mouse3" => mask |= TRIGGER_BTN_MIDDLE,
+            "x1" | "mouse4" | "back" => mask |= TRIGGER_BTN_X1,
+            "x2" | "mouse5" | "forward" => mask |= TRIGGER_BTN_X2,
+            _ => {}
+        }
+    }
+    mask
+}
+
+fn matches_mouse_trigger_with_mods(
+    btn: MouseBtn,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    win: bool,
+    packed: u16,
+) -> bool {
+    let req_ctrl = (packed & TRIGGER_MOD_CTRL) != 0;
+    let req_alt = (packed & TRIGGER_MOD_ALT) != 0;
+    let req_shift = (packed & TRIGGER_MOD_SHIFT) != 0;
+    let req_win = (packed & TRIGGER_MOD_WIN) != 0;
+    if ctrl != req_ctrl || alt != req_alt || shift != req_shift || win != req_win {
+        return false;
+    }
+    let btn_bit = match btn {
+        MouseBtn::Left => TRIGGER_BTN_LEFT,
+        MouseBtn::Right => TRIGGER_BTN_RIGHT,
+        MouseBtn::Middle => TRIGGER_BTN_MIDDLE,
+        MouseBtn::X1 => TRIGGER_BTN_X1,
+        MouseBtn::X2 => TRIGGER_BTN_X2,
+    };
+    (packed & btn_bit) != 0
+}
+
+pub fn sync_hook_settings_from_map(settings: &std::collections::HashMap<String, serde_json::Value>) {
+    let get_str = |key: &str| settings.get(key).and_then(|v| v.as_str());
+
+    DOCK_WIN_NUMBER_ENABLED.store(
+        get_str("zenith-dock-win-number-enabled") != Some("false"),
+        Ordering::Relaxed,
+    );
+    MOUSE_CFG_RADIAL_ENABLED.store(
+        get_str("zenith-mouse-radial-enabled") != Some("false"),
+        Ordering::Relaxed,
+    );
+    MOUSE_CFG_TRIGGER_PACKED.store(
+        parse_mouse_trigger_packed(get_str("zenith-mouse-trigger-button").unwrap_or("middle")),
+        Ordering::Relaxed,
+    );
+    MOUSE_CFG_TRIGGER_HOLD.store(
+        get_str("zenith-mouse-trigger-mode").unwrap_or("hold") == "hold",
+        Ordering::Relaxed,
+    );
+    MOUSE_CFG_GAME_MODE_ENABLED.store(
+        get_str("zenith-mouse-game-mode-enabled") != Some("false"),
+        Ordering::Relaxed,
+    );
+    MOUSE_CFG_GAME_MODE_SCOPE_ALL.store(
+        get_str("zenith-mouse-game-mode-scope").unwrap_or("all") == "all",
+        Ordering::Relaxed,
+    );
+
+    let blocked_list: Vec<String> = get_str("zenith-mouse-game-mode-blocked-apps")
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    MOUSE_CFG_HAS_BLOCKED_APPS.store(!blocked_list.is_empty(), Ordering::Relaxed);
+    if let Ok(mut guard) = MOUSE_CFG_BLOCKED_APPS.write() {
+        *guard = blocked_list;
+    }
+    trigger_foreground_metadata_refresh();
+}
+
+enum KeyboardAction {
+    WinNumber(u8),
+    EscapeConverter,
+}
+
+static KEYBOARD_ACTION_SENDER: OnceLock<SyncSender<KeyboardAction>> = OnceLock::new();
+
+fn send_keyboard_action(action: KeyboardAction) {
+    if let Some(tx) = KEYBOARD_ACTION_SENDER.get() {
+        let _ = tx.try_send(action);
+    }
+}
 
 /// Win+1-9 is the only feature that needs a global keyboard hook: Explorer
 /// already registers those hotkeys, so `RegisterHotKey` can't claim them.
@@ -42,35 +167,91 @@ static KEYBOARD_HOOK: AtomicIsize = AtomicIsize::new(0);
 /// Zenith doesn't see the keyboard at all.
 pub fn setup_keyboard_hook(app_handle: AppHandle) {
     let _ = KEYBOARD_HOOK_APP_HANDLE.set(app_handle.clone());
-    std::thread::spawn(move || {
-        // Exiting removes the hook with the process; never touch it mid-shutdown.
-        while !SHUTTING_DOWN.load(Ordering::Relaxed) {
-            let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && dock_win_number_enabled();
-            if wanted != (KEYBOARD_HOOK.load(Ordering::Relaxed) != 0) {
-                // A low-level hook runs on the thread that installed it, which
-                // needs a message loop, so install and remove it on the main thread.
-                let _ = app_handle.run_on_main_thread(move || set_keyboard_hook(wanted));
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    });
-}
-
-fn set_keyboard_hook(enabled: bool) {
-    use windows::Win32::UI::WindowsAndMessaging::{UnhookWindowsHookEx, HHOOK, WH_KEYBOARD_LL};
-    let current = KEYBOARD_HOOK.load(Ordering::Relaxed);
-    unsafe {
-        if enabled && current == 0 {
-            if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0) {
-                KEYBOARD_HOOK.store(hook.0 as isize, Ordering::Relaxed);
-            }
-        } else if !enabled && current != 0 {
-            let _ = UnhookWindowsHookEx(HHOOK(current as *mut _));
-            KEYBOARD_HOOK.store(0, Ordering::Relaxed);
-            WIN_KEY_DOWN.store(false, Ordering::Relaxed);
-            WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
-        }
+    let (action_tx, action_rx) = sync_channel::<KeyboardAction>(32);
+    if KEYBOARD_ACTION_SENDER.set(action_tx).is_ok() {
+        let worker_app = app_handle.clone();
+        let _ = std::thread::Builder::new()
+            .name("zenith-keyboard-action-worker".into())
+            .spawn(move || {
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    match action_rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(KeyboardAction::WinNumber(index)) => {
+                            send_start_menu_mask();
+                            let _ = worker_app.emit_to("dock", "dock-win-number", index);
+                        }
+                        Ok(KeyboardAction::EscapeConverter) => {
+                            crate::converter::request_close_converter_overlay_once(&worker_app);
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            });
     }
+
+    let _ = std::thread::Builder::new()
+        .name("zenith-keyboard-hook".into())
+        .spawn(move || {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                DispatchMessageW, GetMessageW, KillTimer, PeekMessageW, SetTimer,
+                TranslateMessage, UnhookWindowsHookEx, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_TIMER,
+            };
+            unsafe {
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let timer = SetTimer(None, 1, 200, None);
+                if timer == 0 {
+                    eprintln!("Zenith keyboard hook: timer creation failed");
+                    return;
+                }
+                let mut hook: Option<windows::Win32::UI::WindowsAndMessaging::HHOOK> = None;
+
+                let sync_hook =
+                    |hook: &mut Option<windows::Win32::UI::WindowsAndMessaging::HHOOK>| {
+                        let wanted =
+                            NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && dock_win_number_enabled();
+                        if wanted && hook.is_none() {
+                            if let Ok(h) =
+                                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0)
+                            {
+                                KEYBOARD_HOOK.store(h.0 as isize, Ordering::Relaxed);
+                                *hook = Some(h);
+                            }
+                        } else if !wanted && hook.is_some() {
+                            if let Some(h) = hook.take() {
+                                let _ = UnhookWindowsHookEx(h);
+                            }
+                            KEYBOARD_HOOK.store(0, Ordering::Relaxed);
+                            WIN_KEY_DOWN.store(false, Ordering::Relaxed);
+                            WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+                        }
+                    };
+
+                sync_hook(&mut hook);
+
+                while !SHUTTING_DOWN.load(Ordering::Relaxed)
+                    && GetMessageW(&mut msg, None, 0, 0).0 > 0
+                {
+                    if msg.message == WM_TIMER && msg.wParam.0 == timer {
+                        if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        sync_hook(&mut hook);
+                    } else {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+
+                let _ = KillTimer(None, timer);
+                if let Some(h) = hook.take() {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+                KEYBOARD_HOOK.store(0, Ordering::Relaxed);
+                WIN_KEY_DOWN.store(false, Ordering::Relaxed);
+                WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+            }
+        });
 }
 
 /// Maps the top-row digit keys `1`-`9` to the zero-based dock slot.
@@ -83,12 +264,7 @@ fn win_number_index(vk: u16) -> Option<u8> {
 
 /// The dock's Win+Number replacement can be turned off in Settings > Dock.
 fn dock_win_number_enabled() -> bool {
-    let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get() else {
-        return true;
-    };
-    crate::utils::get_setting_str(app, "zenith-dock-win-number-enabled")
-        .map(|v| v != "false")
-        .unwrap_or(true)
+    DOCK_WIN_NUMBER_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Whether one of Zenith's HUD overlays is enabled (`zenith-volume-overlay-enabled`,
@@ -151,16 +327,10 @@ fn send_start_menu_mask() {
     }
 }
 
-/// Hands the slot to the dock window, whose click handler already knows how to
-/// focus a running window or launch a pinned app.
+/// Hands the slot to the dock window via the keyboard action worker.
+#[allow(dead_code)]
 fn emit_dock_win_number(index: u8) {
-    let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get().cloned() else {
-        return;
-    };
-    // Never block the input pipeline on WebView IPC.
-    tauri::async_runtime::spawn(async move {
-        let _ = app.emit_to("dock", "dock-win-number", index);
-    });
+    send_keyboard_action(KeyboardAction::WinNumber(index));
 }
 
 unsafe extern "system" fn keyboard_hook_proc(
@@ -185,12 +355,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                 && vk_code == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE
                 && crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed)
             {
-                if let Some(app) = KEYBOARD_HOOK_APP_HANDLE
-                    .get()
-                    .or_else(|| MOUSE_HOOK_APP_HANDLE.get())
-                {
-                    crate::converter::request_close_converter_overlay_once(app);
-                }
+                send_keyboard_action(KeyboardAction::EscapeConverter);
             }
             if vk_code == VK_LWIN || vk_code == VK_RWIN {
                 if is_down {
@@ -220,8 +385,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                             && dock_win_number_enabled()
                         {
                             if WIN_NUMBER_HELD.swap(slot, Ordering::Relaxed) != slot {
-                                send_start_menu_mask();
-                                emit_dock_win_number(index);
+                                send_keyboard_action(KeyboardAction::WinNumber(index));
                             }
                             return windows::Win32::Foundation::LRESULT(1);
                         }
@@ -237,7 +401,48 @@ use crate::state::*;
 use crate::types::*;
 use crate::utils::*;
 
+static TASKBAR_HIDE_TX: OnceLock<SyncSender<()>> = OnceLock::new();
+
+pub(crate) fn should_handle_taskbar_event(
+    id_object: i32,
+    id_child: i32,
+    class_name: &str,
+) -> bool {
+    id_object == 0
+        && id_child == 0
+        && (class_name == "Shell_TrayWnd" || class_name == "Shell_SecondaryTrayWnd")
+}
+
+fn schedule_taskbar_hide() {
+    if let Some(tx) = TASKBAR_HIDE_TX.get() {
+        let _ = tx.try_send(());
+    }
+}
+
 pub fn setup_taskbar_hook() {
+    let (tx, rx) = sync_channel::<()>(1);
+    if TASKBAR_HIDE_TX.set(tx).is_ok() {
+        let _ = std::thread::Builder::new()
+            .name("zenith-taskbar-hide-worker".into())
+            .spawn(move || {
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    match rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(()) => {
+                            std::thread::sleep(Duration::from_millis(25));
+                            while rx.try_recv().is_ok() {}
+                            if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                                && !SHUTTING_DOWN.load(Ordering::Relaxed)
+                            {
+                                set_taskbar_visibility(false, false);
+                            }
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            });
+    }
+
     unsafe {
         use windows::Win32::UI::Accessibility::SetWinEventHook;
         use windows::Win32::UI::WindowsAndMessaging::{
@@ -407,7 +612,162 @@ unsafe extern "system" fn window_change_event_proc(
     }
 }
 
+static FG_META_TX: OnceLock<SyncSender<()>> = OnceLock::new();
+static THUMB_CAPTURE_TX: OnceLock<SyncSender<()>> = OnceLock::new();
+static PENDING_FOCUS_THUMB_HWND: AtomicIsize = AtomicIsize::new(0);
+static PENDING_FOCUS_THUMB_AT_MS: AtomicI64 = AtomicI64::new(0);
+static PENDING_RESTORE_THUMB_HWND: AtomicIsize = AtomicIsize::new(0);
+static PENDING_RESTORE_THUMB_AT_MS: AtomicI64 = AtomicI64::new(0);
+
+fn trigger_foreground_metadata_refresh() {
+    if let Some(tx) = FG_META_TX.get() {
+        let _ = tx.try_send(());
+    }
+}
+
+fn refresh_foreground_metadata() {
+    FOREGROUND_IS_START_MENU.store(crate::commands::is_start_menu_open(), Ordering::Relaxed);
+    let in_blocked = if MOUSE_CFG_GAME_MODE_ENABLED.load(Ordering::Relaxed)
+        && !MOUSE_CFG_GAME_MODE_SCOPE_ALL.load(Ordering::Relaxed)
+        && MOUSE_CFG_HAS_BLOCKED_APPS.load(Ordering::Relaxed)
+    {
+        if let Some(fg_exe) = get_foreground_process_name() {
+            let fg_lower = fg_exe.to_ascii_lowercase();
+            MOUSE_CFG_BLOCKED_APPS
+                .read()
+                .map(|list| list.iter().any(|b| b == &fg_lower))
+                .unwrap_or(false)
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    FOREGROUND_IN_BLOCKED_APPS.store(in_blocked, Ordering::Relaxed);
+}
+
+fn run_focus_thumbnail_capture(hwnd_raw: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IsIconic, IsWindow};
+    let hwnd = HWND(hwnd_raw as *mut _);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() {
+            return;
+        }
+    }
+    if crate::utils::is_window_fullscreen(hwnd) {
+        return;
+    }
+    let mut text = [0u16; 2];
+    unsafe {
+        if GetWindowTextW(hwnd, &mut text) == 0 {
+            return;
+        }
+    }
+    if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
+        if let Ok(guard) = cache.lock() {
+            if let Some((_, ts)) = guard.get(&hwnd_raw) {
+                if crate::utils::get_now_ms() - ts < 2000 {
+                    return;
+                }
+            }
+        }
+    }
+    if THUMB_CAPTURE_IN_FLIGHT.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let _guard = ThumbnailCaptureGuard;
+    if let Some(img) = crate::utils::capture_hwnd_to_base64(hwnd, 320, 200) {
+        cache_thumbnail(hwnd_raw, img);
+    }
+}
+
+fn run_restore_thumbnail_capture(hwnd_raw: isize) {
+    if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
+        if let Ok(guard) = cache.lock() {
+            if let Some((_, ts)) = guard.get(&hwnd_raw) {
+                if crate::utils::get_now_ms() - ts < 300 {
+                    return;
+                }
+            }
+        }
+    }
+    let hwnd = HWND(hwnd_raw as *mut _);
+    if let Some(img) = crate::utils::capture_hwnd_to_base64(hwnd, 320, 200) {
+        cache_thumbnail(hwnd_raw, img);
+    }
+}
+
 pub fn setup_thumbnail_capture(_app_handle: AppHandle) {
+    let (fg_tx, fg_rx) = sync_channel::<()>(1);
+    if FG_META_TX.set(fg_tx).is_ok() {
+        let _ = std::thread::Builder::new()
+            .name("zenith-fg-meta-worker".into())
+            .spawn(move || {
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    match fg_rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(()) => {
+                            while fg_rx.try_recv().is_ok() {}
+                            refresh_foreground_metadata();
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            });
+    }
+
+    let (thumb_tx, thumb_rx) = sync_channel::<()>(1);
+    if THUMB_CAPTURE_TX.set(thumb_tx).is_ok() {
+        let _ = std::thread::Builder::new()
+            .name("zenith-thumbnail-worker".into())
+            .spawn(move || {
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    match thumb_rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(()) => {
+                            loop {
+                                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let restore_hwnd = PENDING_RESTORE_THUMB_HWND.load(Ordering::Relaxed);
+                                let focus_hwnd = PENDING_FOCUS_THUMB_HWND.load(Ordering::Relaxed);
+                                if restore_hwnd == 0 && focus_hwnd == 0 {
+                                    break;
+                                }
+                                if restore_hwnd != 0 {
+                                    let due_at = PENDING_RESTORE_THUMB_AT_MS.load(Ordering::Relaxed) + 150;
+                                    let wait = due_at - crate::utils::get_now_ms();
+                                    if wait > 0 {
+                                        let _ = thumb_rx.recv_timeout(Duration::from_millis(wait as u64));
+                                    }
+                                    let target = PENDING_RESTORE_THUMB_HWND.swap(0, Ordering::Relaxed);
+                                    if target != 0 && !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                                        run_restore_thumbnail_capture(target);
+                                    }
+                                    continue;
+                                }
+                                let due_at = PENDING_FOCUS_THUMB_AT_MS.load(Ordering::Relaxed) + 200;
+                                let wait = due_at - crate::utils::get_now_ms();
+                                if wait > 0 {
+                                    let _ = thumb_rx.recv_timeout(Duration::from_millis(wait as u64));
+                                    if PENDING_FOCUS_THUMB_HWND.load(Ordering::Relaxed) != focus_hwnd
+                                        || PENDING_RESTORE_THUMB_HWND.load(Ordering::Relaxed) != 0
+                                    {
+                                        continue;
+                                    }
+                                }
+                                let target = PENDING_FOCUS_THUMB_HWND.swap(0, Ordering::Relaxed);
+                                if target != 0 && !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                                    run_focus_thumbnail_capture(target);
+                                }
+                            }
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            });
+    }
+
     unsafe {
         use windows::Win32::UI::Accessibility::SetWinEventHook;
         use windows::Win32::UI::WindowsAndMessaging::{
@@ -453,6 +813,8 @@ unsafe extern "system" fn focus_event_proc(
     }
     // Foreground moved — e.g. Snipping Tool opened/closed or got minimised.
     CAPTURE_RECHECK.store(true, Ordering::Relaxed);
+    trigger_foreground_metadata_refresh();
+
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongW, IsWindow, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
     };
@@ -479,51 +841,12 @@ unsafe extern "system" fn focus_event_proc(
         }
     }
 
-    // Keep the thumbnail cache warm for the focused window so that hovering a
-    // later-minimized window uses the cached image instead of restoring it.
-    std::thread::spawn(move || {
-        use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IsIconic, IsWindow};
-
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let hwnd = HWND(hwnd_raw as *mut _);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() {
-                return;
-            }
-        }
-
-        // Skip fullscreen windows (games, video players): capturing them can hitch.
-        if crate::utils::is_window_fullscreen(hwnd) {
-            return;
-        }
-
-        let mut text = [0u16; 2];
-        unsafe {
-            if GetWindowTextW(hwnd, &mut text) == 0 {
-                return;
-            }
-        }
-
-        // Refresh at most once per window every two seconds
-        if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
-            if let Ok(guard) = cache.lock() {
-                if let Some((_, ts)) = guard.get(&hwnd_raw) {
-                    if crate::utils::get_now_ms() - ts < 2000 {
-                        return;
-                    }
-                }
-            }
-        }
-
-        if THUMB_CAPTURE_IN_FLIGHT.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let _guard = ThumbnailCaptureGuard;
-
-        if let Some(img) = crate::utils::capture_hwnd_to_base64(hwnd, 320, 200) {
-            cache_thumbnail(hwnd_raw, img);
-        }
-    });
+    // Coalesce focus thumbnail warming onto the bounded worker thread.
+    PENDING_FOCUS_THUMB_AT_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
+    PENDING_FOCUS_THUMB_HWND.store(hwnd_raw, Ordering::Relaxed);
+    if let Some(tx) = THUMB_CAPTURE_TX.get() {
+        let _ = tx.try_send(());
+    }
 }
 
 static THUMB_CAPTURE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -623,49 +946,37 @@ unsafe extern "system" fn thumbnail_capture_proc(
     }
 
     let hwnd_raw = hwnd.0 as isize;
-
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-
-        // Skip if another capture refreshed this window very recently
-        if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
-            if let Ok(guard) = cache.lock() {
-                if let Some((_, ts)) = guard.get(&hwnd_raw) {
-                    if crate::utils::get_now_ms() - ts < 300 {
-                        return;
-                    }
-                }
-            }
-        }
-
-        let hwnd = HWND(hwnd_raw as *mut _);
-        if let Some(img) = crate::utils::capture_hwnd_to_base64(hwnd, 320, 200) {
-            cache_thumbnail(hwnd_raw, img);
-        }
-    });
+    PENDING_RESTORE_THUMB_AT_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
+    PENDING_RESTORE_THUMB_HWND.store(hwnd_raw, Ordering::Relaxed);
+    if let Some(tx) = THUMB_CAPTURE_TX.get() {
+        let _ = tx.try_send(());
+    }
 }
 
 unsafe extern "system" fn taskbar_event_proc(
     _h_win_event_hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
     _event: u32,
     hwnd: HWND,
-    _id_object: i32,
-    _id_child: i32,
+    id_object: i32,
+    id_child: i32,
     _dw_event_thread: u32,
     _dwms_event_time: u32,
 ) {
-    if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
-        let mut class_name = [0u8; 256];
-        let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class_name);
-        let class_str = std::str::from_utf8(&class_name[..len as usize]).unwrap_or("");
-
-        if class_str == "Shell_TrayWnd"
-            || class_str == "Shell_SecondaryTrayWnd"
-            || any_native_taskbar_visible()
-        {
-            // Taskbar is trying to show or move: slap it back down.
-            set_taskbar_visibility(false, false);
-        }
+    if !NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) || SHUTTING_DOWN.load(Ordering::Relaxed) {
+        return;
+    }
+    if hwnd.0.is_null() || id_object != 0 || id_child != 0 {
+        return;
+    }
+    let mut class_name = [0u8; 256];
+    let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class_name);
+    if len <= 0 {
+        return;
+    }
+    let class_str = std::str::from_utf8(&class_name[..len as usize]).unwrap_or("");
+    if should_handle_taskbar_event(id_object, id_child, class_str) {
+        // Taskbar is trying to show or move: schedule a debounced hide off the UI thread.
+        schedule_taskbar_hide();
     }
 }
 
@@ -1556,6 +1867,24 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     let is_start = is_start_class
                         && ((title == "Start" || title == "Search")
                             || is_start_menu_process(process_id));
+                    FOREGROUND_IS_START_MENU.store(is_start, Ordering::Relaxed);
+                    let in_blocked = if MOUSE_CFG_GAME_MODE_ENABLED.load(Ordering::Relaxed)
+                        && !MOUSE_CFG_GAME_MODE_SCOPE_ALL.load(Ordering::Relaxed)
+                        && MOUSE_CFG_HAS_BLOCKED_APPS.load(Ordering::Relaxed)
+                    {
+                        process_name_for_pid(process_id)
+                            .map(|exe| {
+                                let lower = exe.to_ascii_lowercase();
+                                MOUSE_CFG_BLOCKED_APPS
+                                    .read()
+                                    .map(|list| list.iter().any(|b| b == &lower))
+                                    .unwrap_or(false)
+                            })
+                            .unwrap_or(false)
+                    } else {
+                        false
+                    };
+                    FOREGROUND_IN_BLOCKED_APPS.store(in_blocked, Ordering::Relaxed);
                     let is_shell = class_str == "Shell_TrayWnd"
                         || class_str == "Shell_SecondaryTrayWnd"
                         || is_start;
@@ -2188,6 +2517,7 @@ static MH_RIGHT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LAST_MONITOR_UPDATE_MS: AtomicI64 = AtomicI64::new(0);
 static MH_CACHED_MON_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static MH_CACHED_MON_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+static MH_CACHED_MON_SCALE_MILLI: AtomicI32 = AtomicI32::new(1000);
 static CAPTURE_UI_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CAPTURE_RECHECK: AtomicBool = AtomicBool::new(true);
 static CAPTURE_LAST_SCAN_MS: AtomicI64 = AtomicI64::new(0);
@@ -2753,62 +3083,20 @@ fn maybe_trigger_converter_drag(cursor: windows::Win32::Foundation::POINT) {
         return;
     }
 
-    let Some(app) = MOUSE_HOOK_APP_HANDLE
-        .get()
-        .or_else(|| WINDOW_CHANGE_APP_HANDLE.get())
-    else {
-        CONVERTER_DRAG_TRIGGERED.store(false, Ordering::Release);
-        return;
-    };
-
     let attempt_id = CONVERTER_DRAG_ATTEMPT_ID.fetch_add(1, Ordering::AcqRel) + 1;
-    let app_clone = app.clone();
-    std::thread::spawn(move || {
-        if !CONVERTER_DRAG_ARMED.load(Ordering::Acquire)
-            || CONVERTER_DRAG_ATTEMPT_ID.load(Ordering::Acquire) != attempt_id
-        {
-            return;
-        }
-
-        let (source_valid, is_browser) = inspect_converter_source_at_point(down_pt, cfg.browser_drag);
-        if !source_valid {
-            return;
-        }
-
-        let over_notch_window =
-            is_point_over_notch_window(down_pt) || is_point_over_notch_window(cursor);
-        let radial_open = MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed);
-        let trigger_still_held = is_converter_trigger_held(cfg.trigger_key, drag_btn);
-        if !crate::converter::should_open_converter_drag(
-            cfg.enabled,
-            radial_open,
-            over_notch_window,
-            trigger_still_held,
-            drag_distance_sq,
-            threshold_px,
-        ) {
-            return;
-        }
-
-        if !CONVERTER_DRAG_ARMED.load(Ordering::Acquire)
-            || CONVERTER_DRAG_ATTEMPT_ID.load(Ordering::Acquire) != attempt_id
-        {
-            return;
-        }
-
-        crate::converter::CONVERTER_DRAG_IS_BROWSER.store(is_browser, Ordering::Relaxed);
-        let session_id = crate::converter::prepare_converter_overlay_open();
-        if !CONVERTER_DRAG_ARMED.load(Ordering::Acquire)
-            || CONVERTER_DRAG_ATTEMPT_ID.load(Ordering::Acquire) != attempt_id
-        {
-            crate::converter::close_converter_overlay_for_session(&app_clone, session_id);
-            return;
-        }
-        crate::commands::show_overlay_for_converter(&app_clone, cursor.x, cursor.y, session_id);
-    });
+    if !send_mouse_action(MouseAction::TriggerConverterDrag {
+        down_pt,
+        cursor,
+        drag_btn,
+        drag_distance_sq,
+        threshold_px,
+        attempt_id,
+    }) {
+        CONVERTER_DRAG_TRIGGERED.store(false, Ordering::Release);
+    }
 }
 
-fn handle_converter_drag_release(app: &AppHandle) {
+fn handle_converter_drag_release(_app: &AppHandle) {
     CONVERTER_DRAG_ARMED.store(false, Ordering::Release);
     CONVERTER_DRAG_ATTEMPT_ID.fetch_add(1, Ordering::AcqRel);
     let was_triggered = CONVERTER_DRAG_TRIGGERED.swap(false, Ordering::AcqRel);
@@ -2817,13 +3105,7 @@ fn handle_converter_drag_release(app: &AppHandle) {
     }
 
     let session_id = crate::converter::CONVERTER_DRAG_SESSION_ID.load(Ordering::Acquire);
-    let app_clone = app.clone();
-    std::thread::spawn(move || {
-        // Give Windows OLE DoDragDrop a brief window to dispatch IDropTarget::Drop
-        // after WM_LBUTTONUP/WM_RBUTTONUP arrives in the low-level mouse hook.
-        std::thread::sleep(Duration::from_millis(120));
-        crate::converter::close_converter_overlay_for_session(&app_clone, session_id);
-    });
+    let _ = send_mouse_action(MouseAction::CloseConverterDragAfterDelay { session_id });
 }
 
 fn release_converter_drag_if_armed(message: u32) {
@@ -2923,11 +3205,172 @@ pub fn set_radial_menu_open(open: bool) {
     MOUSE_RADIAL_MENU_OPEN.store(open, Ordering::Relaxed);
 }
 
+enum MouseAction {
+    ShowOverlayForRadial { x: i32, y: i32 },
+    CloseRadialMenu,
+    ToggleRadial { open: bool, x: i32, y: i32 },
+    EmitRadialRelease { x: i32, y: i32, elapsed: i64 },
+    EmitRadialCancel,
+    SaveRecordedTrigger(String),
+    InjectSyntheticMouse {
+        button: u32,
+        want_down: bool,
+        want_up: bool,
+    },
+    DismissDockMenu,
+    TriggerConverterDrag {
+        down_pt: windows::Win32::Foundation::POINT,
+        cursor: windows::Win32::Foundation::POINT,
+        drag_btn: u32,
+        drag_distance_sq: i32,
+        threshold_px: i32,
+        attempt_id: u64,
+    },
+    CloseConverterDragAfterDelay {
+        session_id: u64,
+    },
+    CloseConverterOverlayOnce,
+}
+
+static MOUSE_ACTION_SENDER: OnceLock<SyncSender<MouseAction>> = OnceLock::new();
+
+fn send_mouse_action(action: MouseAction) -> bool {
+    MOUSE_ACTION_SENDER
+        .get()
+        .is_some_and(|tx| tx.try_send(action).is_ok())
+}
+
+fn handle_mouse_action(app_handle: &AppHandle, action: MouseAction) {
+    match action {
+        MouseAction::ShowOverlayForRadial { x, y } => {
+            crate::commands::show_overlay_for_radial(app_handle, x, y);
+        }
+        MouseAction::CloseRadialMenu => {
+            crate::commands::close_radial_menu(app_handle.clone());
+        }
+        MouseAction::ToggleRadial { open, x, y } => {
+            if open {
+                crate::commands::show_overlay_for_radial(app_handle, x, y);
+            } else {
+                crate::commands::close_radial_menu(app_handle.clone());
+            }
+        }
+        MouseAction::EmitRadialRelease { x, y, elapsed } => {
+            let _ = app_handle.emit(
+                "radial-release",
+                serde_json::json!({
+                    "x": x,
+                    "y": y,
+                    "elapsed": elapsed
+                }),
+            );
+        }
+        MouseAction::EmitRadialCancel => {
+            let _ = app_handle.emit("radial-cancel", ());
+        }
+        MouseAction::SaveRecordedTrigger(recorded) => {
+            let _ = crate::commands::save_setting_sync(
+                app_handle.clone(),
+                "zenith-mouse-trigger-button".into(),
+                serde_json::Value::String(recorded.clone()),
+            );
+            let _ = app_handle.emit("mouse-trigger-recorded", recorded);
+        }
+        MouseAction::InjectSyntheticMouse {
+            button,
+            want_down,
+            want_up,
+        } => {
+            inject_synthetic_mouse(button, want_down, want_up);
+        }
+        MouseAction::DismissDockMenu => {
+            let _ = app_handle.emit("dock-dismiss-menu", ());
+        }
+        MouseAction::TriggerConverterDrag {
+            down_pt,
+            cursor,
+            drag_btn,
+            drag_distance_sq,
+            threshold_px,
+            attempt_id,
+        } => {
+            if !CONVERTER_DRAG_ARMED.load(Ordering::Acquire)
+                || CONVERTER_DRAG_ATTEMPT_ID.load(Ordering::Acquire) != attempt_id
+            {
+                return;
+            }
+            let cfg = crate::converter::get_converter_drag_config();
+            let (source_valid, is_browser) =
+                inspect_converter_source_at_point(down_pt, cfg.browser_drag);
+            if !source_valid {
+                return;
+            }
+            let over_notch_window =
+                is_point_over_notch_window(down_pt) || is_point_over_notch_window(cursor);
+            let radial_open = MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed);
+            let trigger_still_held = is_converter_trigger_held(cfg.trigger_key, drag_btn);
+            if !crate::converter::should_open_converter_drag(
+                cfg.enabled,
+                radial_open,
+                over_notch_window,
+                trigger_still_held,
+                drag_distance_sq,
+                threshold_px,
+            ) {
+                return;
+            }
+            if !CONVERTER_DRAG_ARMED.load(Ordering::Acquire)
+                || CONVERTER_DRAG_ATTEMPT_ID.load(Ordering::Acquire) != attempt_id
+            {
+                return;
+            }
+            crate::converter::CONVERTER_DRAG_IS_BROWSER.store(is_browser, Ordering::Relaxed);
+            let session_id = crate::converter::prepare_converter_overlay_open();
+            if !CONVERTER_DRAG_ARMED.load(Ordering::Acquire)
+                || CONVERTER_DRAG_ATTEMPT_ID.load(Ordering::Acquire) != attempt_id
+            {
+                crate::converter::close_converter_overlay_for_session(app_handle, session_id);
+                return;
+            }
+            crate::commands::show_overlay_for_converter(app_handle, cursor.x, cursor.y, session_id);
+        }
+        MouseAction::CloseConverterDragAfterDelay { session_id } => {
+            let app_clone = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    crate::converter::close_converter_overlay_for_session(&app_clone, session_id);
+                })
+                .await;
+            });
+        }
+        MouseAction::CloseConverterOverlayOnce => {
+            crate::converter::request_close_converter_overlay_once(app_handle);
+        }
+    }
+}
+
 pub fn setup_mouse_hook(app_handle: AppHandle) {
     let _ = MOUSE_HOOK_APP_HANDLE.set(app_handle.clone());
     let (updates, receiver) = sync_channel::<()>(1);
     if MOUSE_HOOK_UPDATES.set(updates).is_err() {
         return;
+    }
+    let (action_tx, action_rx) = sync_channel::<MouseAction>(64);
+    if MOUSE_ACTION_SENDER.set(action_tx).is_ok() {
+        let action_app = app_handle.clone();
+        std::thread::Builder::new()
+            .name("zenith-mouse-action-worker".into())
+            .spawn(move || {
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    match action_rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(action) => handle_mouse_action(&action_app, action),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            })
+            .expect("Failed to start mouse action worker");
     }
     setup_volume_mixer_watchdog(app_handle.clone());
     setup_dock_edge_watchdog(app_handle.clone());
@@ -3042,12 +3485,10 @@ fn run_mouse_hook_thread() {
                     let dist_sq = dx * dx + dy * dy;
                     if held_ms >= HOLD_TRIGGER_DELAY_MS || dist_sq >= HOLD_SLOP_PX * HOLD_SLOP_PX {
                         MOUSE_RADIAL_MENU_OPEN.store(true, Ordering::Relaxed);
-                        if let Some(app) = MOUSE_HOOK_APP_HANDLE.get() {
-                            let app_clone = app.clone();
-                            std::thread::spawn(move || {
-                                crate::commands::show_overlay_for_radial(&app_clone, down_pt.x, down_pt.y);
-                            });
-                        }
+                        let _ = send_mouse_action(MouseAction::ShowOverlayForRadial {
+                            x: down_pt.x,
+                            y: down_pt.y,
+                        });
                     }
                 }
 
@@ -3071,7 +3512,11 @@ fn run_mouse_hook_thread() {
                         let btn_ordinal = MOUSE_RADIAL_ARMED_BTN.load(Ordering::Acquire);
                         if btn_ordinal != 0 {
                             MOUSE_RADIAL_CLICK_INJECTED.store(btn_ordinal, Ordering::Release);
-                            inject_synthetic_mouse(btn_ordinal, true, false);
+                            let _ = send_mouse_action(MouseAction::InjectSyntheticMouse {
+                                button: btn_ordinal,
+                                want_down: true,
+                                want_up: false,
+                            });
                         }
                     }
                 }
@@ -3080,12 +3525,7 @@ fn run_mouse_hook_thread() {
                 if crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed)
                     && is_vk_down(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE)
                 {
-                    if let Some(app) = MOUSE_HOOK_APP_HANDLE
-                        .get()
-                        .or_else(|| WINDOW_CHANGE_APP_HANDLE.get())
-                    {
-                        crate::converter::request_close_converter_overlay_once(app);
-                    }
+                    let _ = send_mouse_action(MouseAction::CloseConverterOverlayOnce);
                 }
                 if CONVERTER_DRAG_ARMED.load(Ordering::Acquire) {
                     let btn = CONVERTER_DRAG_BUTTON.load(Ordering::Relaxed);
@@ -3823,26 +4263,10 @@ fn classify_mouse_msg(msg: u32, mouse_data: u32) -> Option<(MouseBtn, bool)> {
     }
 }
 
-fn matches_mouse_trigger(btn: MouseBtn, trigger_setting: &str) -> bool {
-    let lower = trigger_setting.to_ascii_lowercase();
-    let parts: Vec<&str> = lower.split('+').map(|s| s.trim()).collect();
+fn matches_mouse_trigger_cached(btn: MouseBtn) -> bool {
     let (ctrl, alt, shift, win) = get_modifier_keys();
-    let req_ctrl = parts.contains(&"ctrl") || parts.contains(&"control");
-    let req_alt = parts.contains(&"alt") || parts.contains(&"option");
-    let req_shift = parts.contains(&"shift");
-    let req_win = parts.contains(&"win") || parts.contains(&"super");
-
-    if ctrl != req_ctrl || alt != req_alt || shift != req_shift || win != req_win {
-        return false;
-    }
-
-    match btn {
-        MouseBtn::Middle => parts.contains(&"middle") || parts.contains(&"wheel") || parts.contains(&"mouse3"),
-        MouseBtn::X1 => parts.contains(&"x1") || parts.contains(&"mouse4") || parts.contains(&"back"),
-        MouseBtn::X2 => parts.contains(&"x2") || parts.contains(&"mouse5") || parts.contains(&"forward"),
-        MouseBtn::Left => parts.contains(&"left") || parts.contains(&"mouse1"),
-        MouseBtn::Right => parts.contains(&"right") || parts.contains(&"mouse2"),
-    }
+    let packed = MOUSE_CFG_TRIGGER_PACKED.load(Ordering::Relaxed);
+    matches_mouse_trigger_with_mods(btn, ctrl, alt, shift, win, packed)
 }
 
 fn format_recorded_trigger(btn: MouseBtn) -> String {
@@ -3911,12 +4335,10 @@ unsafe extern "system" fn mouse_hook_proc(
             let held_ms = hook_tick_ms() - down_time;
             if dist_sq >= HOLD_SLOP_PX * HOLD_SLOP_PX || held_ms >= HOLD_TRIGGER_DELAY_MS {
                 MOUSE_RADIAL_MENU_OPEN.store(true, Ordering::Relaxed);
-                if let Some(app) = MOUSE_HOOK_APP_HANDLE.get().or_else(|| WINDOW_CHANGE_APP_HANDLE.get()) {
-                    let app_clone = app.clone();
-                    std::thread::spawn(move || {
-                        crate::commands::show_overlay_for_radial(&app_clone, down_pt.x, down_pt.y);
-                    });
-                }
+                let _ = send_mouse_action(MouseAction::ShowOverlayForRadial {
+                    x: down_pt.x,
+                    y: down_pt.y,
+                });
             }
         }
         maybe_trigger_converter_drag(cursor);
@@ -3930,17 +4352,7 @@ unsafe extern "system" fn mouse_hook_proc(
             if !is_bare_left_or_right {
                 let recorded = format_recorded_trigger(btn);
                 MOUSE_RADIAL_RECORDING.store(false, Ordering::Relaxed);
-                if let Some(app) = MOUSE_HOOK_APP_HANDLE.get().or_else(|| WINDOW_CHANGE_APP_HANDLE.get()) {
-                    let app_clone = app.clone();
-                    std::thread::spawn(move || {
-                        let _ = crate::commands::save_setting(
-                            app_clone.clone(),
-                            "zenith-mouse-trigger-button".into(),
-                            serde_json::Value::String(recorded.clone()),
-                        );
-                        let _ = app_clone.emit("mouse-trigger-recorded", recorded);
-                    });
-                }
+                let _ = send_mouse_action(MouseAction::SaveRecordedTrigger(recorded));
                 return windows::Win32::Foundation::LRESULT(1);
             }
         }
@@ -3948,136 +4360,123 @@ unsafe extern "system" fn mouse_hook_proc(
 
     // 2. Mouse Radial Menu Trigger (Rovyl state machine)
     if let Some((btn, is_down)) = classify_mouse_msg(message, data.mouseData) {
-        if let Some(app) = MOUSE_HOOK_APP_HANDLE.get().or_else(|| WINDOW_CHANGE_APP_HANDLE.get()) {
-            let radial_enabled = crate::utils::get_setting_str(app, "zenith-mouse-radial-enabled").as_deref() != Some("false");
-            if radial_enabled {
-                let trigger_btn = crate::utils::get_setting_str(app, "zenith-mouse-trigger-button").unwrap_or_else(|| "middle".into());
-                if matches_mouse_trigger(btn, &trigger_btn) {
-                    // Game mode protection
-                    let game_mode_enabled = crate::utils::get_setting_str(app, "zenith-mouse-game-mode-enabled").as_deref() != Some("false");
-                    let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
-                    let blocked = if game_mode_enabled && fg_fs {
-                        let scope = crate::utils::get_setting_str(app, "zenith-mouse-game-mode-scope").unwrap_or_else(|| "all".into());
-                        if scope == "all" {
-                            true
-                        } else {
-                            let blocked_apps = crate::utils::get_setting_str(app, "zenith-mouse-game-mode-blocked-apps").unwrap_or_default();
-                            let fg_exe = get_foreground_process_name().unwrap_or_default().to_ascii_lowercase();
-                            blocked_apps.to_ascii_lowercase().split(',').any(|b| b.trim() == fg_exe)
+        let radial_enabled = MOUSE_CFG_RADIAL_ENABLED.load(Ordering::Relaxed);
+        if radial_enabled {
+            if matches_mouse_trigger_cached(btn) {
+                // Game mode protection (lock-free cached state; never OpenProcess in hook)
+                let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
+                let blocked = MOUSE_CFG_GAME_MODE_ENABLED.load(Ordering::Relaxed)
+                    && fg_fs
+                    && (MOUSE_CFG_GAME_MODE_SCOPE_ALL.load(Ordering::Relaxed)
+                        || (MOUSE_CFG_HAS_BLOCKED_APPS.load(Ordering::Relaxed)
+                            && FOREGROUND_IN_BLOCKED_APPS.load(Ordering::Relaxed)));
+
+                if !blocked {
+                    let trigger_hold = MOUSE_CFG_TRIGGER_HOLD.load(Ordering::Relaxed);
+                    let cursor_pt = data.pt;
+                    let btn_ordinal = mouse_btn_ordinal(btn);
+
+                    if trigger_hold {
+                        if is_down {
+                            MOUSE_RADIAL_DOWN_TIME.store(hook_tick_ms(), Ordering::Relaxed);
+                            MOUSE_RADIAL_DOWN_POINT.store(pack_cursor(cursor_pt), Ordering::Relaxed);
+                            MOUSE_RADIAL_ARMED_BTN.store(btn_ordinal, Ordering::Relaxed);
+                            MOUSE_RADIAL_HOLD_ARMED.store(true, Ordering::Release);
+                            MOUSE_RADIAL_MENU_OPEN.store(false, Ordering::Relaxed);
+                            return windows::Win32::Foundation::LRESULT(1);
+                        } else if MOUSE_RADIAL_HOLD_ARMED.swap(false, Ordering::AcqRel)
+                            || MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed)
+                        {
+                            if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
+                                let down_time = MOUSE_RADIAL_DOWN_TIME.load(Ordering::Relaxed);
+                                let elapsed = hook_tick_ms() - down_time;
+                                let down_pt = unpack_cursor(MOUSE_RADIAL_DOWN_POINT.load(Ordering::Relaxed));
+                                let dx = cursor_pt.x - down_pt.x;
+                                let dy = cursor_pt.y - down_pt.y;
+                                let dist_sq = dx * dx + dy * dy;
+
+                                // Short stationary tap: user wanted a native click (e.g. middle-click link/tab)
+                                if elapsed <= PASSTHROUGH_MAX_MS
+                                    && dist_sq <= PASSTHROUGH_SLOP_PX * PASSTHROUGH_SLOP_PX
+                                {
+                                    MOUSE_RADIAL_MENU_OPEN.store(false, Ordering::Relaxed);
+                                    let _ = send_mouse_action(MouseAction::CloseRadialMenu);
+                                    let _ = send_mouse_action(MouseAction::InjectSyntheticMouse {
+                                        button: btn_ordinal,
+                                        want_down: true,
+                                        want_up: true,
+                                    });
+                                } else {
+                                    // Gesture confirmed: let RadialMenu resolve aim at release point, run Launch Echo / folder nav, or cancel on hub
+                                    let (rel_x, rel_y) = screen_to_radial_css(cursor_pt.x, cursor_pt.y);
+                                    let _ = send_mouse_action(MouseAction::EmitRadialRelease {
+                                        x: rel_x,
+                                        y: rel_y,
+                                        elapsed,
+                                    });
+                                }
+                            } else {
+                                // Released before hold threshold without drag: pass through native click with ZERO overlay flash!
+                                let _ = send_mouse_action(MouseAction::InjectSyntheticMouse {
+                                    button: btn_ordinal,
+                                    want_down: true,
+                                    want_up: true,
+                                });
+                            }
+                            return windows::Win32::Foundation::LRESULT(1);
                         }
                     } else {
-                        false
-                    };
-
-                    if !blocked {
-                        let trigger_mode = crate::utils::get_setting_str(app, "zenith-mouse-trigger-mode").unwrap_or_else(|| "hold".into());
-                        let cursor_pt = data.pt;
-                        let btn_ordinal = mouse_btn_ordinal(btn);
-
-                        if trigger_mode == "hold" {
-                            if is_down {
-                                MOUSE_RADIAL_DOWN_TIME.store(hook_tick_ms(), Ordering::Relaxed);
-                                MOUSE_RADIAL_DOWN_POINT.store(pack_cursor(cursor_pt), Ordering::Relaxed);
-                                MOUSE_RADIAL_ARMED_BTN.store(btn_ordinal, Ordering::Relaxed);
-                                MOUSE_RADIAL_HOLD_ARMED.store(true, Ordering::Release);
-                                MOUSE_RADIAL_MENU_OPEN.store(false, Ordering::Relaxed);
-                                return windows::Win32::Foundation::LRESULT(1);
-                            } else if MOUSE_RADIAL_HOLD_ARMED.swap(false, Ordering::AcqRel) || MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
-                                if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
-                                    let down_time = MOUSE_RADIAL_DOWN_TIME.load(Ordering::Relaxed);
-                                    let elapsed = hook_tick_ms() - down_time;
-                                    let down_pt = unpack_cursor(MOUSE_RADIAL_DOWN_POINT.load(Ordering::Relaxed));
-                                    let dx = cursor_pt.x - down_pt.x;
-                                    let dy = cursor_pt.y - down_pt.y;
-                                    let dist_sq = dx * dx + dy * dy;
-
-                                    // Short stationary tap: user wanted a native click (e.g. middle-click link/tab)
-                                    if elapsed <= PASSTHROUGH_MAX_MS && dist_sq <= PASSTHROUGH_SLOP_PX * PASSTHROUGH_SLOP_PX {
-                                        MOUSE_RADIAL_MENU_OPEN.store(false, Ordering::Relaxed);
-                                        let app_clone = app.clone();
-                                        std::thread::spawn(move || {
-                                            crate::commands::close_radial_menu(app_clone);
-                                        });
-                                        inject_synthetic_mouse(btn_ordinal, true, true);
-                                    } else {
-                                        // Gesture confirmed: let RadialMenu resolve aim at release point, run Launch Echo / folder nav, or cancel on hub
-                                        let (rel_x, rel_y) = screen_to_radial_css(cursor_pt.x, cursor_pt.y);
-                                        let app_clone = app.clone();
-                                        std::thread::spawn(move || {
-                                            let _ = app_clone.emit(
-                                                "radial-release",
-                                                serde_json::json!({
-                                                    "x": rel_x,
-                                                    "y": rel_y,
-                                                    "elapsed": elapsed
-                                                }),
-                                            );
-                                        });
-                                    }
-                                } else {
-                                    // Released before hold threshold without drag: pass through native click with ZERO overlay flash!
-                                    inject_synthetic_mouse(btn_ordinal, true, true);
-                                }
-                                return windows::Win32::Foundation::LRESULT(1);
-                            }
+                        // Click mode
+                        if is_down {
+                            MOUSE_RADIAL_DOWN_TIME.store(hook_tick_ms(), Ordering::Relaxed);
+                            MOUSE_RADIAL_DOWN_POINT.store(pack_cursor(cursor_pt), Ordering::Relaxed);
+                            MOUSE_RADIAL_ARMED_BTN.store(btn_ordinal, Ordering::Relaxed);
+                            MOUSE_RADIAL_CLICK_ARMED.store(true, Ordering::Release);
+                            MOUSE_RADIAL_CLICK_INJECTED.store(0, Ordering::Release);
+                            return windows::Win32::Foundation::LRESULT(1);
                         } else {
-                            // Click mode
-                            if is_down {
-                                MOUSE_RADIAL_DOWN_TIME.store(hook_tick_ms(), Ordering::Relaxed);
-                                MOUSE_RADIAL_DOWN_POINT.store(pack_cursor(cursor_pt), Ordering::Relaxed);
-                                MOUSE_RADIAL_ARMED_BTN.store(btn_ordinal, Ordering::Relaxed);
-                                MOUSE_RADIAL_CLICK_ARMED.store(true, Ordering::Release);
-                                MOUSE_RADIAL_CLICK_INJECTED.store(0, Ordering::Release);
-                                return windows::Win32::Foundation::LRESULT(1);
-                            } else {
-                                let was_armed = MOUSE_RADIAL_CLICK_ARMED.swap(false, Ordering::AcqRel);
-                                let injected = MOUSE_RADIAL_CLICK_INJECTED.swap(0, Ordering::AcqRel);
+                            let was_armed = MOUSE_RADIAL_CLICK_ARMED.swap(false, Ordering::AcqRel);
+                            let injected = MOUSE_RADIAL_CLICK_INJECTED.swap(0, Ordering::AcqRel);
 
-                                if injected != 0 {
-                                    // The DOWN was already injected mid-press: release the UP owed
-                                    inject_synthetic_mouse(injected, false, true);
-                                    if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
-                                        MOUSE_RADIAL_MENU_OPEN.store(false, Ordering::Relaxed);
-                                        let app_clone = app.clone();
-                                        std::thread::spawn(move || {
-                                            crate::commands::close_radial_menu(app_clone);
-                                        });
-                                    }
-                                } else if was_armed {
-                                    let down_time = MOUSE_RADIAL_DOWN_TIME.load(Ordering::Relaxed);
-                                    let elapsed = hook_tick_ms() - down_time;
-                                    let down_pt = unpack_cursor(MOUSE_RADIAL_DOWN_POINT.load(Ordering::Relaxed));
-                                    let dx = cursor_pt.x - down_pt.x;
-                                    let dy = cursor_pt.y - down_pt.y;
-                                    let dist_sq = dx * dx + dy * dy;
-
-                                    if elapsed < CLICK_HOLD_MS && dist_sq < CLICK_DRAG_PX * CLICK_DRAG_PX {
-                                        let currently_open = MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed);
-                                        let app_clone = app.clone();
-                                        std::thread::spawn(move || {
-                                            if !currently_open {
-                                                crate::commands::show_overlay_for_radial(&app_clone, cursor_pt.x, cursor_pt.y);
-                                            } else {
-                                                crate::commands::close_radial_menu(app_clone);
-                                            }
-                                        });
-                                    }
+                            if injected != 0 {
+                                // The DOWN was already injected mid-press: release the UP owed
+                                let _ = send_mouse_action(MouseAction::InjectSyntheticMouse {
+                                    button: injected,
+                                    want_down: false,
+                                    want_up: true,
+                                });
+                                if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
+                                    MOUSE_RADIAL_MENU_OPEN.store(false, Ordering::Relaxed);
+                                    let _ = send_mouse_action(MouseAction::CloseRadialMenu);
                                 }
-                                return windows::Win32::Foundation::LRESULT(1);
+                            } else if was_armed {
+                                let down_time = MOUSE_RADIAL_DOWN_TIME.load(Ordering::Relaxed);
+                                let elapsed = hook_tick_ms() - down_time;
+                                let down_pt = unpack_cursor(MOUSE_RADIAL_DOWN_POINT.load(Ordering::Relaxed));
+                                let dx = cursor_pt.x - down_pt.x;
+                                let dy = cursor_pt.y - down_pt.y;
+                                let dist_sq = dx * dx + dy * dy;
+
+                                if elapsed < CLICK_HOLD_MS && dist_sq < CLICK_DRAG_PX * CLICK_DRAG_PX {
+                                    let currently_open = MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed);
+                                    let _ = send_mouse_action(MouseAction::ToggleRadial {
+                                        open: !currently_open,
+                                        x: cursor_pt.x,
+                                        y: cursor_pt.y,
+                                    });
+                                }
                             }
+                            return windows::Win32::Foundation::LRESULT(1);
                         }
                     }
-                } else if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed)
-                    && btn == MouseBtn::Right
-                    && is_down
-                {
-                    // Right-click cancels and closes
-                    let app_clone = app.clone();
-                    std::thread::spawn(move || {
-                        let _ = app_clone.emit("radial-cancel", ());
-                    });
-                    return windows::Win32::Foundation::LRESULT(1);
                 }
+            } else if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed)
+                && btn == MouseBtn::Right
+                && is_down
+            {
+                // Right-click cancels and closes
+                let _ = send_mouse_action(MouseAction::EmitRadialCancel);
+                return windows::Win32::Foundation::LRESULT(1);
             }
         }
     }
@@ -4086,12 +4485,7 @@ unsafe extern "system" fn mouse_hook_proc(
     // WM_LBUTTONDOWN is allowed through so it reaches the fullscreen overlay window and clicks radial items/scrim.
     if code >= 0 && MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
         if wparam.0 == WM_RBUTTONDOWN as usize {
-            if let Some(app) = MOUSE_HOOK_APP_HANDLE.get() {
-                let app_clone = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = app_clone.emit("radial-cancel", ());
-                });
-            }
+            let _ = send_mouse_action(MouseAction::EmitRadialCancel);
             return windows::Win32::Foundation::LRESULT(1);
         } else if wparam.0 == 0x0207 /* WM_MBUTTONDOWN */
             || wparam.0 == 0x020B /* WM_XBUTTONDOWN */
@@ -4105,11 +4499,13 @@ unsafe extern "system" fn mouse_hook_proc(
     release_converter_drag_if_armed(message);
 
     // Start closes itself on the press of a click outside it, the dock's
-    // Start button included, before that click reaches Zenith. The hook sees
-    // the press first, so it records whether Start was open for the click to
-    // use. A cheap foreground check, and only on presses.
+    // Start button included, before that click reaches Zenith. Read the
+    // asynchronously maintained foreground flag without calling OpenProcess in the hook.
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize {
-        START_OPEN_AT_PRESS.store(crate::commands::is_start_menu_open(), Ordering::Relaxed);
+        START_OPEN_AT_PRESS.store(
+            FOREGROUND_IS_START_MENU.load(Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
     }
     // A dock menu or the Add App popup closes when you press outside it. The
     // dock window's region keeps it from catching that press, so the dock
@@ -4122,12 +4518,7 @@ unsafe extern "system" fn mouse_hook_proc(
         let point = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
         if !dock_takes_press(point) {
             MENU_IS_OPEN.store(false, Ordering::Relaxed);
-            if let Some(app) = WINDOW_CHANGE_APP_HANDLE.get().cloned() {
-                // Off the hook thread: a low-level hook must return quickly.
-                std::thread::spawn(move || {
-                    let _ = app.emit("dock-dismiss-menu", ());
-                });
-            }
+            let _ = send_mouse_action(MouseAction::DismissDockMenu);
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
@@ -4229,18 +4620,28 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             if let Ok(Some(monitor)) = app_handle.primary_monitor() {
                 let pos = *monitor.position();
                 let size = *monitor.size();
-                *MH_CACHED_MON_POS.lock().unwrap() = Some((pos.x, pos.y));
-                *MH_CACHED_MON_SIZE.lock().unwrap() = Some((size.width, size.height));
+                *MH_CACHED_MON_POS.lock().unwrap_or_else(|e| e.into_inner()) = Some((pos.x, pos.y));
+                *MH_CACHED_MON_SIZE.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((size.width, size.height));
+                MH_CACHED_MON_SCALE_MILLI.store(
+                    (monitor.scale_factor() * 1000.0).round().max(250.0) as i32,
+                    Ordering::Relaxed,
+                );
                 MH_LAST_MONITOR_UPDATE_MS.store(now, Ordering::Relaxed);
             }
         }
 
-        let cached_pos = MH_CACHED_MON_POS.lock().unwrap().unwrap_or((0, 0));
-        let cached_size = MH_CACHED_MON_SIZE.lock().unwrap().unwrap_or((1920, 1080));
+        let cached_pos_opt = *MH_CACHED_MON_POS.lock().unwrap_or_else(|e| e.into_inner());
+        let cached_size_opt = *MH_CACHED_MON_SIZE.lock().unwrap_or_else(|e| e.into_inner());
+        let has_cached_mon = cached_pos_opt.is_some() && cached_size_opt.is_some();
+        let cached_pos = cached_pos_opt.unwrap_or((0, 0));
+        let cached_size = cached_size_opt.unwrap_or((1920, 1080));
         let mon_x = cached_pos.0;
         let mon_y = cached_pos.1;
         let mon_w = cached_size.0 as i32;
         let mon_h = cached_size.1 as i32;
+        let mon_scale =
+            (MH_CACHED_MON_SCALE_MILLI.load(Ordering::Relaxed).max(250) as f64) / 1000.0;
 
         let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
 
@@ -4272,24 +4673,19 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let over_card = !at_left_edge
                 && !in_mixer
                 && MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                && app_handle
-                    .primary_monitor()
-                    .ok()
-                    .flatten()
-                    .is_some_and(|m| {
-                        let zenith_scale = crate::utils::get_zenith_scale(app_handle);
-                        let ms = m.size();
-                        let mp = m.position();
-                        let sc = m.scale_factor() * zenith_scale;
-                        let nw = (42.0 * sc) as i32;
-                        let nh = (196.0 * sc) as i32;
-                        let nx = mp.x;
-                        let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
-                        cursor.x >= nx
-                            && cursor.x <= nx + nw
-                            && cursor.y >= ny
-                            && cursor.y <= ny + nh
-                    });
+                && has_cached_mon
+                && {
+                    let zenith_scale = crate::utils::get_zenith_scale(app_handle);
+                    let sc = mon_scale * zenith_scale;
+                    let nw = (42.0 * sc) as i32;
+                    let nh = (196.0 * sc) as i32;
+                    let nx = mon_x;
+                    let ny = mon_y + (mon_h / 2) - (nh / 2);
+                    cursor.x >= nx
+                        && cursor.x <= nx + nw
+                        && cursor.y >= ny
+                        && cursor.y <= ny + nh
+                };
 
             if at_left_edge || in_mixer || over_card {
                 MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
@@ -4374,35 +4770,22 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 // The overlay applies `zenith-scale` as CSS zoom, so the cards
                 // are larger than 42x196 CSS px for non-default scales.
                 let zenith_scale = crate::utils::get_zenith_scale(app_handle);
+                let sc = mon_scale * zenith_scale;
+                let nw = (42.0 * sc) as i32;
+                let nh = (196.0 * sc) as i32;
+                let ny = mon_y + (mon_h / 2) - (nh / 2);
                 let over_left = in_mixer
-                    || if let Ok(Some(m)) = ov_win.primary_monitor() {
-                        let ms = m.size();
-                        let mp = m.position();
-                        let sc = m.scale_factor() * zenith_scale;
-                        let nw = (42.0 * sc) as i32;
-                        let nh = (196.0 * sc) as i32;
-                        let nx = mp.x;
-                        let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
-                        cursor.x >= nx
-                            && cursor.x <= nx + nw
-                            && cursor.y >= ny
-                            && cursor.y <= ny + nh
-                    } else {
-                        false
-                    };
+                    || (has_cached_mon
+                        && cursor.x >= mon_x
+                        && cursor.x <= mon_x + nw
+                        && cursor.y >= ny
+                        && cursor.y <= ny + nh);
 
-                let over_right = if let Ok(Some(m)) = ov_win.primary_monitor() {
-                    let ms = m.size();
-                    let mp = m.position();
-                    let sc = m.scale_factor() * zenith_scale;
-                    let nw = (42.0 * sc) as i32;
-                    let nh = (196.0 * sc) as i32;
-                    let nx = mp.x + ms.width as i32 - nw;
-                    let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
-                    cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                } else {
-                    false
-                };
+                let over_right = has_cached_mon
+                    && cursor.x >= (mon_x + mon_w - nw)
+                    && cursor.x <= (mon_x + mon_w)
+                    && cursor.y >= ny
+                    && cursor.y <= ny + nh;
 
                 let over_converter_ring = cursor_over_converter_ring(&ov_win, cursor);
                 let should_ignore = !(over_left || over_right || over_converter_ring);
@@ -4763,11 +5146,16 @@ pub fn sync_overlays(app: &AppHandle) {
     }
 }
 
-pub fn register_appbar(window: tauri::WebviewWindow) {
+/// Registers and positions the main AppBar while `MAIN_APPBAR_LOCK` may be held.
+/// Returns `true` when the caller should invoke `window.show()` *after* releasing
+/// the lock so synchronous main-thread dispatches never deadlock with it.
+fn register_appbar_locked(window: &tauri::WebviewWindow) -> bool {
     if let Some(monitor) = crate::utils::get_target_monitor(window.app_handle(), "zenith-notch-display") {
         let m_size = monitor.size();
         let m_pos = monitor.position();
-        let hwnd = window.hwnd().unwrap();
+        let Ok(hwnd) = window.hwnd() else {
+            return false;
+        };
         let scale = monitor.scale_factor();
         let zenith_scale =
             crate::utils::notch_scale_for(crate::utils::get_zenith_scale(window.app_handle()), &monitor);
@@ -4862,9 +5250,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
             // to blank/hide when other windows were minimized or closed.
             re_assert_topmost(hwnd);
 
-            if !window.is_visible().unwrap_or(false) {
-                let _ = window.show();
-            }
+            !IsWindowVisible(hwnd).as_bool()
         }
     } else {
         let w = window.clone();
@@ -4874,11 +5260,16 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
                 if crate::utils::get_target_monitor(w.app_handle(), "zenith-notch-display").is_some() {
                     // Reconcile rather than register directly: the notch mode
                     // may have changed while waiting for the monitor.
-                    reconcile_main_appbar(w.app_handle());
+                    let w_blocking = w.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        reconcile_main_appbar(w_blocking.app_handle());
+                    })
+                    .await;
                     break;
                 }
             }
         });
+        false
     }
 }
 
@@ -4893,39 +5284,43 @@ fn lock_main_appbar() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Apply a reservation decision to the main window. Callers must hold
-/// `MAIN_APPBAR_LOCK`.
-fn set_main_appbar_reservation(main_win: tauri::WebviewWindow, reserve: bool) {
+/// `MAIN_APPBAR_LOCK`. Returns `true` if `main_win.show()` should be called
+/// after releasing `MAIN_APPBAR_LOCK`.
+fn set_main_appbar_reservation(main_win: &tauri::WebviewWindow, reserve: bool) -> bool {
     if reserve {
-        register_appbar(main_win);
-    } else if let Ok(hwnd) = main_win.hwnd() {
-        // Ask the shell to remove the reservation unconditionally: the flag
-        // may look clean while the shell still holds the strip.
-        unregister_appbar_native(hwnd);
-        MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+        register_appbar_locked(main_win)
+    } else {
+        if let Ok(hwnd) = main_win.hwnd() {
+            // Ask the shell to remove the reservation unconditionally: the flag
+            // may look clean while the shell still holds the strip.
+            unregister_appbar_native(hwnd);
+            MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
 
-        if let Some(monitor) = crate::utils::get_target_monitor(main_win.app_handle(), "zenith-notch-display") {
-            let m_pos = monitor.position();
-            let m_size = monitor.size();
-            let scale = monitor.scale_factor();
-            let zenith_scale =
-                crate::utils::notch_scale_for(crate::utils::get_zenith_scale(main_win.app_handle()), &monitor);
-            let target_height = (420.0 * zenith_scale * scale) as i32;
-            unsafe {
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-                };
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    m_pos.x,
-                    m_pos.y,
-                    m_size.width as i32,
-                    target_height,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
+            if let Some(monitor) = crate::utils::get_target_monitor(main_win.app_handle(), "zenith-notch-display") {
+                let m_pos = monitor.position();
+                let m_size = monitor.size();
+                let scale = monitor.scale_factor();
+                let zenith_scale =
+                    crate::utils::notch_scale_for(crate::utils::get_zenith_scale(main_win.app_handle()), &monitor);
+                let target_height = (420.0 * zenith_scale * scale) as i32;
+                unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+                    };
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        m_pos.x,
+                        m_pos.y,
+                        m_size.width as i32,
+                        target_height,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
             }
+            re_assert_topmost(hwnd);
         }
-        re_assert_topmost(hwnd);
+        false
     }
 }
 
@@ -4944,10 +5339,15 @@ pub(crate) fn notch_mode_reserves_work_area(mode: Option<&str>) -> bool {
 /// smart/peek mode until restart (issue #109). Deciding from the mode makes
 /// every re-registration path self-healing.
 pub fn reconcile_main_appbar(app: &AppHandle) {
-    let _guard = lock_main_appbar();
-    let mode = get_setting_str(app, "zenith-notch-mode");
-    if let Some(main_win) = app.get_webview_window("main") {
-        set_main_appbar_reservation(main_win, notch_mode_reserves_work_area(mode.as_deref()));
+    let show_win = {
+        let _guard = lock_main_appbar();
+        let mode = get_setting_str(app, "zenith-notch-mode");
+        app.get_webview_window("main").filter(|main_win| {
+            set_main_appbar_reservation(main_win, notch_mode_reserves_work_area(mode.as_deref()))
+        })
+    };
+    if let Some(main_win) = show_win {
+        let _ = main_win.show();
     }
 }
 
@@ -4955,9 +5355,13 @@ pub fn reconcile_main_appbar(app: &AppHandle) {
 /// target mode even when the settings cache has not caught up yet, so it cannot
 /// rely on a reconcile read.
 pub fn apply_main_appbar_mode(app: &AppHandle, reserve: bool) {
-    let _guard = lock_main_appbar();
-    if let Some(main_win) = app.get_webview_window("main") {
-        set_main_appbar_reservation(main_win, reserve);
+    let show_win = {
+        let _guard = lock_main_appbar();
+        app.get_webview_window("main")
+            .filter(|main_win| set_main_appbar_reservation(main_win, reserve))
+    };
+    if let Some(main_win) = show_win {
+        let _ = main_win.show();
     }
 }
 
@@ -4972,12 +5376,14 @@ fn lock_dock_appbar() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub fn disable_dock_appbar(window: tauri::WebviewWindow) {
-    let _guard = lock_dock_appbar();
-    let _ = window.hide();
-    if let Ok(hwnd) = window.hwnd() {
-        unregister_appbar_native(hwnd);
+    {
+        let _guard = lock_dock_appbar();
+        if let Ok(hwnd) = window.hwnd() {
+            unregister_appbar_native(hwnd);
+        }
+        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
     }
-    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+    let _ = window.hide();
 }
 
 fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
@@ -5002,7 +5408,10 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
                 let w = window.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                    register_dock_appbar_inner(w, attempt + 1);
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        register_dock_appbar_inner(w, attempt + 1);
+                    })
+                    .await;
                 });
             }
             return;
@@ -5012,122 +5421,131 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
 
         // Serialize with disable_dock_appbar, then check the setting again.
         // A pending registration must not outlive a dock-disable request.
-        let _guard = lock_dock_appbar();
-        if !crate::utils::dock_enabled() {
+        // Release DOCK_APPBAR_LOCK before calling `window.show()` so we never
+        // dispatch synchronously to the UI thread while holding the lock.
+        let placed_ok = {
+            let _guard = lock_dock_appbar();
+            if !crate::utils::dock_enabled() {
+                false
+            } else {
+                unsafe {
+                    use windows::Win32::Foundation::RECT;
+                    use windows::Win32::UI::Shell::{
+                        SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
+                        APPBARDATA,
+                    };
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongPtrW, GetWindowRect, RegisterWindowMessageW, SetWindowLongPtrW,
+                        SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+                        WS_EX_NOACTIVATE as WS_EX_NA, WS_EX_TOOLWINDOW,
+                    };
+
+                    // Set extended styles (ToolWindow and NoActivate)
+                    let mut ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
+                    ex_style |= (WS_EX_TOOLWINDOW.0 | WS_EX_NA.0) as usize;
+                    let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style as isize);
+
+                    let callback_message =
+                        RegisterWindowMessageW(windows::core::w!("ZenithDockAppBar"));
+                    if callback_message == 0 {
+                        return;
+                    }
+                    let mut abd = APPBARDATA {
+                        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                        hWnd: hwnd,
+                        uCallbackMessage: callback_message,
+                        ..Default::default()
+                    };
+
+                    if !DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+                        let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
+                        let registered = SHAppBarMessage(ABM_NEW, &mut abd);
+                        crate::diagnostics::record(
+                            "dock_appbar",
+                            &format!("registration_result={registered}"),
+                        );
+                        if registered == 0 {
+                            eprintln!("Zenith: dock AppBar registration failed");
+                        } else {
+                            DOCK_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
+                        }
+                    }
+
+                    abd.uEdge = ABE_BOTTOM;
+                    abd.rc = RECT {
+                        left: m_pos.x,
+                        top: m_pos.y + m_size.height as i32 - pr,
+                        right: m_pos.x + m_size.width as i32,
+                        bottom: m_pos.y + m_size.height as i32,
+                    };
+
+                    if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+                        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+                        SHAppBarMessage(ABM_SETPOS, &mut abd);
+                    }
+
+                    // Critical: Force the window to the actual bottom of the screen,
+                    // ignoring what ABM_SETPOS might have tried to "correct" (like stacking on invisible taskbar)
+                    let final_y = m_pos.y + m_size.height as i32 - ph;
+                    let final_width = abd.rc.right - abd.rc.left;
+                    if final_width <= 0 {
+                        return;
+                    }
+
+                    let mut current_rect = RECT::default();
+                    let mut already_positioned = false;
+                    if GetWindowRect(hwnd, &mut current_rect).is_ok() {
+                        let current_width = current_rect.right - current_rect.left;
+                        let current_height = current_rect.bottom - current_rect.top;
+                        if current_rect.left == abd.rc.left
+                            && current_rect.top == final_y
+                            && current_width == final_width
+                            && current_height == ph
+                        {
+                            already_positioned = true;
+                        }
+                    }
+
+                    if !already_positioned
+                        && SetWindowPos(
+                            hwnd,
+                            None,
+                            abd.rc.left,
+                            final_y,
+                            final_width,
+                            ph,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        )
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let mut placed = RECT::default();
+                    if GetWindowRect(hwnd, &mut placed).is_err()
+                        || placed.left != abd.rc.left
+                        || placed.top != final_y
+                        || placed.right - placed.left != final_width
+                        || placed.bottom - placed.top != ph
+                    {
+                        return;
+                    }
+
+                    // Re-assert topmost — same reason as register_appbar.
+                    re_assert_topmost(hwnd);
+                    true
+                }
+            }
+        };
+
+        if !placed_ok || !crate::utils::dock_enabled() {
             return;
         }
-
-        unsafe {
-            use windows::Win32::Foundation::RECT;
-            use windows::Win32::UI::Shell::{
-                SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
-                APPBARDATA,
-            };
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetWindowLongPtrW, GetWindowRect, RegisterWindowMessageW, SetWindowLongPtrW,
-                SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-                WS_EX_NOACTIVATE as WS_EX_NA, WS_EX_TOOLWINDOW,
-            };
-
-            // Set extended styles (ToolWindow and NoActivate)
-            let mut ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
-            ex_style |= (WS_EX_TOOLWINDOW.0 | WS_EX_NA.0) as usize;
-            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style as isize);
-
-            let callback_message = RegisterWindowMessageW(windows::core::w!("ZenithDockAppBar"));
-            if callback_message == 0 {
-                return;
-            }
-            let mut abd = APPBARDATA {
-                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-                hWnd: hwnd,
-                uCallbackMessage: callback_message,
-                ..Default::default()
-            };
-
-            if !DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
-                let registered = SHAppBarMessage(ABM_NEW, &mut abd);
-                crate::diagnostics::record(
-                    "dock_appbar",
-                    &format!("registration_result={registered}"),
-                );
-                if registered == 0 {
-                    eprintln!("Zenith: dock AppBar registration failed");
-                } else {
-                    DOCK_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
-                }
-            }
-
-            abd.uEdge = ABE_BOTTOM;
-            abd.rc = RECT {
-                left: m_pos.x,
-                top: m_pos.y + m_size.height as i32 - pr,
-                right: m_pos.x + m_size.width as i32,
-                bottom: m_pos.y + m_size.height as i32,
-            };
-
-            if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-                SHAppBarMessage(ABM_SETPOS, &mut abd);
-            }
-
-            // Critical: Force the window to the actual bottom of the screen,
-            // ignoring what ABM_SETPOS might have tried to "correct" (like stacking on invisible taskbar)
-            let final_y = m_pos.y + m_size.height as i32 - ph;
-            let final_width = abd.rc.right - abd.rc.left;
-            if final_width <= 0 {
-                return;
-            }
-
-            let mut current_rect = RECT::default();
-            let mut already_positioned = false;
-            if GetWindowRect(hwnd, &mut current_rect).is_ok() {
-                let current_width = current_rect.right - current_rect.left;
-                let current_height = current_rect.bottom - current_rect.top;
-                if current_rect.left == abd.rc.left
-                    && current_rect.top == final_y
-                    && current_width == final_width
-                    && current_height == ph
-                {
-                    already_positioned = true;
-                }
-            }
-
-            if !already_positioned
-                && SetWindowPos(
-                    hwnd,
-                    None,
-                    abd.rc.left,
-                    final_y,
-                    final_width,
-                    ph,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                )
-                .is_err()
-            {
-                return;
-            }
-            let mut placed = RECT::default();
-            if GetWindowRect(hwnd, &mut placed).is_err()
-                || placed.left != abd.rc.left
-                || placed.top != final_y
-                || placed.right - placed.left != final_width
-                || placed.bottom - placed.top != ph
-            {
-                return;
-            }
-
-            // Re-assert topmost — same reason as register_appbar.
-            re_assert_topmost(hwnd);
-
-            // Always ensure the window is visible — show() is idempotent
-            if !window.is_visible().unwrap_or(false) && window.show().is_err() {
-                return;
-            }
-            if window.is_visible().unwrap_or(false) && set_taskbar_visibility(false, false) {
-                NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
-            }
+        // Always ensure the window is visible — show() is idempotent
+        if !window.is_visible().unwrap_or(false) && window.show().is_err() {
+            return;
+        }
+        if window.is_visible().unwrap_or(false) && set_taskbar_visibility(false, false) {
+            NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
         }
     } else {
         let w = window.clone();
@@ -5135,7 +5553,11 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             for _ in 0..10 {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 if let Ok(Some(_monitor)) = w.app_handle().primary_monitor() {
-                    register_dock_appbar(w);
+                    let w_blocking = w.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        register_dock_appbar(w_blocking);
+                    })
+                    .await;
                     break;
                 }
             }
@@ -5679,8 +6101,12 @@ unsafe extern "system" fn display_monitor_proc(
                     if SHUTTING_DOWN.load(Ordering::Relaxed) {
                         break;
                     }
-                    refresh_taskbar_owner();
-                    reposition_all_windows(&ah);
+                    let ah_step = ah.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        refresh_taskbar_owner();
+                        reposition_all_windows(&ah_step);
+                    })
+                    .await;
                 }
             });
         }
@@ -5697,7 +6123,10 @@ unsafe extern "system" fn display_monitor_proc(
                     let ah = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                        reposition_all_windows(&ah);
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            reposition_all_windows(&ah);
+                        })
+                        .await;
                     });
                 }
             }
@@ -5716,7 +6145,10 @@ unsafe extern "system" fn display_monitor_proc(
                             // Longer delay for wake from sleep to allow display to fully initialize
                             let delay = if pw == PBT_APMRESUMESUSPEND { 500 } else { 300 };
                             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                            reposition_all_windows(&ah);
+                            let _ = tauri::async_runtime::spawn_blocking(move || {
+                                reposition_all_windows(&ah);
+                            })
+                            .await;
                         });
                     }
                 }
@@ -5828,9 +6260,15 @@ fn recover_from_webview_failure(handle: &AppHandle) {
 mod tests {
     use super::{
         is_helper_name, is_launchable_entry, is_primary_monitor, is_start_menu_process_path,
-        notch_mode_reserves_work_area, pack_cursor, process_exe_name, resolve_top_edge_policy,
-        trim_thumbnail_cache, unpack_cursor, win_number_index, TopEdgePolicy,
+        matches_mouse_trigger_with_mods, notch_mode_reserves_work_area, pack_cursor,
+        parse_mouse_trigger_packed, process_exe_name, resolve_top_edge_policy,
+        should_handle_taskbar_event, sync_hook_settings_from_map, trim_thumbnail_cache,
+        unpack_cursor, win_number_index, MouseBtn, TopEdgePolicy, DOCK_WIN_NUMBER_ENABLED,
+        MOUSE_CFG_BLOCKED_APPS, MOUSE_CFG_GAME_MODE_ENABLED, MOUSE_CFG_GAME_MODE_SCOPE_ALL,
+        MOUSE_CFG_HAS_BLOCKED_APPS, MOUSE_CFG_RADIAL_ENABLED, MOUSE_CFG_TRIGGER_HOLD,
+        MOUSE_CFG_TRIGGER_PACKED,
     };
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn names_a_process_from_the_process_list() {
@@ -6022,5 +6460,96 @@ mod tests {
             "Brave",
             "C:\\Program Files\\Brave\\brave.exe"
         ));
+    }
+
+    #[test]
+    fn should_handle_taskbar_event_filters_children_and_non_taskbar_classes() {
+        assert!(should_handle_taskbar_event(0, 0, "Shell_TrayWnd"));
+        assert!(should_handle_taskbar_event(0, 0, "Shell_SecondaryTrayWnd"));
+        assert!(!should_handle_taskbar_event(-4, 0, "Shell_TrayWnd"));
+        assert!(!should_handle_taskbar_event(0, 1, "Shell_TrayWnd"));
+        assert!(!should_handle_taskbar_event(0, 0, "WorkerW"));
+        assert!(!should_handle_taskbar_event(0, 0, ""));
+    }
+
+    #[test]
+    fn hook_settings_mirror_updates_atomics_and_parses_triggers() {
+        let mut settings = std::collections::HashMap::new();
+        settings.insert(
+            "zenith-dock-win-number-enabled".into(),
+            serde_json::Value::String("false".into()),
+        );
+        settings.insert(
+            "zenith-mouse-radial-enabled".into(),
+            serde_json::Value::String("false".into()),
+        );
+        settings.insert(
+            "zenith-mouse-trigger-button".into(),
+            serde_json::Value::String("Ctrl+Shift+x1".into()),
+        );
+        settings.insert(
+            "zenith-mouse-trigger-mode".into(),
+            serde_json::Value::String("click".into()),
+        );
+        settings.insert(
+            "zenith-mouse-game-mode-enabled".into(),
+            serde_json::Value::String("true".into()),
+        );
+        settings.insert(
+            "zenith-mouse-game-mode-scope".into(),
+            serde_json::Value::String("custom".into()),
+        );
+        settings.insert(
+            "zenith-mouse-game-mode-blocked-apps".into(),
+            serde_json::Value::String("Valorant.exe,  cs2.exe , ".into()),
+        );
+
+        sync_hook_settings_from_map(&settings);
+
+        assert!(!DOCK_WIN_NUMBER_ENABLED.load(Ordering::Relaxed));
+        assert!(!MOUSE_CFG_RADIAL_ENABLED.load(Ordering::Relaxed));
+        assert!(!MOUSE_CFG_TRIGGER_HOLD.load(Ordering::Relaxed));
+        assert!(MOUSE_CFG_GAME_MODE_ENABLED.load(Ordering::Relaxed));
+        assert!(!MOUSE_CFG_GAME_MODE_SCOPE_ALL.load(Ordering::Relaxed));
+        assert!(MOUSE_CFG_HAS_BLOCKED_APPS.load(Ordering::Relaxed));
+
+        let packed = MOUSE_CFG_TRIGGER_PACKED.load(Ordering::Relaxed);
+        assert_eq!(packed, parse_mouse_trigger_packed("Ctrl+Shift+x1"));
+        assert!(matches_mouse_trigger_with_mods(
+            MouseBtn::X1,
+            true,
+            false,
+            true,
+            false,
+            packed
+        ));
+        assert!(!matches_mouse_trigger_with_mods(
+            MouseBtn::X1,
+            false,
+            false,
+            true,
+            false,
+            packed
+        ));
+        assert!(!matches_mouse_trigger_with_mods(
+            MouseBtn::Middle,
+            true,
+            false,
+            true,
+            false,
+            packed
+        ));
+
+        let blocked = MOUSE_CFG_BLOCKED_APPS.read().unwrap();
+        assert_eq!(*blocked, vec!["valorant.exe", "cs2.exe"]);
+        drop(blocked);
+
+        // Reset defaults so test leaves clean global state
+        sync_hook_settings_from_map(&std::collections::HashMap::new());
+        assert!(DOCK_WIN_NUMBER_ENABLED.load(Ordering::Relaxed));
+        assert!(MOUSE_CFG_RADIAL_ENABLED.load(Ordering::Relaxed));
+        assert!(MOUSE_CFG_TRIGGER_HOLD.load(Ordering::Relaxed));
+        assert!(MOUSE_CFG_GAME_MODE_SCOPE_ALL.load(Ordering::Relaxed));
+        assert!(!MOUSE_CFG_HAS_BLOCKED_APPS.load(Ordering::Relaxed));
     }
 }
