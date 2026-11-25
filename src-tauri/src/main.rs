@@ -33,10 +33,17 @@ use crate::utils::*;
 
 unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
     if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT {
+        SHUTTING_DOWN.store(true, Ordering::SeqCst);
+        if let Some(app_handle) = APP_HANDLE.get() {
+            crate::commands::release_appbars(app_handle);
+        }
         crate::converter::shutdown_converter();
+        crate::translator::shutdown();
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
+        unhook_win_event_hooks();
+        close_single_instance_handles();
     }
     BOOL(0)
 }
@@ -127,7 +134,7 @@ fn main() {
             false,
             windows::core::PCWSTR(event_name.as_ptr()),
         ) {
-            let _ = SINGLE_INSTANCE_EVENT_HANDLE.set(h_event.0 as isize);
+            SINGLE_INSTANCE_EVENT_HANDLE.store(h_event.0 as isize, Ordering::SeqCst);
         }
         if let Ok(h_handoff) = CreateEventW(
             None,
@@ -135,10 +142,10 @@ fn main() {
             false,
             windows::core::PCWSTR(handoff_event_name.as_ptr()),
         ) {
-            let _ = CONVERTER_HANDOFF_EVENT_HANDLE.set(h_handoff.0 as isize);
+            CONVERTER_HANDOFF_EVENT_HANDLE.store(h_handoff.0 as isize, Ordering::SeqCst);
         }
         if let Some(h) = h_mutex {
-            let _ = SINGLE_INSTANCE_MUTEX_HANDLE.set(h.0 as isize);
+            SINGLE_INSTANCE_MUTEX_HANDLE.store(h.0 as isize, Ordering::SeqCst);
         }
     }
 
@@ -329,6 +336,7 @@ fn main() {
             converter::converter_fetch_browser_asset
         ])
         .setup(move |app| {
+            let _ = APP_HANDLE.set(app.handle().clone());
             crate::converter::set_main_thread_id(std::thread::current().id());
             init_taskbar_marker(app.handle());
             // Populate the settings cache before anything else: a webview can
@@ -373,7 +381,8 @@ fn main() {
                         .on_menu_event(move |_, event| match event.id().as_ref() {
                             "quit" => {
                                 diagnostics::record("shutdown", "source=tray");
-                                SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                                SHUTTING_DOWN.store(true, Ordering::SeqCst);
+                                signal_shutdown_events();
                                 cleanup_win32_tray_icon();
                                 crate::converter::shutdown_converter();
                                 crate::translator::shutdown();
@@ -381,12 +390,13 @@ fn main() {
                                 set_taskbar_visibility(true, true);
                                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
                                 set_native_osd_suppressed(false);
+                                unhook_win_event_hooks();
 
                                 ah.exit(0);
                             }
                             "restart" => {
                                 diagnostics::record("restart", "source=tray");
-                                SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                                SHUTTING_DOWN.store(true, Ordering::SeqCst);
                                 cleanup_win32_tray_icon();
                                 crate::converter::shutdown_converter();
                                 crate::translator::shutdown();
@@ -397,6 +407,7 @@ fn main() {
                                 set_taskbar_visibility(true, true);
                                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
                                 set_native_osd_suppressed(false);
+                                unhook_win_event_hooks();
                                 close_single_instance_handles();
 
                                 ah.restart();
@@ -656,12 +667,16 @@ fn main() {
                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                             );
                         }
-                        use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+                        use windows::Win32::Graphics::Gdi::{
+                            CreateRectRgn, DeleteObject, SetWindowRgn,
+                        };
                         use windows::Win32::UI::WindowsAndMessaging::{SetWindowTextW, ShowWindow, SW_SHOWNA};
                         use windows::core::w;
                         let _ = SetWindowTextW(hwnd, w!(""));
                         let rgn = CreateRectRgn(0, 0, 0, 0);
-                        let _ = SetWindowRgn(hwnd, Some(rgn), false);
+                        if SetWindowRgn(hwnd, Some(rgn), false) == 0 {
+                            let _ = DeleteObject(rgn.into());
+                        }
                         let _ = ShowWindow(hwnd, SW_SHOWNA);
                     }
                 }
@@ -711,44 +726,54 @@ fn main() {
             diagnostics::record("translator_ready", "translator hotkeys initialized");
 
             // Listen for second-instance signal to open settings
-            if let Some(&h_event) = SINGLE_INSTANCE_EVENT_HANDLE.get() {
-                if h_event != 0 {
-                    let app_handle = app.handle().clone();
-                    std::thread::spawn(move || {
-                        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-                        use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-                        let h_event = HANDLE(h_event as *mut _);
-                        loop {
-                            let result = unsafe { WaitForSingleObject(h_event, INFINITE) };
-                            if result != WAIT_OBJECT_0 || SHUTTING_DOWN.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            crate::commands::open_settings_window(app_handle.clone());
+            let h_event = SINGLE_INSTANCE_EVENT_HANDLE.load(Ordering::SeqCst);
+            if h_event != 0 {
+                let app_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+                    use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+                    let h_event = HANDLE(h_event as *mut _);
+                    loop {
+                        ACTIVE_EVENT_WAITERS.fetch_add(1, Ordering::SeqCst);
+                        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                            ACTIVE_EVENT_WAITERS.fetch_sub(1, Ordering::SeqCst);
+                            break;
                         }
-                    });
-                }
+                        let result = unsafe { WaitForSingleObject(h_event, INFINITE) };
+                        ACTIVE_EVENT_WAITERS.fetch_sub(1, Ordering::SeqCst);
+                        if result != WAIT_OBJECT_0 || SHUTTING_DOWN.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        crate::commands::open_settings_window(app_handle.clone());
+                    }
+                });
             }
 
             // Listen for second-instance --convert CLI handoff signal
-            if let Some(&h_handoff) = CONVERTER_HANDOFF_EVENT_HANDLE.get() {
-                if h_handoff != 0 {
-                    let app_handle = app.handle().clone();
-                    std::thread::spawn(move || {
-                        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-                        use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-                        let h_handoff = HANDLE(h_handoff as *mut _);
-                        loop {
-                            let result = unsafe { WaitForSingleObject(h_handoff, INFINITE) };
-                            if result != WAIT_OBJECT_0 || SHUTTING_DOWN.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            let paths = crate::converter::take_cli_handoff_paths();
-                            if !paths.is_empty() {
-                                crate::converter::enqueue_cli_convert_paths(&app_handle, paths);
-                            }
+            let h_handoff = CONVERTER_HANDOFF_EVENT_HANDLE.load(Ordering::SeqCst);
+            if h_handoff != 0 {
+                let app_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+                    use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+                    let h_handoff = HANDLE(h_handoff as *mut _);
+                    loop {
+                        ACTIVE_EVENT_WAITERS.fetch_add(1, Ordering::SeqCst);
+                        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                            ACTIVE_EVENT_WAITERS.fetch_sub(1, Ordering::SeqCst);
+                            break;
                         }
-                    });
-                }
+                        let result = unsafe { WaitForSingleObject(h_handoff, INFINITE) };
+                        ACTIVE_EVENT_WAITERS.fetch_sub(1, Ordering::SeqCst);
+                        if result != WAIT_OBJECT_0 || SHUTTING_DOWN.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let paths = crate::converter::take_cli_handoff_paths();
+                        if !paths.is_empty() {
+                            crate::converter::enqueue_cli_convert_paths(&app_handle, paths);
+                        }
+                    }
+                });
             }
 
             if !cli_convert_paths.is_empty() {
@@ -793,15 +818,19 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
-    app.run(|_, event| {
+    app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             diagnostics::record("exit", "restoring native taskbar");
+            SHUTTING_DOWN.store(true, Ordering::SeqCst);
             cleanup_win32_tray_icon();
             crate::converter::shutdown_converter();
             crate::translator::shutdown();
+            crate::commands::release_appbars(app_handle);
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             set_native_osd_suppressed(false);
+            unhook_win_event_hooks();
+            close_single_instance_handles();
         }
     });
 }

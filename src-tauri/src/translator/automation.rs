@@ -1,6 +1,6 @@
 use std::ptr::copy_nonoverlapping;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
@@ -156,12 +156,19 @@ pub fn write_clipboard_unicode(text: &str) -> bool {
     };
     let dst = unsafe { GlobalLock(hglobal) } as *mut u16;
     if dst.is_null() {
+        unsafe {
+            let _ = GlobalFree(Some(hglobal));
+        }
         return false;
     }
     unsafe {
         copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
         let _ = GlobalUnlock(hglobal);
-        SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hglobal.0))).is_ok()
+        if SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hglobal.0))).is_err() {
+            let _ = GlobalFree(Some(hglobal));
+            return false;
+        }
+        true
     }
 }
 

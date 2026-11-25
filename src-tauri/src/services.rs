@@ -419,6 +419,31 @@ fn schedule_taskbar_hide() {
     }
 }
 
+static WIN_EVENT_HOOKS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+fn register_win_event_hook(hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK) {
+    if !hook.is_invalid() {
+        let mut hooks = WIN_EVENT_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        hooks.push(hook.0 as isize);
+    }
+}
+
+pub fn unhook_win_event_hooks() {
+    use windows::Win32::UI::Accessibility::{UnhookWinEvent, HWINEVENTHOOK};
+
+    let hooks: Vec<isize> = {
+        let mut guard = WIN_EVENT_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    for raw in hooks {
+        if raw != 0 {
+            unsafe {
+                let _ = UnhookWinEvent(HWINEVENTHOOK(raw as *mut _));
+            }
+        }
+    }
+}
+
 pub fn setup_taskbar_hook() {
     let (tx, rx) = sync_channel::<()>(1);
     if TASKBAR_HIDE_TX.set(tx).is_ok() {
@@ -450,7 +475,7 @@ pub fn setup_taskbar_hook() {
         };
 
         // Hook both "Show" and "Location Change" (happen when maximizing/switching apps)
-        let _show_hook = SetWinEventHook(
+        let show_hook = SetWinEventHook(
             EVENT_OBJECT_SHOW,
             EVENT_OBJECT_SHOW,
             None,
@@ -459,7 +484,8 @@ pub fn setup_taskbar_hook() {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-        let _loc_hook = SetWinEventHook(
+        register_win_event_hook(show_hook);
+        let loc_hook = SetWinEventHook(
             EVENT_OBJECT_LOCATIONCHANGE,
             EVENT_OBJECT_LOCATIONCHANGE,
             None,
@@ -468,6 +494,7 @@ pub fn setup_taskbar_hook() {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
+        register_win_event_hook(loc_hook);
     }
 }
 
@@ -485,7 +512,7 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
         };
 
         // Hook create and destroy events for top-level windows
-        let _create_hook = SetWinEventHook(
+        let create_hook = SetWinEventHook(
             EVENT_OBJECT_CREATE,
             EVENT_OBJECT_CREATE,
             None,
@@ -494,7 +521,8 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-        let _destroy_hook = SetWinEventHook(
+        register_win_event_hook(create_hook);
+        let destroy_hook = SetWinEventHook(
             EVENT_OBJECT_DESTROY,
             EVENT_OBJECT_DESTROY,
             None,
@@ -503,8 +531,9 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
+        register_win_event_hook(destroy_hook);
         // Hook show/hide events (fires when windows become visible/invisible)
-        let _show_hook = SetWinEventHook(
+        let show_hook = SetWinEventHook(
             EVENT_OBJECT_SHOW,
             EVENT_OBJECT_SHOW,
             None,
@@ -513,7 +542,8 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-        let _hide_hook = SetWinEventHook(
+        register_win_event_hook(show_hook);
+        let hide_hook = SetWinEventHook(
             EVENT_OBJECT_HIDE,
             EVENT_OBJECT_HIDE,
             None,
@@ -522,9 +552,7 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-
-        // Store hooks to prevent them from being dropped
-        Box::leak(Box::new(_create_hook));
+        register_win_event_hook(hide_hook);
     }
 }
 
@@ -787,7 +815,7 @@ pub fn setup_thumbnail_capture(_app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-        Box::leak(Box::new(hook));
+        register_win_event_hook(hook);
 
         let focus_hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -798,7 +826,7 @@ pub fn setup_thumbnail_capture(_app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
-        Box::leak(Box::new(focus_hook));
+        register_win_event_hook(focus_hook);
     }
 }
 
@@ -990,16 +1018,17 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
             AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
         };
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+            COINIT_APARTMENTTHREADED,
         };
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let com_initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
 
             const NUM_BANDS: usize = 5;
             let mut max_band_energies = [0.01f32; NUM_BANDS];
             let mut prev_values = [0.1f32; NUM_BANDS];
 
-            loop {
+            while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                 let _: Result<(), String> = (|| {
                     let enumerator: IMMDeviceEnumerator = CoCreateInstance(
                         &windows::Win32::Media::Audio::MMDeviceEnumerator,
@@ -1076,8 +1105,11 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
 
                     let mut last_device_check = std::time::Instant::now();
                     let mut last_emit_time = std::time::Instant::now() - std::time::Duration::from_millis(100);
-                    loop {
+                    while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                         std::thread::sleep(std::time::Duration::from_millis(32));
+                        if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                            break;
+                        }
 
                         if last_device_check.elapsed().as_secs() >= 2 {
                             last_device_check = std::time::Instant::now();
@@ -1257,12 +1289,20 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                             return Err("Device invalidated".into());
                         }
                     }
+                    Ok(())
                 })();
 
                 // Wait before retrying (increased to 2500ms to allow Windows to fully update default endpoint)
-                std::thread::sleep(std::time::Duration::from_millis(2500));
+                for _ in 0..25 {
+                    if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
             }
-            // if com_initialized { CoUninitialize(); }
+            if com_initialized {
+                CoUninitialize();
+            }
         }
     });
 }
@@ -1280,11 +1320,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
         use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator};
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+            COINIT_MULTITHREADED,
         };
 
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let com_initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
             let enumerator = CoCreateInstance::<_, IMMDeviceEnumerator>(
                 &windows::Win32::Media::Audio::MMDeviceEnumerator,
                 None,
@@ -1338,7 +1379,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
             };
 
-            loop {
+            while !SHUTTING_DOWN.load(Ordering::Relaxed) {
                 // Check for device change
                 if last_device_check.elapsed().as_secs() >= 2 {
                     last_device_check = std::time::Instant::now();
@@ -1632,7 +1673,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         last_emitted_info = Some((current.title, current.artist, current.is_playing, current.has_media, art_str, current.position_ms, current.duration_ms));
                     }
                 }
+                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(64));
+            }
+            if com_initialized {
+                CoUninitialize();
             }
         }
     });
@@ -1662,6 +1709,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             "SELECT * FROM WmiMonitorBrightnessEvent",
         ) {
             for event in events {
+                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    return;
+                }
                 let Ok(event) = event else { break };
                 let brightness = event.brightness as u32;
                 if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000
@@ -1676,7 +1726,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             }
         }
         // Fall back to polling when the subscription is unavailable or ends.
-        loop {
+        while !SHUTTING_DOWN.load(Ordering::Relaxed) {
             if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000 {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 continue;
@@ -1692,7 +1742,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     }
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            for _ in 0..3 {
+                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
         }
     });
 
@@ -1723,8 +1778,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
         loop {
             if SHUTTING_DOWN.load(Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                continue;
+                break;
             }
             if MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed) {
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -3762,14 +3816,14 @@ static DOCK_HOVER_CACHE: Mutex<Option<std::collections::HashMap<String, bool>>> 
 static NOTCH_HOVER_CACHE: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
 
 fn update_cached_dock_hover(label: &str, hovered: bool) -> bool {
-    let mut lock = DOCK_HOVER_CACHE.lock().unwrap();
+    let mut lock = DOCK_HOVER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = lock.get_or_insert_with(std::collections::HashMap::new);
     let prev = map.insert(label.to_string(), hovered);
     prev != Some(hovered)
 }
 
 fn update_cached_notch_hover(label: &str, hovered: bool) -> bool {
-    let mut lock = NOTCH_HOVER_CACHE.lock().unwrap();
+    let mut lock = NOTCH_HOVER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = lock.get_or_insert_with(std::collections::HashMap::new);
     let prev = map.insert(label.to_string(), hovered);
     prev != Some(hovered)
@@ -5048,7 +5102,10 @@ fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32)
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
             {
-                let name = path.file_stem().unwrap().to_string_lossy().to_string();
+                let Some(stem) = path.file_stem() else {
+                    continue;
+                };
+                let name = stem.to_string_lossy().to_string();
                 if is_helper_name(&name) || name.starts_with("Install") {
                     continue;
                 }
@@ -6010,29 +6067,28 @@ pub fn setup_display_change_monitor(app_handle: AppHandle) {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::WindowsAndMessaging::*;
 
-        let taskbar_created =
-            RegisterWindowMessageA(windows::core::PCSTR(c"TaskbarCreated".as_ptr() as *const u8));
+        let taskbar_created = RegisterWindowMessageW(windows::core::w!("TaskbarCreated"));
         TASKBAR_CREATED_MESSAGE.store(taskbar_created, Ordering::Relaxed);
 
-        let class_name = windows::core::PCSTR(c"ZenithDisplayMonitor".as_ptr() as *const u8);
+        let class_name = windows::core::w!("ZenithDisplayMonitor");
         let h_inst = GetModuleHandleW(None).unwrap_or_default().into();
 
-        let wnd_class = WNDCLASSEXA {
-            cbSize: std::mem::size_of::<WNDCLASSEXA>() as u32,
+        let wnd_class = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(display_monitor_proc),
             hInstance: h_inst,
             lpszClassName: class_name,
             ..Default::default()
         };
 
-        if RegisterClassExA(&wnd_class) == 0 {
+        if RegisterClassExW(&wnd_class) == 0 {
             return;
         }
 
-        let hwnd = CreateWindowExA(
+        let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
             class_name,
-            windows::core::PCSTR::null(),
+            windows::core::PCWSTR::null(),
             WINDOW_STYLE::default(),
             0,
             0,

@@ -209,16 +209,6 @@ fn tokens_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(config_dir(app)?.join("tasks_tokens.json"))
 }
 
-fn write_json_atomic<T: Serialize>(path: &PathBuf, data: &T) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
-}
-
 fn load_store(app: &AppHandle) -> TasksStoreData {
     let _guard = store_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let Ok(path) = store_path(app) else {
@@ -241,7 +231,8 @@ where
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     let res = f(&mut store);
-    write_json_atomic(&path, &store)?;
+    let json = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
+    crate::utils::atomic_write_file(&path, json.as_bytes())?;
     Ok((res, store))
 }
 
@@ -259,7 +250,8 @@ fn load_tokens(app: &AppHandle) -> GoogleTokensFile {
 fn save_tokens(app: &AppHandle, tokens: &GoogleTokensFile) -> Result<(), String> {
     let _guard = tokens_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let path = tokens_path(app)?;
-    write_json_atomic(&path, tokens)
+    let json = serde_json::to_string_pretty(tokens).map_err(|e| e.to_string())?;
+    crate::utils::atomic_write_file(&path, json.as_bytes())
 }
 
 async fn load_store_async(app: &AppHandle) -> TasksStoreData {

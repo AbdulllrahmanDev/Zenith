@@ -2,7 +2,7 @@ use crate::types::{AppInfo, IntRect, SystemCommand};
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{
-    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32},
+    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32, AtomicUsize, Ordering},
     Mutex, OnceLock,
 };
 use tauri::{AppHandle, PhysicalPosition, PhysicalSize};
@@ -58,32 +58,73 @@ pub static OVERLAY_IN_SPLASH: AtomicBool = AtomicBool::new(false);
 pub static CURRENT_FOREGROUND_FULLSCREEN: AtomicBool = AtomicBool::new(false);
 pub static CURRENT_FOREGROUND_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 
-pub static SINGLE_INSTANCE_MUTEX_HANDLE: OnceLock<isize> = OnceLock::new();
-pub static SINGLE_INSTANCE_EVENT_HANDLE: OnceLock<isize> = OnceLock::new();
-pub static CONVERTER_HANDOFF_EVENT_HANDLE: OnceLock<isize> = OnceLock::new();
+pub static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+pub static SINGLE_INSTANCE_MUTEX_HANDLE: AtomicIsize = AtomicIsize::new(0);
+pub static SINGLE_INSTANCE_EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
+pub static CONVERTER_HANDOFF_EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
+pub static SETTINGS_WATCHER_EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
+pub static ACTIVE_EVENT_WAITERS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn signal_shutdown_events() {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::SetEvent;
+
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    for slot in [
+        &SINGLE_INSTANCE_EVENT_HANDLE,
+        &CONVERTER_HANDOFF_EVENT_HANDLE,
+        &SETTINGS_WATCHER_EVENT_HANDLE,
+    ] {
+        let h = slot.load(Ordering::SeqCst);
+        if h != 0 {
+            unsafe {
+                let _ = SetEvent(HANDLE(h as *mut _));
+            }
+        }
+    }
+}
 
 pub fn close_single_instance_handles() {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::Foundation::HANDLE;
-    if let Some(&h) = SINGLE_INSTANCE_MUTEX_HANDLE.get() {
-        if h != 0 {
-            unsafe {
-                let _ = CloseHandle(HANDLE(h as *mut _));
-            }
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Threading::SetEvent;
+
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+
+    let h_event = SINGLE_INSTANCE_EVENT_HANDLE.swap(0, Ordering::SeqCst);
+    let h_handoff = CONVERTER_HANDOFF_EVENT_HANDLE.swap(0, Ordering::SeqCst);
+    let h_settings = SETTINGS_WATCHER_EVENT_HANDLE.load(Ordering::SeqCst);
+
+    // Signal waiting threads while SHUTTING_DOWN is set so they exit
+    // WaitForSingleObject(..., INFINITE) cleanly before handles are closed.
+    unsafe {
+        if h_event != 0 {
+            let _ = SetEvent(HANDLE(h_event as *mut _));
+        }
+        if h_handoff != 0 {
+            let _ = SetEvent(HANDLE(h_handoff as *mut _));
+        }
+        if h_settings != 0 {
+            let _ = SetEvent(HANDLE(h_settings as *mut _));
         }
     }
-    if let Some(&h) = SINGLE_INSTANCE_EVENT_HANDLE.get() {
-        if h != 0 {
-            unsafe {
-                let _ = CloseHandle(HANDLE(h as *mut _));
-            }
+
+    for _ in 0..50 {
+        if ACTIVE_EVENT_WAITERS.load(Ordering::SeqCst) == 0 {
+            break;
         }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    if let Some(&h) = CONVERTER_HANDOFF_EVENT_HANDLE.get() {
-        if h != 0 {
-            unsafe {
-                let _ = CloseHandle(HANDLE(h as *mut _));
-            }
+
+    let h_mutex = SINGLE_INSTANCE_MUTEX_HANDLE.swap(0, Ordering::SeqCst);
+    unsafe {
+        if h_mutex != 0 {
+            let _ = CloseHandle(HANDLE(h_mutex as *mut _));
+        }
+        if h_event != 0 {
+            let _ = CloseHandle(HANDLE(h_event as *mut _));
+        }
+        if h_handoff != 0 {
+            let _ = CloseHandle(HANDLE(h_handoff as *mut _));
         }
     }
 }

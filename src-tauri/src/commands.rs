@@ -650,9 +650,11 @@ fn position_notch_window(win: &tauri::WebviewWindow, monitor: &tauri::Monitor, z
 
 fn clear_window_region(hwnd: windows::Win32::Foundation::HWND) {
     unsafe {
-        use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
         let rgn = CreateRectRgn(0, 0, 0, 0);
-        let _ = SetWindowRgn(hwnd, Some(rgn), false);
+        if SetWindowRgn(hwnd, Some(rgn), false) == 0 {
+            let _ = DeleteObject(rgn.into());
+        }
     }
 }
 
@@ -2195,8 +2197,10 @@ pub async fn get_app_icon(
             }
 
             if let Some(ref base64) = icon_data {
-                if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
-                    lock.insert(ck_clone, base64.clone());
+                if let Some(cache) = ICON_CACHE.get() {
+                    if let Ok(mut lock) = cache.lock() {
+                        lock.insert(ck_clone, base64.clone());
+                    }
                 }
             }
             icon_data
@@ -3005,7 +3009,7 @@ pub fn open_system_tray() {
             WS_EX_TRANSPARENT,
         };
 
-        if !dock_enabled() {
+        if !dock_enabled() || crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
             return;
         }
 
@@ -3156,6 +3160,9 @@ pub fn open_system_tray() {
                 // Wait for it to appear
                 let mut found = false;
                 for _ in 0..50 {
+                    if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let h1 = FindWindowA(overflow_class, PCSTR::null()).unwrap_or_default();
                     let h2 = FindWindowA(win10_overflow_class, PCSTR::null()).unwrap_or_default();
                     if (!h1.0.is_null() && IsWindowVisible(h1).as_bool())
@@ -3167,10 +3174,16 @@ pub fn open_system_tray() {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
 
-                if found {
+                if found && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
                     // Wait for it to disappear
                     loop {
+                        if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                            break;
+                        }
                         std::thread::sleep(std::time::Duration::from_millis(200));
+                        if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                            break;
+                        }
                         let h1 = FindWindowA(overflow_class, PCSTR::null()).unwrap_or_default();
                         let h2 =
                             FindWindowA(win10_overflow_class, PCSTR::null()).unwrap_or_default();
@@ -3182,8 +3195,8 @@ pub fn open_system_tray() {
                     }
                 }
 
-                // Once closed, hide the taskbar only if the dock is still enabled.
-                if dock_enabled() {
+                // Once closed, hide the taskbar only if the dock is still enabled and we are not shutting down.
+                if dock_enabled() && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
                     let hidden = crate::utils::set_taskbar_visibility(false, false);
                     crate::state::NATIVE_TASKBAR_HIDDEN.store(hidden, Ordering::Relaxed);
                 }
@@ -3742,13 +3755,15 @@ pub fn release_appbars(handle: &AppHandle) {
 /// identically.
 pub fn restore_taskbar_and_exit(handle: &AppHandle) {
     crate::diagnostics::record("shutdown", "restoring taskbar and releasing AppBars");
-    SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    crate::state::signal_shutdown_events();
     crate::converter::shutdown_converter();
     crate::translator::shutdown();
     release_appbars(handle);
     set_taskbar_visibility(true, true);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
     crate::services::set_native_osd_suppressed(false);
+    crate::services::unhook_win_event_hooks();
     // Destroy all webview windows before exiting so Chromium's UnregisterClass for
     // Chrome_WidgetWin_0 finds no open windows (avoids the harmless Error=1412 log).
     for (_, w) in handle.webview_windows() {
@@ -3765,7 +3780,7 @@ pub async fn quit_zenith(handle: AppHandle) {
 #[tauri::command]
 pub async fn restart_zenith(handle: AppHandle) {
     crate::diagnostics::record("restart", "restoring taskbar and releasing AppBars");
-    SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
     crate::converter::shutdown_converter();
     crate::translator::shutdown();
     release_appbars(&handle);
@@ -3775,6 +3790,7 @@ pub async fn restart_zenith(handle: AppHandle) {
     set_taskbar_visibility(true, true);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
     crate::services::set_native_osd_suppressed(false);
+    crate::services::unhook_win_event_hooks();
     close_single_instance_handles();
     handle.restart();
 }
@@ -4674,14 +4690,16 @@ pub fn setup_settings_watcher(app: AppHandle) {
     let _ = crate::state::SETTINGS_CACHE.set(std::sync::Mutex::new(HashMap::new()));
 
     std::thread::spawn(move || {
-        use windows::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+        use windows::Win32::Foundation::{
+            CloseHandle, ERROR_IO_PENDING, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        };
         use windows::Win32::Storage::FileSystem::{
             CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
             FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
             OPEN_EXISTING,
         };
-        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-        use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+        use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
         unsafe {
             let dir_path: Vec<u16> = config_dir
@@ -4712,6 +4730,8 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     return;
                 }
             };
+            crate::state::SETTINGS_WATCHER_EVENT_HANDLE
+                .store(h_event.0 as isize, Ordering::SeqCst);
 
             let mut notify_buffer = [0u8; 4096];
             let mut bytes_returned = 0u32;
@@ -4741,9 +4761,21 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     }
                 }
 
-                if WaitForSingleObject(h_event, INFINITE) != WAIT_OBJECT_0
-                    || crate::state::SHUTTING_DOWN.load(Ordering::Relaxed)
-                {
+                let mut signaled = false;
+                while !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    let wait = WaitForSingleObject(h_event, 500);
+                    if wait == WAIT_OBJECT_0 {
+                        signaled = true;
+                        break;
+                    }
+                    if wait != WAIT_TIMEOUT {
+                        break;
+                    }
+                }
+                if !signaled || crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    let _ = CancelIoEx(dir_handle, Some(&overlapped));
+                    let mut dummy = 0u32;
+                    let _ = GetOverlappedResult(dir_handle, &overlapped, &mut dummy, true);
                     break;
                 }
                 let mut bytes_transferred = 0u32;
@@ -4754,6 +4786,9 @@ pub fn setup_settings_watcher(app: AppHandle) {
                 }
 
                 std::thread::sleep(std::time::Duration::from_millis(200));
+                if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
 
                 // Keep the file read and cache comparison in the same
                 // transaction as writes from the four webviews. Otherwise a
@@ -4833,6 +4868,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                 }
             }
 
+            crate::state::SETTINGS_WATCHER_EVENT_HANDLE.store(0, Ordering::SeqCst);
             let _ = CloseHandle(h_event);
             let _ = CloseHandle(dir_handle);
         }

@@ -1553,42 +1553,8 @@ fn save_converter_state_atomic_unlocked(
     let json = serde_json::to_string_pretty(state)
         .map_err(|err| format!("STATE_SERIALIZE_ERROR: {err}"))?;
 
-    let tmp_name = format!(
-        "{}.tmp.{}.{}",
-        state_file
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("state.json"),
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    );
-    let tmp_path = parent.join(tmp_name);
-
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp_path)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!(
-            "STATE_IO_ERROR: Failed to write temp state {}: {err}",
-            tmp_path.display()
-        ));
-    }
-
-    if let Err(err) = std::fs::rename(&tmp_path, state_file) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!(
-            "STATE_IO_ERROR: Failed to finalize converter state {}: {err}",
-            state_file.display()
-        ));
-    }
+    crate::utils::atomic_write_file(state_file, json.as_bytes())
+        .map_err(|err| format!("STATE_IO_ERROR: {err}"))?;
 
     Ok(())
 }
@@ -3060,12 +3026,7 @@ pub fn write_cli_handoff_paths(paths: &[String]) -> Result<(), String> {
     }
 
     let json = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
-    let tmp_path = file_path.with_extension(format!("tmp.{}", std::process::id()));
-    std::fs::write(&tmp_path, json.as_bytes()).map_err(|e| e.to_string())?;
-    if let Err(err) = std::fs::rename(&tmp_path, &file_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(err.to_string());
-    }
+    crate::utils::atomic_write_file(&file_path, json.as_bytes())?;
     Ok(())
 }
 
