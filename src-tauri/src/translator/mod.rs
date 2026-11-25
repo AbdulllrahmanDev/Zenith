@@ -29,7 +29,7 @@ use hotkeys::{
     HK_AR_TO_EN, HK_FULLPAGE_OVERLAY, HK_SCREEN_OVERLAY, HK_TOGGLE_PANEL,
 };
 use local_runtime::{
-    cancel_download, delete_local_model, download_model_and_runtime, get_local_status,
+    cancel_download, download_model_and_runtime, get_local_status,
     stop_local_server, LocalDownloadStatus,
 };
 use ocr::{
@@ -1308,10 +1308,6 @@ pub fn get_download_status(app: &AppHandle) -> LocalDownloadStatus {
 
 pub async fn start_model_and_runtime_download(app: AppHandle) -> Result<(), String> {
     download_model_and_runtime(app).await
-}
-
-pub fn delete_model(app: &AppHandle) -> Result<(), String> {
-    delete_local_model(app)
 }
 
 struct BusyGuard;

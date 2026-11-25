@@ -436,33 +436,6 @@ fn extract_runtime_zip(zip_path: &Path, out_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn delete_local_model(app: &AppHandle) -> Result<(), String> {
-    stop_local_server();
-    let zenith_model = translator_models_dir(app).join(LOCAL_MODEL_FILENAME);
-    if zenith_model.exists() {
-        std::fs::remove_file(&zenith_model)
-            .map_err(|e| format!("Failed to delete model: {e}"))?;
-    }
-    let part = translator_models_dir(app).join(format!("{LOCAL_MODEL_FILENAME}.part"));
-    if part.exists() {
-        let _ = std::fs::remove_file(&part);
-    }
-    update_and_emit(app, |s| {
-        s.downloading = false;
-        s.model_downloaded = resolve_model_path(app).is_some();
-        s.runtime_ready = is_runtime_ready(app);
-        s.ready = s.model_downloaded && s.runtime_ready;
-        s.percent = if s.ready { 100 } else { 0 };
-        s.phase = if s.ready {
-            "ready".to_string()
-        } else {
-            "idle".to_string()
-        };
-        s.error = None;
-    });
-    Ok(())
-}
-
 pub fn stop_local_server() {
     if let Ok(mut guard) = server_mutex().lock() {
         if let Some(mut st) = guard.take() {

@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 const NOTION_VERSION: &str = "2022-06-28";
@@ -29,17 +29,10 @@ fn sync_async_mutex() -> &'static tokio::sync::Mutex<()> {
     SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 fn generate_local_id(prefix: &str) -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{}_{}_{}", prefix, now_ms(), seq)
+    format!("{}_{}_{}", prefix, crate::utils::get_now_ms(), seq)
 }
 
 fn http_client() -> Result<Client, String> {
@@ -405,7 +398,7 @@ pub fn add_task(
         return Err("Task title cannot be empty".to_string());
     }
     let target_source = resolve_target_source(app, source);
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let item = TaskItem {
         id: generate_local_id("task"),
         title: trimmed,
@@ -439,7 +432,7 @@ pub fn toggle_task(app: &AppHandle, id: String) -> Result<TasksSnapshot, String>
     let (_, store) = mutate_store(app, |s| {
         if let Some(task) = s.tasks.iter_mut().find(|t| t.id == id && !t.deleted) {
             task.completed = !task.completed;
-            task.updated_at = now_ms();
+            task.updated_at = crate::utils::get_now_ms();
             task.sync_error = None;
             if task.source != "local" {
                 task.dirty = true;
@@ -470,7 +463,7 @@ pub fn update_task(
         if let Some(task) = s.tasks.iter_mut().find(|t| t.id == id && !t.deleted) {
             task.title = trimmed;
             task.notes = notes.trim().to_string();
-            task.updated_at = now_ms();
+            task.updated_at = crate::utils::get_now_ms();
             task.sync_error = None;
             if task.source != "local" {
                 task.dirty = true;
@@ -494,7 +487,7 @@ pub fn delete_task(app: &AppHandle, id: String) -> Result<TasksSnapshot, String>
             if has_remote {
                 s.tasks[pos].deleted = true;
                 s.tasks[pos].dirty = true;
-                s.tasks[pos].updated_at = now_ms();
+                s.tasks[pos].updated_at = crate::utils::get_now_ms();
                 needs_sync = true;
             } else {
                 s.tasks.remove(pos);
@@ -523,7 +516,7 @@ pub fn add_note(
     } else {
         "local".to_string()
     };
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let note = NoteItem {
         id: generate_local_id("note"),
         title: title.trim().to_string(),
@@ -560,7 +553,7 @@ pub fn update_note(
         if let Some(note) = s.notes.iter_mut().find(|n| n.id == id && !n.deleted) {
             note.title = title.trim().to_string();
             note.content = content;
-            note.updated_at = now_ms();
+            note.updated_at = crate::utils::get_now_ms();
             note.sync_error = None;
             if note.source == "notion" {
                 note.dirty = true;
@@ -584,7 +577,7 @@ pub fn delete_note(app: &AppHandle, id: String) -> Result<TasksSnapshot, String>
             if has_remote {
                 s.notes[pos].deleted = true;
                 s.notes[pos].dirty = true;
-                s.notes[pos].updated_at = now_ms();
+                s.notes[pos].updated_at = crate::utils::get_now_ms();
                 needs_sync = true;
             } else {
                 s.notes.remove(pos);
@@ -1140,7 +1133,7 @@ pub async fn google_start_auth(
         .map_err(|e| format!("Failed to read callback port: {}", e))?
         .port();
     let redirect_uri = format!("http://127.0.0.1:{}/callback", port);
-    let state_nonce = format!("zenith_{}", now_ms());
+    let state_nonce = format!("zenith_{}", crate::utils::get_now_ms());
 
     let auth_url = format!(
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}",
@@ -1272,7 +1265,7 @@ pub async fn google_start_auth(
         } else {
             refresh_token
         },
-        expires_at_ms: now_ms() + expires_in * 1000,
+        expires_at_ms: crate::utils::get_now_ms() + expires_in * 1000,
         lists,
     };
     save_tokens_async(&app, tokens_file).await?;
@@ -1294,7 +1287,7 @@ async fn ensure_google_access_token(
     }
 
     let needs_refresh =
-        tokens.access_token.is_empty() || now_ms() >= tokens.expires_at_ms - 60_000;
+        tokens.access_token.is_empty() || crate::utils::get_now_ms() >= tokens.expires_at_ms - 60_000;
     if !needs_refresh {
         return Ok(Some(tokens.access_token));
     }
@@ -1345,7 +1338,7 @@ async fn ensure_google_access_token(
     }
 
     tokens.access_token = new_access.clone();
-    tokens.expires_at_ms = now_ms() + expires_in * 1000;
+    tokens.expires_at_ms = crate::utils::get_now_ms() + expires_in * 1000;
     let lists = fetch_google_lists(client, &new_access).await;
     if !lists.is_empty() {
         tokens.lists = lists;
@@ -1674,7 +1667,7 @@ async fn sync_google_tasks(
         })
         .unwrap_or_default();
 
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let _ = mutate_store_async(app, move |s| {
         merge_remote_tasks(&mut s.tasks, "google", remote_items, ts);
     })
@@ -1893,7 +1886,7 @@ async fn sync_notion_tasks(
         })
         .unwrap_or_default();
 
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let _ = mutate_store_async(app, move |s| {
         merge_remote_tasks(&mut s.tasks, "notion", remote_items, ts);
     })
@@ -2099,7 +2092,7 @@ async fn sync_notion_notes(
                 }
             }
 
-            let ts = now_ms();
+            let ts = crate::utils::get_now_ms();
             let _ = mutate_store_async(app, move |s| {
                 merge_remote_notes(&mut s.notes, remote_notes, ts);
             })
@@ -2162,7 +2155,7 @@ async fn sync_notion_notes(
             }
 
             let content = fetch_notion_page_blocks_text(client, token, target_id).await?;
-            let ts = now_ms();
+            let ts = crate::utils::get_now_ms();
             let target_owned = target_id.to_string();
             let _ = mutate_store_async(app, move |s| {
                 merge_remote_notes(
@@ -2222,7 +2215,7 @@ pub async fn sync_now(app: AppHandle) -> Result<TasksSnapshot, String> {
     } else {
         Some(errors.join(" · "))
     };
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let (_, store) = mutate_store_async(&app, move |s| {
         s.last_synced_at = Some(ts);
         s.last_error = err_msg.clone();

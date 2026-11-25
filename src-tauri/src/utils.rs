@@ -1196,6 +1196,49 @@ pub fn get_now_ms() -> i64 {
         .as_millis() as i64
 }
 
+/// Full Win32 image path for an already-opened process handle.
+pub fn query_process_image_path_from_handle(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> Option<String> {
+    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    let res = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut size,
+        )
+    };
+    res.ok()?;
+    Some(String::from_utf16_lossy(&buf[..size as usize]))
+}
+
+/// Full Win32 image path of a running process, or `None` when `pid` is 0 or cannot be opened.
+pub fn query_process_image_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let path = query_process_image_path_from_handle(handle);
+        let _ = CloseHandle(handle);
+        path
+    }
+}
+
+/// Executable filename (e.g. `"explorer.exe"`) of a running process, or `None`.
+pub fn query_process_exe_name(pid: u32) -> Option<String> {
+    let path = query_process_image_path(pid)?;
+    std::path::Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+}
+
 /// Parse the editable settings file without discarding a UTF-8 BOM. A parse
 /// failure must reach the caller rather than turning into an empty map: the
 /// next save would otherwise overwrite all of the user's preferences.

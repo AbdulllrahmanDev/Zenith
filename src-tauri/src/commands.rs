@@ -150,16 +150,6 @@ pub async fn update_notch_rect(window: tauri::WebviewWindow, rect: IntRect) {
 }
 
 #[tauri::command]
-pub fn set_window_height(window: Window, height: f64) {
-    if let Ok(scale_factor) = window.scale_factor() {
-        if let Ok(physical_size) = window.inner_size() {
-            let logical_width = physical_size.width as f64 / scale_factor;
-            let _ = window.set_size(tauri::LogicalSize::new(logical_width, height));
-        }
-    }
-}
-
-#[tauri::command]
 pub fn resize_settings_window(app: AppHandle, width: f64, height: f64) {
     if let Some(win) = app.get_webview_window("settings") {
         let _ = win.set_size(tauri::LogicalSize::new(width, height));
@@ -187,11 +177,6 @@ pub fn toggle_maximize_settings_window(app: AppHandle) -> bool {
         }
     }
     false
-}
-
-#[tauri::command]
-pub fn set_ignore_cursor_events(window: Window, ignore: bool) {
-    let _ = window.set_ignore_cursor_events(ignore);
 }
 
 #[tauri::command]
@@ -658,7 +643,6 @@ fn clear_window_region(hwnd: windows::Win32::Foundation::HWND) {
     }
 }
 
-#[tauri::command]
 pub fn reposition_displays(app: AppHandle) {
     let monitors = match app.available_monitors() {
         Ok(m) => m,
@@ -846,11 +830,6 @@ fn send_key_tap(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY, ho
 /// (older) or SearchHost (Windows 11 24H2+), so match both. The dock is
 /// WS_EX_NOACTIVATE, so clicking it never steals focus from an open menu.
 pub fn is_start_menu_open() -> bool {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
-    };
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     unsafe {
@@ -860,26 +839,10 @@ pub fn is_start_menu_open() -> bool {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(fg, Some(&mut pid));
-        if pid == 0 {
-            return false;
-        }
-        if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-            let mut buf = [0u16; 260];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(
-                process,
-                PROCESS_NAME_WIN32,
-                windows::core::PWSTR(buf.as_mut_ptr()),
-                &mut len,
-            );
-            let _ = CloseHandle(process);
-            if ok.is_ok() {
-                let path = String::from_utf16_lossy(&buf[..len as usize]);
-                let file = path.rsplit('\\').next().unwrap_or("").to_lowercase();
-                return file == "startmenuexperiencehost.exe" || file == "searchhost.exe";
-            }
-        }
-        false
+        query_process_exe_name(pid).is_some_and(|file| {
+            file.eq_ignore_ascii_case("startmenuexperiencehost.exe")
+                || file.eq_ignore_ascii_case("searchhost.exe")
+        })
     }
 }
 
@@ -2577,13 +2540,6 @@ pub fn toggle_settings_window(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn hide_overlay(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("overlay") {
-        let _ = win.hide();
-    }
-}
-
-#[tauri::command]
 pub fn start_mouse_recording() {
     crate::services::set_mouse_recording(true);
 }
@@ -2610,19 +2566,6 @@ pub fn close_radial_menu(app: AppHandle) {
     let _ = app.emit("radial-close", ());
     if !crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed) {
         restore_overlay_click_through(&app);
-    }
-}
-
-#[tauri::command]
-pub fn trigger_radial_menu(app: AppHandle) {
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-        let mut pt = windows::Win32::Foundation::POINT::default();
-        if GetCursorPos(&mut pt).is_ok() {
-            show_overlay_for_radial(&app, pt.x, pt.y);
-        } else {
-            show_overlay_for_radial(&app, 960, 540);
-        }
     }
 }
 
@@ -2658,7 +2601,7 @@ pub async fn launch_radial_item(
                     open_settings_window(app);
                 }
                 "wifi_settings" => {
-                    open_wifi_settings();
+                    let _ = open_ms_settings_uri("ms-availablenetworks:");
                 }
                 "bluetooth_settings" => {
                     open_bluetooth_settings();
@@ -2943,55 +2886,38 @@ pub fn sync_overlay_position(app: AppHandle) {
     crate::services::sync_overlays(&app);
 }
 
-#[tauri::command]
-pub fn open_wifi_settings() {
-    unsafe {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(
-            Some(HWND(std::ptr::null_mut())),
-            windows::core::PCSTR(c"open".as_ptr() as *const u8),
-            windows::core::PCSTR(c"ms-availablenetworks:".as_ptr() as *const u8),
-            windows::core::PCSTR::null(),
-            windows::core::PCSTR::null(),
+// Settings openers — use ShellExecuteW directly instead of spawning PowerShell.
+pub fn open_ms_settings_uri(uri: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let h_open = windows::core::HSTRING::from("open");
+    let h_uri = windows::core::HSTRING::from(uri);
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            &h_open,
+            &h_uri,
+            windows::core::PCWSTR::null(),
+            windows::core::PCWSTR::null(),
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    if result.0 as usize <= 32 {
+        Err(format!("Failed to open settings URI: {uri}"))
+    } else {
+        Ok(())
     }
 }
 
 #[tauri::command]
 pub fn open_sound_settings() {
-    unsafe {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(
-            Some(HWND(std::ptr::null_mut())),
-            windows::core::PCSTR(c"open".as_ptr() as *const u8),
-            windows::core::PCSTR(c"ms-settings:sound".as_ptr() as *const u8),
-            windows::core::PCSTR::null(),
-            windows::core::PCSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let _ = open_ms_settings_uri("ms-settings:sound");
 }
 
 #[tauri::command]
 pub fn open_notification_center() {
-    unsafe {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(
-            Some(HWND(std::ptr::null_mut())),
-            windows::core::PCSTR(c"open".as_ptr() as *const u8),
-            windows::core::PCSTR(c"ms-actioncenter:".as_ptr() as *const u8),
-            windows::core::PCSTR::null(),
-            windows::core::PCSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let _ = open_ms_settings_uri("ms-actioncenter:");
 }
 
 #[tauri::command]
@@ -3269,140 +3195,10 @@ pub fn media_seek(position_ms: f64) {
 }
 
 #[tauri::command]
-pub fn open_media_source_app() {
-    unsafe {
-        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-        use windows::Win32::Foundation::{HWND, LPARAM};
-        use windows::Win32::System::Threading::OpenProcess;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, FindWindowW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, ShowWindow, SW_RESTORE,
-        };
-
-        let mgr = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .and_then(|op| op.get())
-        {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        let session = match mgr.GetCurrentSession() {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        let app_id = match session.SourceAppUserModelId() {
-            Ok(id) => id.to_string(),
-            Err(_) => return,
-        };
-        if app_id.is_empty() {
-            return;
-        }
-
-        // First try: FindWindow with the AppUserModelId directly (works for UWP)
-        let h_app_id = windows::core::HSTRING::from(&app_id);
-        if let Ok(hwnd) = FindWindowW(None, windows::core::PCWSTR(h_app_id.as_ptr())) {
-            if !hwnd.is_invalid() {
-                if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                }
-                let _ = SetForegroundWindow(hwnd);
-                return;
-            }
-        }
-
-        // Second try: find window by process name extracted from app_id
-        let process_name = app_id.split('.').next().unwrap_or(&app_id).to_lowercase();
-
-        struct EnumData {
-            process_name: String,
-            found_hwnd: Option<HWND>,
-        }
-
-        unsafe extern "system" fn enum_callback(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-            let data = &mut *(lparam.0 as *mut EnumData);
-            if !IsWindowVisible(hwnd).as_bool() {
-                return windows::core::BOOL(1);
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return windows::core::BOOL(1);
-            }
-
-            if let Ok(proc) = OpenProcess(
-                windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                pid,
-            ) {
-                let mut buf = [0u16; 260];
-                let mut size = buf.len() as u32;
-                let ok = windows::Win32::System::Threading::QueryFullProcessImageNameW(
-                    proc,
-                    windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
-                    windows::core::PWSTR(buf.as_mut_ptr()),
-                    &mut size,
-                );
-                let _ = windows::Win32::Foundation::CloseHandle(proc);
-                if ok.is_ok() {
-                    let path = String::from_utf16_lossy(&buf[..size as usize]);
-                    let file_name = path
-                        .rsplit('\\')
-                        .next()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .replace(".exe", "");
-                    if file_name == data.process_name {
-                        data.found_hwnd = Some(hwnd);
-                        return windows::core::BOOL(0);
-                    }
-                }
-            }
-            windows::core::BOOL(1)
-        }
-
-        let mut data = EnumData {
-            process_name,
-            found_hwnd: None,
-        };
-        let callback: unsafe extern "system" fn(HWND, LPARAM) -> windows::core::BOOL =
-            enum_callback;
-        let _ = EnumWindows(Some(callback), LPARAM(&mut data as *mut EnumData as isize));
-
-        if let Some(hwnd) = data.found_hwnd {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(hwnd);
-        }
-    }
-}
-
-#[tauri::command]
 pub fn set_volume(volume: f32) {
     if let Some(sender) = COMMAND_SENDER.get() {
         let _ = sender.send(crate::types::SystemCommand::SetVolume(volume));
     }
-}
-
-/// Full path of a running process, or `None` when it can't be opened.
-pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-    let mut buf = [0u16; 1024];
-    let mut size = buf.len() as u32;
-    let res = QueryFullProcessImageNameW(
-        handle,
-        PROCESS_NAME_WIN32,
-        windows::core::PWSTR(buf.as_mut_ptr()),
-        &mut size,
-    );
-    let _ = CloseHandle(handle);
-    res.ok()?;
-    Some(String::from_utf16_lossy(&buf[..size as usize]))
 }
 
 /// The name an app goes by in the Start menu, from the installed-apps scan:
@@ -3650,7 +3446,7 @@ pub async fn get_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
             let Ok(volume_ctl) = control.cast::<ISimpleAudioVolume>() else {
                 return;
             };
-            let process_path = process_image_path(pid);
+            let process_path = query_process_image_path(pid);
             let name = match process_path.as_deref() {
                 Some(path) => friendly_process_name(path),
                 None => format!("Process {pid}"),
@@ -4063,13 +3859,8 @@ fn set_radio_state_sync(
     Ok(())
 }
 
-#[tauri::command]
-pub fn get_volume() -> f32 {
-    crate::state::CURRENT_VOLUME.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
-}
-
 /// Live volume and mute state of the default render endpoint, also refreshing
-/// the cache `get_volume` reads. The system worker only emits `volume-change`
+/// the `CURRENT_VOLUME` cache. The system worker only emits `volume-change`
 /// when the value differs from its last poll, and its first poll happens before
 /// the overlay webview can register listeners, so HUDs must seed themselves
 /// with this instead of the cached default.
@@ -4166,38 +3957,9 @@ pub async fn set_bluetooth_state(enabled: bool) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-// Settings openers — use ShellExecuteA directly instead of spawning powershell
-
 #[tauri::command]
 pub fn open_bluetooth_settings() {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(
-            None,
-            windows::core::PCSTR(c"open".as_ptr() as *const u8),
-            windows::core::PCSTR(c"ms-settings:bluetooth".as_ptr() as *const u8),
-            windows::core::PCSTR::null(),
-            windows::core::PCSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
-}
-
-#[tauri::command]
-pub fn open_airplane_mode_settings() {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(
-            None,
-            windows::core::PCSTR(c"open".as_ptr() as *const u8),
-            windows::core::PCSTR(c"ms-settings:network-airplanemode".as_ptr() as *const u8),
-            windows::core::PCSTR::null(),
-            windows::core::PCSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let _ = open_ms_settings_uri("ms-settings:bluetooth");
 }
 
 #[tauri::command]
@@ -4236,18 +3998,7 @@ pub async fn get_battery_saver_state() -> Result<bool, String> {
 
 #[tauri::command]
 pub fn open_battery_saver_settings() {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(
-            None,
-            windows::core::PCSTR(c"open".as_ptr() as *const u8),
-            windows::core::PCSTR(c"ms-settings:batterysaver".as_ptr() as *const u8),
-            windows::core::PCSTR::null(),
-            windows::core::PCSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let _ = open_ms_settings_uri("ms-settings:batterysaver");
 }
 
 // --- System metrics for status widgets ---
@@ -4379,7 +4130,6 @@ pub async fn get_network_speed() -> Result<(u64, u64), String> {
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub fn get_windows_accent_color() -> Option<String> {
     unsafe {
         use windows::Win32::System::Registry::{
@@ -5329,11 +5079,6 @@ pub fn translator_cancel_download() {
 }
 
 #[tauri::command]
-pub fn translator_delete_local_model(app: AppHandle) -> Result<(), String> {
-    crate::translator::delete_model(&app)
-}
-
-#[tauri::command]
 pub async fn translator_test_connection(app: AppHandle) -> Result<String, String> {
     crate::translator::test_connection(&app).await
 }
@@ -5381,18 +5126,6 @@ pub async fn translator_copy_text(text: String) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::translator::copy_text(&text))
         .await
         .unwrap_or(false)
-}
-
-#[tauri::command]
-pub fn translator_trigger_action(app: AppHandle, action: String) {
-    match action.as_str() {
-        "ar_to_en" => crate::translator::trigger_ar_to_en(app),
-        "any_to_ar" => crate::translator::trigger_any_to_ar(app),
-        "screen_overlay" => crate::translator::trigger_screen_overlay(app, None),
-        "screen_region" => crate::translator::trigger_screen_overlay(app, Some("region".into())),
-        "fullpage_overlay" => crate::translator::trigger_fullpage_overlay(app),
-        _ => {}
-    }
 }
 
 /// Temporarily toggles `WS_EX_NOACTIVATE` and foreground focus on a notch window

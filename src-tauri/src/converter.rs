@@ -212,8 +212,6 @@ pub enum CliEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum CliOutcome {
     Completed,
-    #[allow(dead_code)]
-    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1566,7 +1564,7 @@ pub fn load_converter_state(paths: &ConverterPaths) -> Result<ConverterState, St
     load_converter_state_unlocked(&paths.state_file)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn save_converter_state_atomic(
     paths: &ConverterPaths,
     state: &mut ConverterState,
@@ -1650,10 +1648,7 @@ fn infer_output_format(output_path: &str, req: &ConvertRequest) -> String {
 }
 
 fn build_recent_entries(req: &ConvertRequest, files: &[ConvertedFileItem]) -> Vec<RecentConversion> {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now_ms = crate::utils::get_now_ms().max(0) as u64;
 
     files
         .iter()
@@ -3311,6 +3306,7 @@ struct RawEngineProgressLine {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawEngineCommandResult {
+    // Deserialized from engine JSON schema; kept for serde completeness.
     #[allow(dead_code)]
     id: String,
     state: String,
@@ -3324,6 +3320,7 @@ struct RawEngineCommandResult {
 
 #[derive(Debug, Clone, Deserialize)]
 struct GitHubRelease {
+    // Deserialized from GitHub Releases API; kept for serde completeness.
     #[allow(dead_code)]
     tag_name: String,
     #[serde(default)]
@@ -4529,15 +4526,6 @@ pub fn sync_trigger_config_from_settings(app: &AppHandle) {
     set_converter_drag_config(ConverterDragConfig {
         enabled,
         trigger_key: ConverterTriggerKey::parse(&trigger_raw),
-        browser_drag,
-    });
-}
-
-#[tauri::command]
-pub fn converter_update_trigger_config(enabled: bool, trigger_key: String, browser_drag: bool) {
-    set_converter_drag_config(ConverterDragConfig {
-        enabled,
-        trigger_key: ConverterTriggerKey::parse(&trigger_key),
         browser_drag,
     });
 }
@@ -6422,6 +6410,8 @@ pub async fn converter_fetch_browser_asset(
     Ok(dest_path.to_string_lossy().to_string())
 }
 
+/// Keeps registered converter drop-target HWNDs and COM `IDropTarget` instances
+/// alive for the lifetime of OLE drag-and-drop registration.
 struct ConverterTargetStore(
     #[allow(dead_code)] Vec<isize>,
     #[allow(dead_code)] Vec<windows::Win32::System::Ole::IDropTarget>,

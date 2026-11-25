@@ -347,11 +347,6 @@ pub fn ai_runtime_dir(app: &AppHandle) -> PathBuf {
     ai_root_dir(app).join("runtime")
 }
 
-#[allow(dead_code)]
-pub fn translator_root_dir(app: &AppHandle) -> PathBuf {
-    ai_root_dir(app)
-}
-
 pub fn translator_models_dir(app: &AppHandle) -> PathBuf {
     ai_models_dir(app)
 }

@@ -137,7 +137,7 @@ unsafe extern "system" fn collect_window(hwnd: HWND, param: LPARAM) -> windows::
     let windows = &mut *(param.0 as *mut Vec<(isize, String)>);
     let mut pid = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if let Some(path) = crate::commands::process_image_path(pid) {
+    if let Some(path) = crate::utils::query_process_image_path(pid) {
         windows.push((hwnd.0 as isize, path));
     }
     true.into()
@@ -798,7 +798,7 @@ unsafe fn move_new_menu_to(app_path: &str, before: &[HWND], anchor: POINT) -> Op
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(*hwnd, Some(&mut pid));
-            crate::commands::process_image_path(pid)
+            crate::utils::query_process_image_path(pid)
                 .is_some_and(|path| is_same_app_family(&path, app_path))
         }) else {
             continue;

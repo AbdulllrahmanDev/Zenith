@@ -4,7 +4,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::translator::config::TranslatorConfig;
@@ -63,17 +62,10 @@ fn finish_generation_if_current(my_gen: u64) -> bool {
     true
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 fn next_id(prefix: &str) -> String {
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("{prefix}_{}_{n}", now_ms())
+    format!("{prefix}_{}_{n}", crate::utils::get_now_ms())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,7 +203,7 @@ pub fn get_state(app: &AppHandle) -> AiChatSnapshot {
 
 pub fn new_conversation(app: &AppHandle) -> Result<AiChatSnapshot, String> {
     cancel_generation();
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let id = next_id("chat");
     let (_, store) = mutate_store(app, |s| {
         s.last_error = None;
@@ -836,7 +828,7 @@ pub async fn send_message(
         })
         .collect();
 
-    let ts = now_ms();
+    let ts = crate::utils::get_now_ms();
     let user_msg = ChatMessage {
         id: next_id("msg"),
         role: "user".to_string(),
@@ -955,7 +947,7 @@ pub async fn send_message(
             return;
         }
 
-        let reply_ts = now_ms();
+        let reply_ts = crate::utils::get_now_ms();
         if let Ok((_, updated_store)) = mutate_store_async(&app_clone, move |s| {
             if let Some(conv) = s.conversations.iter_mut().find(|c| c.id == conv_id_clone) {
                 match result {

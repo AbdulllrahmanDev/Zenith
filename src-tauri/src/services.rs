@@ -4,15 +4,12 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU16, AtomicU32, AtomicU8, Ordering},
     Mutex, OnceLock, RwLock,
 };
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::core::BOOL;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, SetWindowsHookExW,
     GWL_EXSTYLE, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_RBUTTONDOWN,
@@ -325,12 +322,6 @@ fn send_start_menu_mask() {
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
-}
-
-/// Hands the slot to the dock window via the keyboard action worker.
-#[allow(dead_code)]
-fn emit_dock_win_number(index: u8) {
-    send_keyboard_action(KeyboardAction::WinNumber(index));
 }
 
 unsafe extern "system" fn keyboard_hook_proc(
@@ -1624,10 +1615,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                 }
                                             };
 
-                                            let now_ms = std::time::SystemTime::now()
-                                                .duration_since(std::time::UNIX_EPOCH)
-                                                .map(|d| d.as_millis() as u64)
-                                                .unwrap_or(0);
+                                            let now_ms = get_now_ms().max(0) as u64;
                                             let info = MediaInfo {
                                                 title,
                                                 artist,
@@ -2202,7 +2190,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             // recheck flag on top-level window show/hide/destroy and foreground
             // changes, so the scan below only runs when something changed
             // (throttled to coalesce bursts of window events).
-            let scan_now = now_ms();
+            let scan_now = get_now_ms();
             if CAPTURE_RECHECK.load(Ordering::Relaxed)
                 && scan_now - CAPTURE_LAST_SCAN_MS.load(Ordering::Relaxed) >= 400
             {
@@ -2547,10 +2535,6 @@ static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_RIGHT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-#[allow(dead_code)]
-static MH_DOCK_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
-#[allow(dead_code)]
-static MH_TOPBAR_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LEFT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_RIGHT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LAST_MONITOR_UPDATE_MS: AtomicI64 = AtomicI64::new(0);
@@ -2565,26 +2549,8 @@ static CAPTURE_LAST_SCAN_MS: AtomicI64 = AtomicI64::new(0);
 /// title is localized, so title-only checks make Smart dock overlap detection
 /// hide the dock on non-English Windows.
 fn is_start_menu_process(process_id: u32) -> bool {
-    if process_id == 0 {
-        return false;
-    }
-    unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) else {
-            return false;
-        };
-        let mut buffer = [0u16; 512];
-        let mut length = buffer.len() as u32;
-        let found = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            windows::core::PWSTR(buffer.as_mut_ptr()),
-            &mut length,
-        )
-        .is_ok()
-            && is_start_menu_process_path(&String::from_utf16_lossy(&buffer[..length as usize]));
-        let _ = CloseHandle(process);
-        found
-    }
+    crate::utils::query_process_image_path(process_id)
+        .is_some_and(|path| is_start_menu_process_path(&path))
 }
 
 fn is_start_menu_process_path(path: &str) -> bool {
@@ -2699,13 +2665,6 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
     });
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
-
 /// Re-runs notch hit-testing immediately. Called when the frontend's hover
 /// flag changes so edge-hover state cannot go stale while the cursor is
 /// stationary — a native drag-out ends with the pointer outside the notch but
@@ -2716,7 +2675,7 @@ pub fn refresh_main_interaction(app_handle: &AppHandle) {
         return;
     }
     let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
-    update_main_interaction(app_handle, pt, now_ms(), fg_fs);
+    update_main_interaction(app_handle, pt, get_now_ms(), fg_fs);
 }
 
 /// True while a screen-capture UI (Windows Snipping Tool) has a visible window.
@@ -2735,27 +2694,13 @@ unsafe extern "system" fn capture_ui_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
     if pid != 0 && pid != std::process::id() {
-        if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-            let mut buf = [0u16; 512];
-            let mut len = buf.len() as u32;
-            if QueryFullProcessImageNameW(
-                handle,
-                PROCESS_NAME_WIN32,
-                windows::core::PWSTR(buf.as_mut_ptr()),
-                &mut len,
-            )
-            .is_ok()
+        if let Some(name) = crate::utils::query_process_exe_name(pid) {
+            if name.eq_ignore_ascii_case("snippingtool.exe")
+                || name.eq_ignore_ascii_case("screenclippinghost.exe")
+                || name.eq_ignore_ascii_case("screensketch.exe")
             {
-                let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
-                let name = path.rsplit('\\').next().unwrap_or("");
-                if name == "snippingtool.exe"
-                    || name == "screenclippinghost.exe"
-                    || name == "screensketch.exe"
-                {
-                    *found = true;
-                }
+                *found = true;
             }
-            let _ = CloseHandle(handle);
         }
     }
 
@@ -2946,33 +2891,6 @@ pub(crate) fn is_point_over_notch_window(pt: windows::Win32::Foundation::POINT) 
     false
 }
 
-fn process_name_for_pid(pid: u32) -> Option<String> {
-    if pid == 0 {
-        return None;
-    }
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let res = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            windows::core::PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        );
-        let _ = CloseHandle(handle);
-        if res.is_ok() {
-            let path = String::from_utf16_lossy(&buf[..len as usize]);
-            Path::new(&path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|s| s.to_string())
-        } else {
-            None
-        }
-    }
-}
-
 fn inspect_converter_source_at_point(
     pt: windows::Win32::Foundation::POINT,
     browser_drag_enabled: bool,
@@ -3011,7 +2929,7 @@ fn inspect_converter_source_at_point(
             None
         };
 
-        let proc_name = process_name_for_pid(pid);
+        let proc_name = crate::utils::query_process_exe_name(pid);
         let valid = crate::converter::is_converter_drag_source(
             class_str,
             proc_name.as_deref(),
@@ -3634,7 +3552,7 @@ fn resolve_active_monitors_cached(
     cache: &Mutex<Option<CachedMonitors>>,
 ) -> Vec<MonitorBounds> {
     let mode = crate::utils::get_setting_str(app, setting_key).unwrap_or_else(|| "all".to_string());
-    let now = now_ms();
+    let now = get_now_ms();
     if let Ok(guard) = cache.lock() {
         if let Some((cached_mode, bounds, updated_at)) = guard.as_ref() {
             if cached_mode == &mode && (now - *updated_at) < MONITOR_CACHE_TTL_MS {
@@ -4020,7 +3938,7 @@ fn setup_top_edge_watchdog(app_handle: AppHandle) {
             last_pt = Some((pt.x, pt.y));
             last_fg_fs = fg_fs;
             last_ctrl = is_ctrl;
-            update_main_interaction(&app_handle, pt, now_ms(), fg_fs);
+            update_main_interaction(&app_handle, pt, get_now_ms(), fg_fs);
         }
     });
 }
@@ -4224,7 +4142,7 @@ fn setup_dock_edge_watchdog(app_handle: AppHandle) {
             }
             last_pt = Some((pt.x, pt.y));
             last_fg_fs = fg_fs;
-            update_dock_interaction(&app_handle, pt, now_ms(), fg_fs);
+            update_dock_interaction(&app_handle, pt, get_now_ms(), fg_fs);
         }
     });
 }
@@ -4335,7 +4253,7 @@ fn get_foreground_process_name() -> Option<String> {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        process_name_for_pid(pid)
+        crate::utils::query_process_exe_name(pid)
     }
 }
 
@@ -4617,7 +4535,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
-    let now = now_ms();
+    let now = get_now_ms();
     {
         // While a capture UI (Snipping Tool) is up, Zenith is fully
         // click-through and skipped entirely so the tool owns the screen.
@@ -5692,20 +5610,13 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
                 return true.into();
             }
 
+            use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
             if let Ok(process_handle) =
                 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
             {
-                let mut path_buf = [0u16; 1024];
-                let mut path_len = path_buf.len() as u32;
-                if QueryFullProcessImageNameW(
-                    process_handle,
-                    PROCESS_NAME_WIN32,
-                    windows::core::PWSTR(path_buf.as_mut_ptr()),
-                    &mut path_len,
-                )
-                .is_ok()
+                if let Some(path) =
+                    crate::utils::query_process_image_path_from_handle(process_handle)
                 {
-                    let path = String::from_utf16_lossy(&path_buf[..path_len as usize]);
                     let lowercase_path = path.to_lowercase();
 
                     let mut class_name = [0u8; 256];
