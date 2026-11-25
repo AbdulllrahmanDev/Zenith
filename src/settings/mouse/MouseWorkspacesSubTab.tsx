@@ -85,6 +85,7 @@ export function MouseWorkspacesSubTab({
 	const [installedApps, setInstalledApps] = useState<InstalledAppInfo[]>([]);
 	const [appIcons, setAppIcons] = useState<Record<string, string>>({});
 	const [loadingApps, setLoadingApps] = useState(false);
+	const loadingAppsRef = useRef(false);
 	const [appSearch, setAppSearch] = useState("");
 
 	useEffect(() => {
@@ -99,8 +100,9 @@ export function MouseWorkspacesSubTab({
 	}, [showIconDropdown]);
 
 	useEffect(() => {
-		if (!showAddForm || addKind !== "app" || installedApps.length > 0 || loadingApps) return;
+		if (!showAddForm || addKind !== "app" || installedApps.length > 0 || loadingAppsRef.current) return;
 		let disposed = false;
+		loadingAppsRef.current = true;
 		setLoadingApps(true);
 		invoke<InstalledAppInfo[]>("get_installed_apps")
 			.then((apps) => {
@@ -111,12 +113,17 @@ export function MouseWorkspacesSubTab({
 			})
 			.catch(() => {})
 			.finally(() => {
-				if (!disposed) setLoadingApps(false);
+				if (!disposed) {
+					loadingAppsRef.current = false;
+					setLoadingApps(false);
+				}
 			});
 		return () => {
 			disposed = true;
+			loadingAppsRef.current = false;
+			setLoadingApps(false);
 		};
-	}, [showAddForm, addKind, installedApps.length, loadingApps]);
+	}, [showAddForm, addKind, installedApps.length]);
 
 	const filteredApps = useMemo(() => {
 		const q = appSearch.trim().toLowerCase();
