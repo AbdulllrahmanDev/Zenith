@@ -129,7 +129,12 @@ export function useSettings() {
 		() => localStorage.getItem("zenith-time-format-24h") === "true"
 	);
 	const [tempUnitFahrenheit, setTempUnitFahrenheit] = useState(false);
-	const [cityName, setCityName] = useState("");
+	const [cityName, setCityNameState] = useState("");
+	const userTypedCityRef = useRef(false);
+	const setCityName = (name: string) => {
+		userTypedCityRef.current = true;
+		setCityNameState(name);
+	};
 	const [citySearchResults, setCitySearchResults] = useState<
 		Array<{ name: string; country: string; latitude: number; longitude: number }>
 	>([]);
@@ -662,7 +667,7 @@ export function useSettings() {
 			apply(getVal("zenith-converter-explorer-menu"), setConverterExplorerMenu, readBool);
 
 			const savedCity = getVal("zenith-weather-city");
-			if (savedCity) setCityName(savedCity);
+			if (savedCity) setCityNameState(savedCity);
 
 			apply(getVal("zenith-prayer-enabled"), setPrayerEnabled, readBool);
 			apply(getVal("zenith-prayer-city"), setPrayerCity, (v) => v);
@@ -767,7 +772,6 @@ export function useSettings() {
 	const saveSetting = (key: string, value: string | null): Promise<boolean> => {
 		pendingLocalWrites.current[key] = { value, until: Date.now() + 900 };
 		const operation = saveQueue.current.then(async () => {
-			if (saveFailed.current) return false;
 			try {
 				await invoke<void>("save_setting", { key, value });
 			} catch (error) {
@@ -775,9 +779,9 @@ export function useSettings() {
 				saveFailed.current = true;
 				sessionStorage.setItem("zenith-settings-save-error", "true");
 				setSaveError(true);
-				window.setTimeout(() => window.location.reload(), 0);
 				return false;
 			}
+			saveFailed.current = false;
 			try {
 				if (value === null) localStorage.removeItem(key);
 				else localStorage.setItem(key, value);
@@ -818,7 +822,6 @@ export function useSettings() {
 
 	const saveLocation = (key: "zenith-weather-lat" | "zenith-weather-lon", value: string | null): Promise<boolean> => {
 		const operation = saveQueue.current.then(async () => {
-			if (saveFailed.current) return false;
 			try {
 				await invoke<void>("save_setting", { key, value });
 			} catch (error) {
@@ -826,9 +829,9 @@ export function useSettings() {
 				saveFailed.current = true;
 				sessionStorage.setItem("zenith-settings-save-error", "true");
 				setSaveError(true);
-				window.setTimeout(() => window.location.reload(), 0);
 				return false;
 			}
+			saveFailed.current = false;
 			try {
 				localStorage.removeItem(key);
 				sessionStorage.removeItem("zenith-settings-save-error");
@@ -843,6 +846,7 @@ export function useSettings() {
 	};
 
 	const dismissSaveError = () => {
+		saveFailed.current = false;
 		sessionStorage.removeItem("zenith-settings-save-error");
 		setSaveError(false);
 	};
@@ -958,7 +962,7 @@ export function useSettings() {
 		"zenith-theme-opacity": setThemeOpacity,
 		"zenith-theme-saturation": setThemeSaturation,
 		"zenith-theme-brightness": setThemeBrightness,
-		"zenith-weather-city": (v) => setCityName(v || ""),
+		"zenith-weather-city": (v) => setCityNameState(v ? String(v) : ""),
 
 		// Mouse & Radial Settings Sync
 		"zenith-mouse-radial-enabled": setMouseRadialEnabled,
@@ -1095,18 +1099,28 @@ export function useSettings() {
 
 	// ── City search debounce ──
 	useEffect(() => {
+		if (!userTypedCityRef.current) {
+			return;
+		}
 		if (cityName.trim().length < 2) {
 			setCitySearchResults([]);
 			setShowCityDropdown(false);
 			return;
 		}
 
+		const controller = new AbortController();
 		const timeout = setTimeout(async () => {
 			try {
 				const res = await fetch(
-					`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=5&language=en&format=json`
+					`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=5&language=en&format=json`,
+					{ signal: controller.signal }
 				);
+				if (!res.ok) {
+					setCitySearchResults([]);
+					return;
+				}
 				const data = await res.json();
+				if (controller.signal.aborted) return;
 				if (data.results && data.results.length > 0) {
 					setCitySearchResults(
 						data.results.map((r: any) => ({
@@ -1120,12 +1134,17 @@ export function useSettings() {
 				} else {
 					setCitySearchResults([]);
 				}
-			} catch {
-				setCitySearchResults([]);
+			} catch (err) {
+				if ((err as { name?: string })?.name !== "AbortError") {
+					setCitySearchResults([]);
+				}
 			}
 		}, 300);
 
-		return () => clearTimeout(timeout);
+		return () => {
+			clearTimeout(timeout);
+			controller.abort();
+		};
 	}, [cityName]);
 
 	// ── Update checker ──
@@ -2021,7 +2040,8 @@ export function useSettings() {
 		latitude: number;
 		longitude: number;
 	}) => {
-		setCityName(city.name);
+		userTypedCityRef.current = false;
+		setCityNameState(city.name);
 		setShowCityDropdown(false);
 		setCitySearchResults([]);
 		const saved =
@@ -2032,7 +2052,8 @@ export function useSettings() {
 	};
 
 	const handleCityClear = async () => {
-		setCityName("");
+		userTypedCityRef.current = false;
+		setCityNameState("");
 		setShowCityDropdown(false);
 		setCitySearchResults([]);
 		const saved =

@@ -104,17 +104,43 @@ export function measureElements(selectors: [string, number][]): RegionRect[] {
 	);
 }
 
+export interface RegionSender {
+	(wanted: RegionRect[], force?: boolean): void;
+	dispose: () => void;
+}
+
+const MAX_HELD_SNAPSHOTS = 4;
+
+function unionRects(rects: RegionRect[]): RegionRect | null {
+	let left = Infinity;
+	let top = Infinity;
+	let right = -Infinity;
+	let bottom = -Infinity;
+	for (const r of rects) {
+		if (r.width <= 0 || r.height <= 0) continue;
+		if (r.x < left) left = r.x;
+		if (r.y < top) top = r.y;
+		if (r.x + r.width > right) right = r.x + r.width;
+		if (r.y + r.height > bottom) bottom = r.y + r.height;
+	}
+	if (!Number.isFinite(left) || right <= left || bottom <= top) return null;
+	return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
 /**
  * Feeds the rectangles a window needs into `nextRegion` and calls `send` with
  * the region whenever it changes, recomputing on its own when a held region
  * expires or the display scale changes. Rectangles are clipped to the window
- * first. Meant to live as long as its window.
+ * first. Call `dispose()` on unmount to stop timers and listeners.
  */
-export function createRegionSender(send: (rects: RegionRect[]) => void, holdMs = 700) {
+export function createRegionSender(send: (rects: RegionRect[]) => void, holdMs = 700): RegionSender {
 	let state: RegionState = { key: "", current: [], held: [] };
 	let latest: RegionRect[] = [];
 	let timer: ReturnType<typeof setTimeout> | null = null;
+	let disposed = false;
+
 	const update = (wanted: RegionRect[], force = false) => {
+		if (disposed) return;
 		latest = wanted;
 		const current = wanted
 			.map((r) => clipToWindow(r, window.innerWidth, window.innerHeight))
@@ -126,10 +152,21 @@ export function createRegionSender(send: (rects: RegionRect[]) => void, holdMs =
 		timer =
 			next.nextExpiry === null
 				? null
-				: setTimeout(() => update(latest), next.nextExpiry - performance.now() + 5);
+				: setTimeout(() => update(latest), Math.max(0, next.nextExpiry - performance.now()) + 5);
 	};
-	onPixelRatioChange(() => update(latest));
-	return update;
+
+	const stopPixelRatio = onPixelRatioChange(() => update(latest));
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		stopPixelRatio();
+	};
+
+	return Object.assign(update, { dispose });
 }
 
 function regionKey(rects: RegionRect[]): string {
@@ -157,6 +194,14 @@ export function nextRegion(
 		held = [...held, { rects: state.current, until: now + holdMs }];
 	}
 	held = held.filter((h) => h.until > now);
+	if (held.length > MAX_HELD_SNAPSHOTS) {
+		const overflow = held.slice(0, held.length - (MAX_HELD_SNAPSHOTS - 1));
+		const recent = held.slice(-(MAX_HELD_SNAPSHOTS - 1));
+		const merged = unionRects(overflow.flatMap((h) => h.rects));
+		held = merged
+			? [{ rects: [merged], until: Math.max(...overflow.map((h) => h.until)) }, ...recent]
+			: recent;
+	}
 	const rects = [...current, ...held.flatMap((h) => h.rects)];
 	const key = `${pixelRatio}|${regionKey(rects)}`;
 	const nextExpiry = held.length > 0 ? Math.min(...held.map((h) => h.until)) : null;

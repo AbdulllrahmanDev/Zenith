@@ -205,7 +205,15 @@ describe("parseTimingsResponse", () => {
 	test("accepts a complete response and reads the Hijri date", () => {
 		const parsed = parseTimingsResponse(good)!;
 		expect(parsed.timings.Fajr).toBe("04:30 (EET)");
-		expect(parsed.hijri).toEqual({ date: "01-01-1448", day: "1", weekdayAr: "الأحد", monthAr: "مُحرَّم", year: "1448" });
+		expect(parsed.hijri).toEqual({
+			date: "01-01-1448",
+			day: "1",
+			weekdayAr: "الأحد",
+			monthAr: "مُحرَّم",
+			weekdayEn: "",
+			monthEn: "",
+			year: "1448"
+		});
 	});
 
 	test("a missing Hijri block is fine", () => {

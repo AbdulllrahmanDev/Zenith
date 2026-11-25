@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -20,7 +20,7 @@ import {
 	type TrayApp
 } from "./dockApps";
 import { driveLetter, hideDrive, removeCustomFolder, type DockExtra } from "./dockExtras";
-import { createRegionSender, measureElements, padRect, type RegionRect } from "./windowRegion";
+import { createRegionSender, measureElements, padRect, type RegionRect, type RegionSender } from "./windowRegion";
 
 // Host processes (Edge/Chrome/Brave/ApplicationFrameHost) run every PWA/UWP
 // window, so their window title must be part of their identity — otherwise two
@@ -255,11 +255,13 @@ const Dock = memo(function Dock() {
 	}, []);
 
 	useEffect(() => {
+		if (!isReady || !dockIsolation || !isVisible) return;
+		let cancelled = false;
 		const updateCurrentMonitor = async () => {
 			try {
 				const { currentMonitor } = await import("@tauri-apps/api/window");
 				const mon = await currentMonitor();
-				if (mon?.name) {
+				if (!cancelled && mon?.name) {
 					setCurrentMonitorId(mon.name);
 				}
 			} catch (_) {}
@@ -268,10 +270,11 @@ const Dock = memo(function Dock() {
 		window.addEventListener("resize", updateCurrentMonitor);
 		const interval = setInterval(updateCurrentMonitor, 3000);
 		return () => {
+			cancelled = true;
 			window.removeEventListener("resize", updateCurrentMonitor);
 			clearInterval(interval);
 		};
-	}, []);
+	}, [isReady, dockIsolation, isVisible]);
 
 	// Measure the dock pill when the popup opens; the card tucks ~14px
 	// behind the pill (which paints above it), so the seam stays fused even
@@ -285,6 +288,8 @@ const Dock = memo(function Dock() {
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
+	const interactionStateRef = useRef(interactionState);
+	interactionStateRef.current = interactionState;
 	const isAnyInteraction = isCurrentlyHovered || !!contextMenu || showAddPopup || nativeMenuOpen;
 
 	const previewTimerRef = useRef<any>(null);
@@ -294,7 +299,7 @@ const Dock = memo(function Dock() {
 	useEffect(() => {
 		if (isAnyInteraction) {
 			setInteractionState("active");
-		} else if (interactionState !== "none") {
+		} else if (interactionStateRef.current !== "none") {
 			setInteractionState("grace");
 			const timer = setTimeout(() => setInteractionState("none"), 800);
 			return () => clearTimeout(timer);
@@ -317,58 +322,78 @@ const Dock = memo(function Dock() {
 
 	useEffect(() => {
 		let cleared = false;
+		const revealTimers: Array<ReturnType<typeof setTimeout>> = [];
 
 		const checkVisibility = async (): Promise<boolean> => {
+			if (cleared) return false;
 			try {
 				const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
 				const visible = await getCurrentWebviewWindow().isVisible();
-				if (visible) {
+				if (visible && !cleared) {
 					setStartupAnimating(true);
 					setIsReady(true);
-					setTimeout(() => setIsImpacted(true), 280);
-					setTimeout(() => setIsExpanded(true), 350);
-					setTimeout(() => setStartupAnimating(false), 1500);
+					revealTimers.push(setTimeout(() => setIsImpacted(true), 280));
+					revealTimers.push(setTimeout(() => setIsExpanded(true), 350));
+					revealTimers.push(setTimeout(() => setStartupAnimating(false), 1500));
 					return true;
 				}
 			} catch (_) {}
 			return false;
 		};
 
-		// Keep polling until visible. Back off after initial startup to avoid
-		// burning CPU with IPC calls when the dock is disabled or on inactive monitors.
+		// Keep polling until visible. Back off heavily after initial startup to
+		// avoid burning CPU with IPC calls on inactive monitors or disabled docks.
 		let attempts = 0;
 		let slowInterval: ReturnType<typeof setInterval> | null = null;
-		const interval = setInterval(async () => {
+		let interval: ReturnType<typeof setInterval> | null = null;
+		const stopChecking = () => {
+			if (interval) {
+				clearInterval(interval);
+				interval = null;
+			}
+			if (slowInterval) {
+				clearInterval(slowInterval);
+				slowInterval = null;
+			}
+			cleared = true;
+		};
+
+		interval = setInterval(async () => {
 			if (cleared) return;
 			attempts++;
 			if (await checkVisibility()) {
-				clearInterval(interval);
-				cleared = true;
+				stopChecking();
 			} else if (attempts > 20) {
-				clearInterval(interval);
+				if (interval) {
+					clearInterval(interval);
+					interval = null;
+				}
 				slowInterval = setInterval(async () => {
 					if (cleared) return;
 					if (await checkVisibility()) {
-						if (slowInterval) clearInterval(slowInterval);
-						cleared = true;
+						stopChecking();
 					}
-				}, 3000);
+				}, 15000);
 			}
 		}, 300);
 
+		const onWindowChange = () => {
+			if (cleared) return;
+			void checkVisibility().then((ok) => {
+				if (ok) stopChecking();
+			});
+		};
+		window.addEventListener("resize", onWindowChange);
+
 		// Also attempt immediately
 		checkVisibility().then((ok) => {
-			if (ok) {
-				clearInterval(interval);
-				if (slowInterval) clearInterval(slowInterval);
-				cleared = true;
-			}
+			if (ok) stopChecking();
 		});
 
 		return () => {
-			clearInterval(interval);
-			if (slowInterval) clearInterval(slowInterval);
-			cleared = true;
+			stopChecking();
+			window.removeEventListener("resize", onWindowChange);
+			for (const t of revealTimers) clearTimeout(t);
 		};
 	}, []);
 
@@ -527,8 +552,8 @@ const Dock = memo(function Dock() {
 	});
 
 	useEffect(() => {
-		if (dockExtrasPosition === "off") {
-			setDockExtras([]);
+		if (!isReady || !isVisible || dockExtrasPosition === "off") {
+			if (dockExtrasPosition === "off") setDockExtras([]);
 			return;
 		}
 		let stopped = false;
@@ -552,11 +577,13 @@ const Dock = memo(function Dock() {
 			stopped = true;
 			clearInterval(interval);
 		};
-	}, [dockExtrasPosition, dockExtrasRevision]);
+	}, [isReady, isVisible, dockExtrasPosition, dockExtrasRevision]);
 
 	useEffect(() => {
+		if (!isReady || !isVisible) return;
 		let pollSeq = 0;
 		let stopped = false;
+		let unlistenFn: (() => void) | undefined;
 
 		const poll = async () => {
 			if (isDragging) return;
@@ -605,9 +632,14 @@ const Dock = memo(function Dock() {
 
 		poll();
 
-		const unlistenWindowChange = listen("windows-changed", () => {
+		listen("windows-changed", () => {
 			poll();
-		});
+		})
+			.then((f) => {
+				if (stopped) f();
+				else unlistenFn = f;
+			})
+			.catch(() => {});
 
 		// Safety net: even if a window event is missed, converge on the real state
 		const interval = setInterval(poll, 10000);
@@ -615,34 +647,58 @@ const Dock = memo(function Dock() {
 		return () => {
 			stopped = true;
 			clearInterval(interval);
-			unlistenWindowChange.then((f) => f());
+			unlistenFn?.();
 		};
-	}, [isDragging, pinnedApps]);
+	}, [isReady, isVisible, isDragging, pinnedApps]);
+
+	const inFlightIconsRef = useRef<Set<string>>(new Set());
+	const iconRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+	const isMountedRef = useRef(true);
+	useEffect(() => {
+		isMountedRef.current = true;
+		return () => {
+			isMountedRef.current = false;
+			for (const timer of iconRetryTimersRef.current) clearTimeout(timer);
+			iconRetryTimersRef.current.clear();
+		};
+	}, []);
 
 	const fetchIcon = async (path: string, name?: string, hwnd?: number, retryCount = 0) => {
 		const isHost = isBrowserHost(path);
 		const cacheKey =
 			isHost && name ? `${path}:${name.toLowerCase()}` : hwnd ? `${path}-${hwnd}` : path;
 
-		if (iconsRef.current[cacheKey]) return;
+		if (iconsRef.current[cacheKey] || inFlightIconsRef.current.has(cacheKey)) return;
+		inFlightIconsRef.current.add(cacheKey);
 		try {
 			const icon = await invoke<string | null>("get_app_icon", {
 				path,
 				name: name || null,
 				hwnd: hwnd || null
 			});
+			if (!isMountedRef.current) return;
 			if (icon) {
 				iconsRef.current[cacheKey] = icon;
 				if (!isHost) iconsRef.current[path] = icon;
 				setIconsTick((t) => t + 1);
 			} else if (retryCount < 3 && !hwnd) {
-				setTimeout(() => fetchIcon(path, name, undefined, retryCount + 1), 3000 * (retryCount + 1));
+				const timer = setTimeout(() => {
+					iconRetryTimersRef.current.delete(timer);
+					if (isMountedRef.current) void fetchIcon(path, name, undefined, retryCount + 1);
+				}, 3000 * (retryCount + 1));
+				iconRetryTimersRef.current.add(timer);
 			}
 		} catch (e) {
 			console.error(`Failed to fetch icon for ${path}:`, e);
-			if (retryCount < 3 && !hwnd) {
-				setTimeout(() => fetchIcon(path, name, undefined, retryCount + 1), 3000 * (retryCount + 1));
+			if (isMountedRef.current && retryCount < 3 && !hwnd) {
+				const timer = setTimeout(() => {
+					iconRetryTimersRef.current.delete(timer);
+					if (isMountedRef.current) void fetchIcon(path, name, undefined, retryCount + 1);
+				}, 3000 * (retryCount + 1));
+				iconRetryTimersRef.current.add(timer);
 			}
+		} finally {
+			inFlightIconsRef.current.delete(cacheKey);
 		}
 	};
 
@@ -920,13 +976,22 @@ const Dock = memo(function Dock() {
 
 	// The tallest the expanded bar has been, which sets the region's bottom band.
 	const dockBandHeightRef = useRef(0);
-	const sendDockRegion = useMemo(
-		() =>
-			createRegionSender((rects) => {
+	const sendDockRegionRef = useRef<RegionSender | null>(null);
+	const getDockRegionSender = useCallback((): RegionSender => {
+		if (!sendDockRegionRef.current) {
+			sendDockRegionRef.current = createRegionSender((rects) => {
 				invoke("set_window_region", { rects }).catch(() => {});
-			}),
-		[]
-	);
+			});
+		}
+		return sendDockRegionRef.current;
+	}, []);
+	useEffect(() => {
+		getDockRegionSender();
+		return () => {
+			sendDockRegionRef.current?.dispose();
+			sendDockRegionRef.current = null;
+		};
+	}, [getDockRegionSender]);
 
 	// Clip the dock window to what it draws (see window_region.rs). The bar
 	// gets a full-width band along the bottom, as tall as the expanded bar plus
@@ -936,38 +1001,66 @@ const Dock = memo(function Dock() {
 	// measured, padded for their shadows. While an icon is dragged the whole
 	// window is included so the dragged icon isn't clipped.
 	useEffect(() => {
-		const bar = dockRef.current?.getBoundingClientRect();
-		if (bar && isExpanded && !isHidden && isVisible) {
-			dockBandHeightRef.current = Math.max(dockBandHeightRef.current, bar.height);
-		}
-		const band = (dockBandHeightRef.current || 72 * scale) + 64 * scale;
-		const wanted: RegionRect[] = [
-			{ x: 0, y: window.innerHeight - band, width: window.innerWidth, height: band }
-		];
-		if (isDragging) {
-			wanted.push({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
-		}
-		wanted.push(
-			...measureElements([
-				[".preview-tooltip", 40],
-				[".context-menu", 34],
-				[".submenu", 34],
-				[".dock-toast", 20]
-			])
-		);
-		// The Add App popup grows from scaleY 0, and that animation doesn't
-		// re-render the dock, so its own box would be measured collapsed. Its
-		// anchor isn't transformed and is exactly as tall as the open popup, so
-		// the height comes from there and the width from the popup itself.
-		const popup = popupRef.current;
-		const anchor = popup?.parentElement;
-		if (popup && anchor) {
-			const p = popup.getBoundingClientRect();
-			const a = anchor.getBoundingClientRect();
-			wanted.push(padRect({ x: p.left, y: a.top, width: p.width, height: a.height }, 40));
-		}
-		sendDockRegion(wanted);
-	});
+		const rafId = requestAnimationFrame(() => {
+			const bar = dockRef.current?.getBoundingClientRect();
+			if (bar && isExpanded && !isHidden && isVisible) {
+				dockBandHeightRef.current = Math.max(dockBandHeightRef.current, bar.height);
+			}
+			const band = (dockBandHeightRef.current || 72 * scale) + 64 * scale;
+			const wanted: RegionRect[] = [
+				{ x: 0, y: window.innerHeight - band, width: window.innerWidth, height: band }
+			];
+			if (isDragging) {
+				wanted.push({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
+			}
+			wanted.push(
+				...measureElements([
+					[".preview-tooltip", 40],
+					[".context-menu", 34],
+					[".submenu", 34],
+					[".dock-toast", 20]
+				])
+			);
+			// The Add App popup grows from scaleY 0, and that animation doesn't
+			// re-render the dock, so its own box would be measured collapsed. Its
+			// anchor isn't transformed and is exactly as tall as the open popup, so
+			// the height comes from there and the width from the popup itself.
+			const popup = popupRef.current;
+			const anchor = popup?.parentElement;
+			if (popup && anchor) {
+				const p = popup.getBoundingClientRect();
+				const a = anchor.getBoundingClientRect();
+				wanted.push(padRect({ x: p.left, y: a.top, width: p.width, height: a.height }, 40));
+			}
+			getDockRegionSender()(wanted);
+		});
+		return () => cancelAnimationFrame(rafId);
+	}, [
+		isExpanded,
+		isHidden,
+		isVisible,
+		isAdaptive,
+		isDragging,
+		scale,
+		viewportWidth,
+		hoveredApp,
+		previewData,
+		contextMenu,
+		menuPos,
+		activeSubmenu,
+		toast,
+		showAddPopup,
+		popupBottom,
+		pinnedApps,
+		activeApps,
+		activeOrder,
+		dockExtras,
+		dockExtrasPosition,
+		dockIconOnly,
+		dockSeparatorEnabled,
+		dockTaskView,
+		getDockRegionSender
+	]);
 
 	useEffect(() => {
 		let open = false;
@@ -1174,68 +1267,87 @@ const Dock = memo(function Dock() {
 		return () => window.removeEventListener("blur", handleBlur);
 	}, []);
 
+	const hoveredAppItem = useMemo(
+		() => (hoveredApp ? dockItems.find((a) => itemKey(a) === hoveredApp) ?? null : null),
+		[hoveredApp, dockItems]
+	);
+	const hoveredHwndsKey = useMemo(() => {
+		if (!hoveredAppItem || !hoveredAppItem.is_running || hoveredAppItem.is_background) return "";
+		const hwndsToCapture =
+			hoveredAppItem.all_hwnds ||
+			(hoveredAppItem.hwnd ? [[hoveredAppItem.hwnd, hoveredAppItem.name] as [number, string]] : []);
+		return hwndsToCapture.length > 0 ? JSON.stringify(hwndsToCapture) : "";
+	}, [hoveredAppItem]);
+
 	useEffect(() => {
 		if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
 		isPreviewHoveredRef.current = false;
 		hoveredAppRef.current = hoveredApp;
+
+		if (!dockPreviewEnabled || isDragging) {
+			setPreviewData(null);
+			return;
+		}
 
 		if (!hoveredApp) {
 			const timer = setTimeout(() => setPreviewData(null), 100);
 			return () => clearTimeout(timer);
 		}
 
-		if (hoveredApp && !isDragging) {
-			const app = dockItems.find((a) => itemKey(a) === hoveredApp);
-			if (app && app.is_running && !app.is_background) {
-				const hwndsToCapture = app.all_hwnds || (app.hwnd ? [[app.hwnd, app.name]] : []);
-
-				previewTimerRef.current = setTimeout(async () => {
-					try {
-						const results = await Promise.all(
-							hwndsToCapture.map(async ([hwnd, title]) => {
-								try {
-									const res = await invoke<[string, number] | null>("capture_window_thumbnail", {
-										hwnd,
-										maxWidth: 320,
-										maxHeight: 200
-									});
-									if (res) {
-										const [image, lastFocused] = res;
-										return { hwnd, title, image, lastFocused };
-									}
-								} catch {}
-								return null;
-							})
-						);
-
-						const captured = results
-							.filter(
-								(r): r is { hwnd: number; title: string; image: string; lastFocused: number } =>
-									r !== null
-							)
-							.sort((a, b) => b.lastFocused - a.lastFocused)
-							.map(({ hwnd, title, image }) => ({ hwnd, title, image }));
-
-						const currentHovered = hoveredAppRef.current;
-						if (captured.length > 0 && currentHovered === itemKey(app)) {
-							setPreviewData({ id: itemKey(app), previews: captured });
-						} else if (currentHovered === itemKey(app)) {
-							setPreviewData(null);
-						}
-					} catch (e) {
-						console.error("Failed to capture thumbnails:", e);
-						setPreviewData(null);
-					}
-				}, 300);
-			} else {
-				setPreviewData(null);
-			}
+		if (!hoveredHwndsKey) {
+			setPreviewData(null);
+			return;
 		}
 
+		let cancelled = false;
+		const targetKey = hoveredApp;
+		const hwndsToCapture = JSON.parse(hoveredHwndsKey) as [number, string][];
+
+		previewTimerRef.current = setTimeout(async () => {
+			try {
+				const results = await Promise.all(
+					hwndsToCapture.map(async ([hwnd, title]) => {
+						try {
+							const res = await invoke<[string, number] | null>("capture_window_thumbnail", {
+								hwnd,
+								maxWidth: 320,
+								maxHeight: 200
+							});
+							if (res) {
+								const [image, lastFocused] = res;
+								return { hwnd, title, image, lastFocused };
+							}
+						} catch {}
+						return null;
+					})
+				);
+
+				if (cancelled) return;
+				const captured = results
+					.filter(
+						(r): r is { hwnd: number; title: string; image: string; lastFocused: number } =>
+							r !== null
+					)
+					.sort((a, b) => b.lastFocused - a.lastFocused)
+					.map(({ hwnd, title, image }) => ({ hwnd, title, image }));
+
+				const currentHovered = hoveredAppRef.current;
+				if (captured.length > 0 && currentHovered === targetKey) {
+					setPreviewData({ id: targetKey, previews: captured });
+				} else if (currentHovered === targetKey) {
+					setPreviewData(null);
+				}
+			} catch (e) {
+				console.error("Failed to capture thumbnails:", e);
+				if (!cancelled) setPreviewData(null);
+			}
+		}, 300);
+
 		return () => {
+			cancelled = true;
 			if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
 		};
-	}, [hoveredApp, isDragging, dockItems]);
+	}, [hoveredApp, isDragging, dockPreviewEnabled, hoveredHwndsKey]);
 
 	const iconVariants = {
 		idle: { y: 0, scale: 1 },
@@ -2302,14 +2414,25 @@ function AddAppPopup({
 		};
 	}, [onClose, containerRef, flat, selectedIndex, onAdd, pinned]);
 
+	const popupMountedRef = useRef(true);
+	const attemptedIconsRef = useRef<Set<string>>(new Set());
+	useEffect(() => {
+		popupMountedRef.current = true;
+		return () => {
+			popupMountedRef.current = false;
+		};
+	}, []);
+
 	// Fetch visible icons in parallel and commit as one batch. The old
 	// sequential 20ms-per-icon loop popped icons in one by one, which read as
 	// the list shifting after open. Row and icon boxes are fixed-size and
 	// images fade in via onLoad, so late icons never move layout.
 	useEffect(() => {
-		let active = true;
-		const targets = flat.slice(0, 25).filter((a) => !listIcons[a.path]);
+		const targets = flat
+			.slice(0, 25)
+			.filter((a) => !listIcons[a.path] && !attemptedIconsRef.current.has(a.path));
 		if (targets.length === 0) return;
+		for (const app of targets) attemptedIconsRef.current.add(app.path);
 		Promise.all(
 			targets.map(async (app) => {
 				try {
@@ -2321,14 +2444,11 @@ function AddAppPopup({
 				}
 			})
 		).then((pairs) => {
-			if (!active) return;
+			if (!popupMountedRef.current) return;
 			const batch: Record<string, string> = {};
 			for (const [path, icon] of pairs) if (icon) batch[path] = icon;
 			if (Object.keys(batch).length > 0) setListIcons((prev) => ({ ...prev, ...batch }));
 		});
-		return () => {
-			active = false;
-		};
 	}, [flat, listIcons]);
 
 	return (

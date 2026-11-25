@@ -1,11 +1,15 @@
 // @ts-expect-error -- bun:test is provided by Bun's test runner (@types/bun is not installed)
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createRegionSender, type RegionRect } from "./windowRegion";
+import { createRegionSender, nextRegion, type RegionRect, type RegionState } from "./windowRegion";
 
 describe("createRegionSender", () => {
 	const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+	let addedListeners: Array<{ type: string; listener: () => void }>;
+	let removedListeners: Array<{ type: string; listener: () => void }>;
 
 	beforeEach(() => {
+		addedListeners = [];
+		removedListeners = [];
 		Object.defineProperty(globalThis, "window", {
 			configurable: true,
 			writable: true,
@@ -14,8 +18,12 @@ describe("createRegionSender", () => {
 				innerHeight: 1080,
 				devicePixelRatio: 1,
 				matchMedia: () => ({
-					addEventListener: () => {},
-					removeEventListener: () => {}
+					addEventListener: (type: string, listener: () => void) => {
+						addedListeners.push({ type, listener });
+					},
+					removeEventListener: (type: string, listener: () => void) => {
+						removedListeners.push({ type, listener });
+					}
 				})
 			}
 		});
@@ -63,5 +71,52 @@ describe("createRegionSender", () => {
 		await new Promise((resolve) => setTimeout(resolve, 65));
 		expect(sent).toHaveLength(5);
 		expect(sent[4]).toEqual([leftZone]);
+
+		sender.dispose();
+	});
+
+	test("bounds held snapshots under rapid shrink animations", () => {
+		let state: RegionState = { key: "", current: [], held: [] };
+
+		// Simulate 60 rapid shrink frames within holdMs (700ms).
+		for (let i = 0; i < 60; i++) {
+			const width = 480 - i * 4;
+			const height = 280 - i * 3;
+			const res = nextRegion(state, [{ x: 700, y: 0, width, height }], i * 8, 700);
+			state = res.state;
+			expect(state.held.length).toBeLessThanOrEqual(4);
+			expect(res.rects.length).toBeLessThanOrEqual(5);
+		}
+
+		// Union of overflow preserves the initial 480x280 envelope until expiry.
+		expect(state.held[0].rects[0]).toEqual({ x: 700, y: 0, width: 480, height: 280 });
+
+		// Once all held snapshots expire, only the final current rect remains.
+		const settled = nextRegion(state, state.current, 2000, 700);
+		expect(settled.state.held).toHaveLength(0);
+		expect(settled.rects).toEqual(state.current);
+	});
+
+	test("dispose removes matchMedia listener and cancels pending expiry timer", async () => {
+		const sent: RegionRect[][] = [];
+		const sender = createRegionSender((rects) => {
+			sent.push(rects);
+		}, 40);
+
+		expect(addedListeners).toHaveLength(1);
+		expect(removedListeners).toHaveLength(0);
+
+		sender([{ x: 0, y: 0, width: 200, height: 100 }]);
+		sender([{ x: 0, y: 0, width: 100, height: 50 }]);
+		expect(sent).toHaveLength(2);
+
+		sender.dispose();
+		expect(removedListeners).toHaveLength(1);
+		expect(removedListeners[0].listener).toBe(addedListeners[0].listener);
+
+		// Pending expiry timer must not fire after dispose; later calls are no-ops.
+		await new Promise((resolve) => setTimeout(resolve, 65));
+		sender([{ x: 0, y: 0, width: 300, height: 100 }]);
+		expect(sent).toHaveLength(2);
 	});
 });

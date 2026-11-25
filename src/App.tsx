@@ -1,5 +1,5 @@
 import { motion, AnimatePresence, useAnimation } from "framer-motion";
-import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, memo } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef, memo } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -13,7 +13,8 @@ import {
 	notchPillBox,
 	onPixelRatioChange,
 	type NotchPosition,
-	type RegionRect
+	type RegionRect,
+	type RegionSender
 } from "./windowRegion";
 import { currentNotchScreenFactor } from "./notchScale";
 import "./App.css";
@@ -32,9 +33,7 @@ import { CompactMediaPlayer } from "./CompactMediaPlayer";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
-import { useAnnouncement } from "./hooks/useAnnouncement";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import type { WidgetConfig } from "./components/StatusWidgetConfig";
@@ -59,7 +58,6 @@ import {
 	Play,
 	Pause,
 	RotateCcw,
-	Megaphone,
 	Type,
 	X,
 	Check,
@@ -463,7 +461,6 @@ type NotchPanelMode =
 	| "prayer"
 	| "tasks"
 	| "ai-chat"
-	| "announcement"
 	| "translator"
 	| "converter"
 	| "status"
@@ -712,8 +709,19 @@ function App() {
 	});
 
 	const [windowLabel, setWindowLabel] = useState<string>("");
+	const [isNativeVisible, setIsNativeVisible] = useState<boolean>(true);
 	useEffect(() => {
-		setWindowLabel(getCurrentWebviewWindow().label);
+		const win = getCurrentWebviewWindow();
+		const label = win.label;
+		setWindowLabel(label);
+		if (label && label !== "main") {
+			const syncVisible = () => {
+				win.isVisible().then(setIsNativeVisible).catch(() => {});
+			};
+			syncVisible();
+			window.addEventListener("resize", syncVisible);
+			return () => window.removeEventListener("resize", syncVisible);
+		}
 	}, []);
 
 	// Only the main notch schedules alerts and plays the athan; the other notches follow it.
@@ -766,26 +774,15 @@ function App() {
 		};
 	}, [windowLabel, notchMode, triggerEventPeek]);
 
-	// Remote announcement shown as a persistent notch card until dismissed.
-	const {
-		announcement,
-		dismissed: announcementDismissed,
-		dismiss: dismissAnnouncement
-	} = useAnnouncement();
-	const announcementShownRef = useRef<string | null>(null);
-	const announcementOpen = !!announcement && !announcementDismissed;
-	const announcementOpenRef = useRef(false);
-	announcementOpenRef.current = announcementOpen;
-
 	const [notchTranslation, setNotchTranslation] = useState<NotchTranslationState | null>(null);
 	const [notchTranslationCopied, setNotchTranslationCopied] = useState(false);
-	const [notchTranslationRemainingPct, setNotchTranslationRemainingPct] = useState(100);
+	const translationRemainingMsRef = useRef<number>(12000);
 	const notchTranslationOpen = notchTranslation !== null;
 	const notchTranslationOpenRef = useRef(false);
 	notchTranslationOpenRef.current = notchTranslationOpen;
 
 	const [notchConverterToast, setNotchConverterToast] = useState<NotchConverterToastState | null>(null);
-	const [notchConverterRemainingPct, setNotchConverterRemainingPct] = useState(100);
+	const converterRemainingMsRef = useRef<number>(5000);
 	const notchConverterOpen = notchConverterToast !== null;
 	const notchConverterOpenRef = useRef(false);
 	notchConverterOpenRef.current = notchConverterOpen;
@@ -814,6 +811,8 @@ function App() {
 	isEdgeHoveredRef.current = isEdgeHovered;
 	const [isOverlapped, setIsOverlapped] = useState(false);
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
+	const interactionStateRef = useRef(interactionState);
+	interactionStateRef.current = interactionState;
 	const notchRef = useRef<HTMLDivElement>(null);
 	// Measured to fit the hovered status strip; see statusFitWidth.
 	const leftWidgetsRef = useRef<HTMLDivElement>(null);
@@ -827,18 +826,27 @@ function App() {
 	// The pill's target box in window CSS px, and the sender that applies the
 	// notch window's region (holding earlier regions while it shrinks).
 	const pillTargetRef = useRef<RegionRect | null>(null);
-	const sendNotchRegion = useMemo(
-		() =>
-			createRegionSender((rects) => {
+	const sendNotchRegionRef = useRef<RegionSender | null>(null);
+	const getNotchRegionSender = useCallback((): RegionSender => {
+		if (!sendNotchRegionRef.current) {
+			sendNotchRegionRef.current = createRegionSender((rects) => {
 				invoke("set_window_region", { rects }).catch(() => {});
-			}),
-		[]
-	);
+			});
+		}
+		return sendNotchRegionRef.current;
+	}, []);
+	useEffect(() => {
+		getNotchRegionSender();
+		return () => {
+			sendNotchRegionRef.current?.dispose();
+			sendNotchRegionRef.current = null;
+		};
+	}, [getNotchRegionSender]);
 
 	// Recomputes the notch window's region from the pill's target box and the
 	// floating parts drawn around it, and sends it if it changed. Reads only
 	// refs and the DOM, so it is safe to call from any callback.
-	const updateNotchRegion = () => {
+	const updateNotchRegion = useCallback(() => {
 		const wanted: RegionRect[] = [];
 		if (pillTargetRef.current) wanted.push(pillTargetRef.current);
 		if (
@@ -867,8 +875,8 @@ function App() {
 				[".screen-corner", 0]
 			])
 		);
-		sendNotchRegion(wanted);
-	};
+		getNotchRegionSender()(wanted);
+	}, [scale, getNotchRegionSender]);
 	const [systemSettingsReady, setSystemSettingsReady] = useState(false);
 	const [waitForStartupSplash, setWaitForStartupSplash] = useState(false);
 	const initialSystemSyncDone = useRef(false);
@@ -902,7 +910,7 @@ function App() {
 	useEffect(() => {
 		if (isAnyInteraction) {
 			setInteractionState("active");
-		} else if (interactionState !== "none") {
+		} else if (interactionStateRef.current !== "none") {
 			setInteractionState("grace");
 			const timer = setTimeout(() => setInteractionState("none"), 800);
 			return () => clearTimeout(timer);
@@ -925,7 +933,15 @@ function App() {
 	}, [isVisible, isHidden, windowLabel]);
 
 	useEffect(() => {
-		const updateRect = () => {
+		let disposed = false;
+		let rafId: number | null = null;
+		let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+		let lastRunAt = 0;
+		const THROTTLE_MS = 58;
+
+		const flushUpdateRect = () => {
+			if (disposed) return;
+			lastRunAt = performance.now();
 			if (notchRef.current && windowLabel) {
 				// Activity bubbles sit beside the pill and must stay clickable too.
 				const rects = [notchRef.current, musicBubbleRef.current, shelfBubbleRef.current]
@@ -970,18 +986,47 @@ function App() {
 				updateNotchRegion();
 			}
 		};
-		reportNotchRect.current = updateRect;
 
-		updateRect();
-		window.addEventListener("resize", updateRect);
-		const observer = new ResizeObserver(updateRect);
+		const scheduleFrame = () => {
+			if (disposed || rafId !== null) return;
+			rafId = requestAnimationFrame(() => {
+				rafId = null;
+				flushUpdateRect();
+			});
+		};
+
+		const scheduleThrottled = () => {
+			if (disposed) return;
+			const elapsed = performance.now() - lastRunAt;
+			if (elapsed >= THROTTLE_MS) {
+				if (throttleTimer !== null) {
+					clearTimeout(throttleTimer);
+					throttleTimer = null;
+				}
+				scheduleFrame();
+			} else if (throttleTimer === null) {
+				throttleTimer = setTimeout(() => {
+					throttleTimer = null;
+					scheduleFrame();
+				}, THROTTLE_MS - elapsed);
+			}
+		};
+
+		reportNotchRect.current = scheduleFrame;
+
+		flushUpdateRect();
+		window.addEventListener("resize", scheduleThrottled);
+		const observer = new ResizeObserver(scheduleThrottled);
 		if (notchRef.current) observer.observe(notchRef.current);
 
 		return () => {
-			window.removeEventListener("resize", updateRect);
+			disposed = true;
+			if (rafId !== null) cancelAnimationFrame(rafId);
+			if (throttleTimer !== null) clearTimeout(throttleTimer);
+			window.removeEventListener("resize", scheduleThrottled);
 			observer.disconnect();
 		};
-	}, [isExpanded, isHidden, windowLabel, scale, notchPosition]);
+	}, [isExpanded, isHidden, windowLabel, scale, notchPosition, updateNotchRegion]);
 
 	useEffect(() => {
 		if (!windowLabel) return;
@@ -995,22 +1040,36 @@ function App() {
 			return;
 		}
 
+		let disposed = false;
+		const revealTimers: Array<ReturnType<typeof setTimeout>> = [];
+		let pollInterval: ReturnType<typeof setInterval> | undefined;
+		let cleanupSplash: (() => void) | undefined;
+
 		const proceedWithStartup = () => {
 			const checkVisibility = async () => {
+				if (disposed) return false;
 				try {
 					const win = getCurrentWebviewWindow();
 					const visible = await win.isVisible();
-					if (visible) {
+					if (visible && !disposed) {
 						setStartupAnimating(true);
 						setIsReady(true);
 						// The window is shown here; WebView2 may only create its
 						// render child now, so refresh the drop targets.
 						invoke("setup_shelf_drop").catch(() => {});
-						setTimeout(() => {
-							setIsImpacted(true);
-							setIsExpanded(true);
-						}, 240);
-						setTimeout(() => setStartupAnimating(false), 4000);
+						revealTimers.push(
+							setTimeout(() => {
+								if (!disposed) {
+									setIsImpacted(true);
+									setIsExpanded(true);
+								}
+							}, 240)
+						);
+						revealTimers.push(
+							setTimeout(() => {
+								if (!disposed) setStartupAnimating(false);
+							}, 4000)
+						);
 						return true;
 					}
 				} catch (e) {}
@@ -1019,6 +1078,10 @@ function App() {
 
 			let attempts = 0;
 			const interval = setInterval(async () => {
+				if (disposed) {
+					clearInterval(interval);
+					return;
+				}
 				attempts++;
 				if (await checkVisibility()) {
 					clearInterval(interval);
@@ -1040,50 +1103,64 @@ function App() {
 
 		const waitForSplash = () => {
 			// Splash is definitely coming — register listener now (2800ms animation gives us plenty of time)
+			let cleanedUp = false;
 			let started = false;
-			let interval: any;
-			const unlistenSplash = listen("splash-done", () => {
-				if (started) return;
+			let unlistenFn: (() => void) | undefined;
+			const stopSplashListener = () => {
+				unlistenFn?.();
+				unlistenFn = undefined;
+			};
+			listen("splash-done", () => {
+				if (cleanedUp || started || disposed) return;
 				started = true;
-				interval = proceedWithStartup();
-				unlistenSplash.then((fn) => fn());
-			});
+				pollInterval = proceedWithStartup();
+				stopSplashListener();
+			})
+				.then((fn) => {
+					if (cleanedUp || started || disposed) fn();
+					else unlistenFn = fn;
+				})
+				.catch(() => {});
 			const safetyTimer = setTimeout(() => {
-				if (started) return;
+				if (cleanedUp || started || disposed) return;
 				started = true;
-				interval = proceedWithStartup();
-				unlistenSplash.then((fn) => fn());
+				pollInterval = proceedWithStartup();
+				stopSplashListener();
 			}, 6000);
 			return () => {
+				cleanedUp = true;
 				clearTimeout(safetyTimer);
-				if (interval) clearInterval(interval);
-				unlistenSplash.then((fn) => fn());
+				stopSplashListener();
 			};
 		};
 
 		if (firstRun || storedVersion === null) {
 			// Splash is definitely showing — wait for it
-			return waitForSplash();
+			cleanupSplash = waitForSplash();
+		} else {
+			// Has a version key — need async check to know if version changed
+			getVersion()
+				.then((currentVersion) => {
+					if (disposed) return;
+					if (storedVersion !== currentVersion) {
+						// Version changed — splash is coming, wait for it
+						// (splash takes 2800ms so there's plenty of time to register the listener)
+						cleanupSplash = waitForSplash();
+					} else {
+						// Same version — no splash, start immediately
+						pollInterval = proceedWithStartup();
+					}
+				})
+				.catch(() => {
+					if (!disposed) pollInterval = proceedWithStartup();
+				});
 		}
 
-		// Has a version key — need async check to know if version changed
-		let interval: any;
-		getVersion()
-			.then((currentVersion) => {
-				if (storedVersion !== currentVersion) {
-					// Version changed — splash is coming, wait for it
-					// (splash takes 2800ms so there's plenty of time to register the listener)
-					waitForSplash();
-				} else {
-					// Same version — no splash, start immediately
-					interval = proceedWithStartup();
-				}
-			})
-			.catch(() => {
-				interval = proceedWithStartup();
-			});
 		return () => {
-			if (interval) clearInterval(interval);
+			disposed = true;
+			cleanupSplash?.();
+			if (pollInterval) clearInterval(pollInterval);
+			for (const t of revealTimers) clearTimeout(t);
 		};
 	}, [windowLabel]);
 
@@ -1479,9 +1556,9 @@ function App() {
 			"zenith-weather-enabled": setSettingsWeatherEnabled,
 			"zenith-calendar-enabled": setSettingsCalendarEnabled,
 			"zenith-prayer-enabled": setSettingsPrayerEnabled,
-			"zenith-notifications-enabled": (v: unknown) => setNotificationsEnabled(v !== "false"),
-			"zenith-notifications-silent": (v: unknown) => setNotificationsSilent(v === "true"),
-			"zenith-notifications-notch-enabled": (v: unknown) => setNotificationsNotchEnabled(v !== "false"),
+			"zenith-notifications-enabled": (v: unknown) => setNotificationsEnabled(v !== false && v !== "false"),
+			"zenith-notifications-silent": (v: unknown) => setNotificationsSilent(v === true || v === "true"),
+			"zenith-notifications-notch-enabled": (v: unknown) => setNotificationsNotchEnabled(v !== false && v !== "false"),
 			"zenith-timer-sound-enabled": setSettingsTimerSoundEnabled,
 			"zenith-music-mode-enabled": setSettingsMusicModeEnabled,
 			"zenith-notch-remember-panel": setRememberPanelEnabled,
@@ -1680,7 +1757,7 @@ function App() {
 		};
 	}, [windowLabel, systemSettingsReady, waitForStartupSplash, dockEnabled, dockMode, notchMode]);
 
-	// Notch panel mode state: 'music', 'calendar', 'command-center', 'announcement', 'shelf', or 'status'
+	// Notch panel mode state: 'music', 'calendar', 'command-center', 'shelf', or 'status'
 	const [notchPanelMode, setNotchPanelMode] = useState<NotchPanelMode>("status");
 
 	// Shelf: files and selected text stashed in the notch via drag-and-drop.
@@ -2125,7 +2202,6 @@ function App() {
 			const prev = notchPanelModeRef.current;
 			const hasPaths = (event.payload.paths?.length ?? 0) > 0;
 			if (hasPaths && shouldRouteDropToAi()) {
-				if (prev === "announcement") return;
 				if (!isOpenRef.current || prev !== "ai-chat") {
 					aiDragPrevModeRef.current = prev;
 					aiDragPrevOpenRef.current = isOpenRef.current;
@@ -2135,7 +2211,7 @@ function App() {
 				}
 				return;
 			}
-			if (prev === "announcement" || prev === "shelf") return;
+			if (prev === "shelf") return;
 			shelfPrevModeRef.current = prev;
 			shelfPrevOpenRef.current = isOpenRef.current;
 			shelfDragActiveRef.current = true;
@@ -2171,10 +2247,8 @@ function App() {
 				paths.length > 0 &&
 				(wasAiDrag || shouldRouteDropToAi())
 			) {
-				if (notchPanelModeRef.current !== "announcement") {
-					setIsOpen(true);
-					setNotchPanelMode("ai-chat");
-				}
+				setIsOpen(true);
+				setNotchPanelMode("ai-chat");
 				setPendingAiDropPaths(paths);
 				return;
 			}
@@ -2182,10 +2256,8 @@ function App() {
 			if (paths.length === 0 && !text) return;
 			if (paths.length > 0) addShelfItems(paths);
 			if (text) addShelfText(text);
-			if (notchPanelModeRef.current !== "announcement") {
-				setIsOpen(true);
-				setNotchPanelMode("shelf");
-			}
+			setIsOpen(true);
+			setNotchPanelMode("shelf");
 			collapseShelfSoon();
 		};
 
@@ -2211,26 +2283,10 @@ function App() {
 		};
 	}, []);
 
-	// Open the notch on an unseen announcement; stays open until dismissed.
-	useEffect(() => {
-		if (!announcement || announcementDismissed) return;
-		if (announcementShownRef.current === announcement.id) return;
-		announcementShownRef.current = announcement.id;
-		setNotchPanelMode("announcement");
-		if (notchMode === "peek") triggerEventPeek(6000);
-	}, [announcement, announcementDismissed, notchMode, triggerEventPeek]);
-
-	// Leave the announcement view once it is dismissed (or gone).
-	useEffect(() => {
-		if (notchPanelMode === "announcement" && (!announcement || announcementDismissed)) {
-			setNotchPanelMode(mediaInfo.has_media && isPlaying ? "music" : "status");
-		}
-	}, [notchPanelMode, announcement, announcementDismissed, mediaInfo.has_media, isPlaying]);
-
 	const dismissNotchTranslation = useCallback(() => {
 		setNotchTranslation(null);
 		setNotchTranslationCopied(false);
-		setNotchTranslationRemainingPct(100);
+		translationRemainingMsRef.current = 12000;
 		setIsOpen(false);
 		setNotchPanelMode(restingModeRef.current);
 	}, []);
@@ -2238,6 +2294,7 @@ function App() {
 	// Listen for translator results routed to the notch.
 	useEffect(() => {
 		if (windowLabel && windowLabel !== "main") return;
+		let disposed = false;
 		let unlisten: (() => void) | undefined;
 		listen<{
 			status: "idle" | "loading" | "result";
@@ -2253,6 +2310,7 @@ function App() {
 				return;
 			}
 			const nextTimeout = Math.max(3, p.timeout_sec ?? 12);
+			translationRemainingMsRef.current = nextTimeout * 1000;
 			setNotchTranslation({
 				id: Date.now(),
 				status: p.status === "loading" ? "loading" : "result",
@@ -2263,7 +2321,6 @@ function App() {
 				timeoutSec: nextTimeout
 			});
 			setNotchTranslationCopied(false);
-			setNotchTranslationRemainingPct(100);
 			setIsOpen(true);
 			setNotchPanelMode("translator");
 			if (notchMode === "peek" || notchMode === "smart" || notchMode === "work") {
@@ -2271,11 +2328,13 @@ function App() {
 			}
 		})
 			.then((fn) => {
-				unlisten = fn;
+				if (disposed) fn();
+				else unlisten = fn;
 			})
 			.catch(() => {});
 
 		return () => {
+			disposed = true;
 			unlisten?.();
 		};
 	}, [windowLabel, notchMode, triggerEventPeek, dismissNotchTranslation]);
@@ -2285,23 +2344,17 @@ function App() {
 		if (!notchTranslation || notchTranslation.status !== "result" || isHovered || isNotchHovered) {
 			return;
 		}
-		const totalMs = Math.max(3, notchTranslation.timeoutSec) * 1000;
-		const tickMs = 200;
-		let elapsed = ((100 - notchTranslationRemainingPct) / 100) * totalMs;
+		const remaining = Math.max(0, translationRemainingMsRef.current);
+		const startedAt = Date.now();
+		const timer = window.setTimeout(() => {
+			translationRemainingMsRef.current = 0;
+			dismissNotchTranslation();
+		}, remaining);
 
-		const timer = window.setInterval(() => {
-			elapsed += tickMs;
-			const pct = Math.max(0, 100 - (elapsed / totalMs) * 100);
-			setNotchTranslationRemainingPct(pct);
-			if (elapsed >= totalMs) {
-				window.clearInterval(timer);
-				dismissNotchTranslation();
-			}
-		}, tickMs);
-
-		return () => window.clearInterval(timer);
-		// Re-run only when hover toggles or a new result payload arrives.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		return () => {
+			window.clearTimeout(timer);
+			translationRemainingMsRef.current = Math.max(0, remaining - (Date.now() - startedAt));
+		};
 	}, [notchTranslation?.id, notchTranslation?.status, isHovered, isNotchHovered, dismissNotchTranslation]);
 
 	// Return to the resting view if another panel replaced "translator".
@@ -2313,7 +2366,7 @@ function App() {
 
 	const dismissNotchConverterToast = useCallback(() => {
 		setNotchConverterToast(null);
-		setNotchConverterRemainingPct(100);
+		converterRemainingMsRef.current = 5000;
 		setIsOpen(false);
 		setNotchPanelMode(restingModeRef.current);
 	}, []);
@@ -2354,6 +2407,7 @@ function App() {
 			const fmt = (p.targetFormat || "").trim();
 			const label = (p.targetLabel || "").trim() || (fmt ? fmt.toUpperCase() : "");
 
+			converterRemainingMsRef.current = 5000;
 			setNotchConverterToast({
 				id: Date.now(),
 				status: isSuccess ? "completed" : "failed",
@@ -2363,7 +2417,6 @@ function App() {
 				outputs: Array.isArray(p.outputs) ? p.outputs : [],
 				error: typeof p.error === "string" && p.error.trim() ? p.error.trim() : undefined
 			});
-			setNotchConverterRemainingPct(100);
 			setIsOpen(true);
 			setNotchPanelMode("converter");
 			if (notchMode === "peek" || notchMode === "smart") {
@@ -2387,23 +2440,17 @@ function App() {
 		if (!notchConverterToast || isHovered || isNotchHovered) {
 			return;
 		}
-		const totalMs = 5000;
-		const tickMs = 100;
-		let elapsed = ((100 - notchConverterRemainingPct) / 100) * totalMs;
+		const remaining = Math.max(0, converterRemainingMsRef.current);
+		const startedAt = Date.now();
+		const timer = window.setTimeout(() => {
+			converterRemainingMsRef.current = 0;
+			dismissNotchConverterToast();
+		}, remaining);
 
-		const timer = window.setInterval(() => {
-			elapsed += tickMs;
-			const pct = Math.max(0, 100 - (elapsed / totalMs) * 100);
-			setNotchConverterRemainingPct(pct);
-			if (elapsed >= totalMs) {
-				window.clearInterval(timer);
-				dismissNotchConverterToast();
-			}
-		}, tickMs);
-
-		return () => window.clearInterval(timer);
-		// Re-run only when hover toggles or a new toast arrives.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		return () => {
+			window.clearTimeout(timer);
+			converterRemainingMsRef.current = Math.max(0, remaining - (Date.now() - startedAt));
+		};
 	}, [notchConverterToast?.id, isHovered, isNotchHovered, dismissNotchConverterToast]);
 
 	// Dismiss converter toast if fullscreen activates or another panel replaces "converter".
@@ -2463,7 +2510,6 @@ function App() {
 	// Music and shelf remain entry points through their activity affordances.
 	const cycleNotchPanelMode = (direction: 1 | -1) => {
 		if (
-			notchPanelMode === "announcement" ||
 			notchPanelMode === "translator" ||
 			notchPanelMode === "converter"
 		) {
@@ -2678,7 +2724,7 @@ function App() {
 	const collapsedMode = musicActivity && !timerActive ? "music" : "status";
 	const showMusicBubble = musicActivity && timerActive && !isOpen && isVisible && !isHidden && !showAthanBanner;
 	const showShelfBubble =
-		shelfItems.length > 0 && !isOpen && isVisible && !isHidden && notchPanelMode !== "announcement" && !showAthanBanner;
+		shelfItems.length > 0 && !isOpen && isVisible && !isHidden && !showAthanBanner;
 	restingModeRef.current = collapsedMode;
 	notchPanelModeRef.current = notchPanelMode;
 
@@ -2705,7 +2751,6 @@ function App() {
 	// Expands the notch into a panel, or into an activity's own view.
 	const openNotch = (view: NotchPanel | "music" | "shelf") => {
 		if (
-			notchPanelMode === "announcement" ||
 			notchPanelMode === "translator" ||
 			notchPanelMode === "converter"
 		) {
@@ -2798,7 +2843,6 @@ function App() {
 	useEffect(() => {
 		if (
 			isOpen ||
-			announcementOpenRef.current ||
 			notchTranslationOpenRef.current ||
 			notchConverterOpenRef.current
 		) {
@@ -2832,32 +2876,39 @@ function App() {
 
 	// Battery API
 	useEffect(() => {
+		let disposed = false;
 		let battery: any = null;
+		let updateBattery: (() => void) | null = null;
 
 		const initBattery = async () => {
 			try {
-				battery = await (navigator as any).getBattery();
+				const b = await (navigator as any).getBattery();
+				if (disposed || !b) return;
+				battery = b;
 
-				const updateBattery = () => {
-					setBatteryLevel(Math.round(battery.level * 100));
-					setIsCharging(battery.charging);
+				updateBattery = () => {
+					setBatteryLevel(Math.round(b.level * 100));
+					setIsCharging(b.charging);
 				};
 
 				updateBattery();
 
-				battery.addEventListener("levelchange", updateBattery);
-				battery.addEventListener("chargingchange", updateBattery);
-
-				return () => {
-					battery.removeEventListener("levelchange", updateBattery);
-					battery.removeEventListener("chargingchange", updateBattery);
-				};
+				b.addEventListener("levelchange", updateBattery);
+				b.addEventListener("chargingchange", updateBattery);
 			} catch (e) {
 				// Battery API not supported
 			}
 		};
 
-		initBattery();
+		void initBattery();
+
+		return () => {
+			disposed = true;
+			if (battery && updateBattery) {
+				battery.removeEventListener("levelchange", updateBattery);
+				battery.removeEventListener("chargingchange", updateBattery);
+			}
+		};
 	}, []);
 
 	// Listen for Volume Changes
@@ -2941,8 +2992,9 @@ function App() {
 		};
 	}, [refreshWifiStatus]);
 
-	// Load bluetooth/volume/brightness state on mount
+	// Load bluetooth/volume/brightness state on mount when window is active
 	useEffect(() => {
+		if (!isNativeVisible) return;
 		invoke<boolean>("get_bluetooth_state")
 			.then(setBluetoothEnabled)
 			.catch(() => {});
@@ -2958,62 +3010,103 @@ function App() {
 		invoke<number>("get_brightness")
 			.then(setCurrentBrightness)
 			.catch(() => {});
+	}, [isNativeVisible]);
 
-		// Poll battery saver state every 5s (since we can't listen for changes)
-		const interval = setInterval(() => {
+	const hasCpuWidget = statusWidgets.left.includes("cpu") || statusWidgets.right.includes("cpu");
+	const hasRamWidget = statusWidgets.left.includes("ram") || statusWidgets.right.includes("ram");
+	const hasDiskWidget = statusWidgets.left.includes("disk") || statusWidgets.right.includes("disk");
+	const hasNetWidget = statusWidgets.left.includes("net") || statusWidgets.right.includes("net");
+	const hasBatteryWidget =
+		statusWidgets.left.includes("battery") || statusWidgets.right.includes("battery");
+	const telemetryWindowActive = isNativeVisible && isVisible && !isHidden;
+
+	// Poll battery saver state every 5s only when visible and the battery widget or command center uses it
+	useEffect(() => {
+		const needsBatterySaver =
+			telemetryWindowActive && (hasBatteryWidget || (isOpen && notchPanelMode === "command-center"));
+		if (!needsBatterySaver) return;
+		const refreshBatterySaver = () => {
 			invoke<boolean>("get_battery_saver_state")
 				.then(setBatterySaverEnabled)
 				.catch(() => {});
-		}, 5000);
+		};
+		refreshBatterySaver();
+		const interval = setInterval(refreshBatterySaver, 5000);
 		return () => clearInterval(interval);
-	}, []);
+	}, [telemetryWindowActive, hasBatteryWidget, isOpen, notchPanelMode]);
 
 	// Refresh Wi-Fi status while the command center is open so changes made
 	// outside Zenith (keyboard toggle, Windows quick settings) show up.
 	useEffect(() => {
-		if (notchPanelMode !== "command-center") return;
+		if (!telemetryWindowActive || notchPanelMode !== "command-center") return;
 		void refreshWifiStatus();
 		const interval = setInterval(() => void refreshWifiStatus(), 5000);
 		return () => clearInterval(interval);
-	}, [notchPanelMode, refreshWifiStatus]);
+	}, [telemetryWindowActive, notchPanelMode, refreshWifiStatus]);
 
-	// Poll system metrics for status widgets
+	// Poll system metrics only for enabled status widgets while this notch window is active
 	useEffect(() => {
+		const anyMetricEnabled = hasCpuWidget || hasRamWidget || hasDiskWidget || hasNetWidget;
+		if (!telemetryWindowActive || !anyMetricEnabled) return;
+
 		const fetchMetrics = () => {
-			invoke<number>("get_cpu_usage")
-				.then(setCpuUsage)
-				.catch((e) => console.warn("CPU:", e));
-			invoke<number>("get_ram_usage")
-				.then(setRamUsage)
-				.catch((e) => console.warn("RAM:", e));
-			invoke<number>("get_disk_space")
-				.then(setDiskSpace)
-				.catch((e) => console.warn("Disk:", e));
-			invoke<[number, number]>("get_network_speed")
-				.then(([up, down]) => {
-					setNetUpSpeed(up);
-					setNetDownSpeed(down);
-				})
-				.catch(() => {});
+			if (hasCpuWidget) {
+				invoke<number>("get_cpu_usage")
+					.then(setCpuUsage)
+					.catch((e) => console.warn("CPU:", e));
+			}
+			if (hasRamWidget) {
+				invoke<number>("get_ram_usage")
+					.then(setRamUsage)
+					.catch((e) => console.warn("RAM:", e));
+			}
+			if (hasDiskWidget) {
+				invoke<number>("get_disk_space")
+					.then(setDiskSpace)
+					.catch((e) => console.warn("Disk:", e));
+			}
+			if (hasNetWidget) {
+				invoke<[number, number]>("get_network_speed")
+					.then(([up, down]) => {
+						setNetUpSpeed(up);
+						setNetDownSpeed(down);
+					})
+					.catch(() => {});
+			}
 		};
 		fetchMetrics();
 		const interval = setInterval(fetchMetrics, 3000);
 		return () => clearInterval(interval);
-	}, []);
+	}, [telemetryWindowActive, hasCpuWidget, hasRamWidget, hasDiskWidget, hasNetWidget]);
 
 	// Listen for brightness changes
 	useEffect(() => {
-		const unlisten = listen<{ brightness: number }>("brightness-change", (event) => {
+		let disposed = false;
+		let unlistenFn: (() => void) | undefined;
+		listen<{ brightness: number }>("brightness-change", (event) => {
 			setCurrentBrightness(event.payload.brightness);
-		});
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenFn = fn;
+			})
+			.catch(() => {});
 		return () => {
-			unlisten.then((fn) => fn());
+			disposed = true;
+			unlistenFn?.();
 		};
 	}, []);
 
+	const mediaInfoRef = useRef(mediaInfo);
+	mediaInfoRef.current = mediaInfo;
+	const albumArtUrlRef = useRef(albumArtUrl);
+	albumArtUrlRef.current = albumArtUrl;
+
 	// Native Windows Media Controls - Listen for updates from background worker
 	useEffect(() => {
-		const unlisten = listen<MediaInfo>("media-update", (event) => {
+		let disposed = false;
+		let unlistenFn: (() => void) | undefined;
+		listen<MediaInfo>("media-update", (event) => {
 			const info = event.payload;
 			if (!info) return;
 
@@ -3024,46 +3117,48 @@ function App() {
 				return;
 			}
 
-			setMediaInfo((prev) => {
-				// Find if artwork changed by checking the first element
-				const prevArt = prev.artwork?.[0];
-				const nextArt = info.artwork?.[0];
-				const artChanged = prevArt !== nextArt;
+			const prev = mediaInfoRef.current;
+			const prevArt = prev.artwork?.[0];
+			const nextArt = info.artwork?.[0];
+			const artChanged = prevArt !== nextArt;
 
-				if (
-					prev.title === info.title &&
-					prev.artist === info.artist &&
-					prev.is_playing === info.is_playing &&
-					prev.has_media === info.has_media &&
-					!artChanged &&
-					prev.position_ms === info.position_ms &&
-					prev.duration_ms === info.duration_ms
-				) {
-					return prev;
+			if (
+				prev.title === info.title &&
+				prev.artist === info.artist &&
+				prev.is_playing === info.is_playing &&
+				prev.has_media === info.has_media &&
+				!artChanged &&
+				prev.position_ms === info.position_ms &&
+				prev.duration_ms === info.duration_ms
+			) {
+				return;
+			}
+
+			mediaInfoRef.current = info;
+			setMediaInfo(info);
+			setIsPlaying(info.is_playing);
+
+			if (info.artwork && info.artwork.length > 0) {
+				const newArt = info.artwork[0];
+				if (albumArtUrlRef.current !== newArt) {
+					albumArtUrlRef.current = newArt;
+					setAlbumArtUrl(newArt);
+					setAlbumArtKey((k) => k + 1);
 				}
-
-				// Update playing state separately for the hook triggers
-				setIsPlaying(info.is_playing);
-
-				if (info.artwork && info.artwork.length > 0) {
-					const newArt = info.artwork[0];
-					setAlbumArtUrl((prev) => {
-						if (prev !== newArt) {
-							setAlbumArtKey((k) => k + 1);
-							return newArt;
-						}
-						return prev;
-					});
-				} else {
-					setAlbumArtUrl(null);
-				}
-
-				return info;
-			});
-		});
+			} else if (albumArtUrlRef.current !== null) {
+				albumArtUrlRef.current = null;
+				setAlbumArtUrl(null);
+			}
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenFn = fn;
+			})
+			.catch(() => {});
 
 		return () => {
-			unlisten.then((fn) => fn());
+			disposed = true;
+			unlistenFn?.();
 		};
 	}, []);
 
@@ -3510,7 +3605,6 @@ function App() {
 			return notchTranslation.text.length > 260 ? 480 : 420;
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) return 360;
-		if (notchPanelMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (isCalendarMode) return 480;
 		if (notchPanelMode === "prayer" && isOpen) return 480;
 		if (notchPanelMode === "tasks" && isOpen) return 480;
@@ -3553,10 +3647,6 @@ function App() {
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) {
 			return notchConverterToast.status === "failed" && notchConverterToast.error ? 114 : 102;
-		}
-		// Announcement card: body is line-clamped, so a fixed size fits both cases.
-		if (notchPanelMode === "announcement" && announcement && !announcementDismissed) {
-			return announcement.url ? 168 : 148;
 		}
 		// Sized to the calendar's week-row count plus the timer's fixed content.
 		if (notchPanelMode === "calendar") return calendarMonthRows >= 6 ? 305 : 273;
@@ -3673,7 +3763,6 @@ function App() {
 		mediaInfo.has_media,
 		shelfItems.length,
 		showAthanBanner,
-		announcementOpen,
 		notchTranslation?.id,
 		notchTranslation?.status,
 		notchTranslation?.text,
@@ -4799,50 +4888,6 @@ function App() {
 									)}
 								</AnimatePresence>
 
-								{/* Announcement Card */}
-								<AnimatePresence>
-									{!showAthanBanner && notchPanelMode === "announcement" && announcement && !announcementDismissed && (
-										<motion.div
-											className={`announcement-content severity-${announcement.severity}`}
-											dir={dir}
-											onClick={(e) => e.stopPropagation()}
-											initial={{ opacity: 0 }}
-											animate={{ opacity: 1 }}
-											exit={{
-												opacity: 0,
-												filter: "blur(4px)",
-												transition: { duration: 0.1 }
-											}}
-											transition={{ type: "spring", stiffness: 400, damping: 30 }}
-										>
-											<div className="announcement-header">
-												<div className="announcement-heading">
-													<Megaphone size={14} className="announcement-icon" />
-													<span className="announcement-title">{announcement.title}</span>
-												</div>
-												<button
-													className="announcement-close"
-													onClick={dismissAnnouncement}
-													title={t.common.dismiss}
-												>
-													<X size={13} strokeWidth={2.2} />
-												</button>
-											</div>
-											{announcement.body && (
-												<p className="announcement-body">{announcement.body}</p>
-											)}
-											{announcement.url && (
-												<button
-													className="announcement-link"
-													onClick={() => openUrl(announcement.url!)}
-												>
-													{t.common.learnMore}
-												</button>
-											)}
-										</motion.div>
-									)}
-								</AnimatePresence>
-
 								{/* Translator Card in Notch */}
 								<AnimatePresence>
 									{!showAthanBanner && notchPanelMode === "translator" && notchTranslation && (
@@ -4906,8 +4951,13 @@ function App() {
 													</div>
 													<div className="translator-notch-progress">
 														<div
+															key={notchTranslation.id}
 															className="translator-notch-progress-fill"
-															style={{ width: `${notchTranslationRemainingPct}%` }}
+															style={{
+																animationDuration: `${Math.max(3, notchTranslation.timeoutSec)}s`,
+																animationPlayState:
+																	isHovered || isNotchHovered ? "paused" : "running"
+															}}
 														/>
 													</div>
 												</>
@@ -5037,8 +5087,13 @@ function App() {
 											</div>
 											<div className="converter-notch-progress">
 												<div
+													key={notchConverterToast.id}
 													className="converter-notch-progress-fill"
-													style={{ width: `${notchConverterRemainingPct}%` }}
+													style={{
+														animationDuration: "5s",
+														animationPlayState:
+															isHovered || isNotchHovered ? "paused" : "running"
+													}}
 												/>
 											</div>
 										</motion.div>

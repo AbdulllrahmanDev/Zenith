@@ -1,4 +1,4 @@
-import { StrictMode, useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
+import { StrictMode, useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { motion, AnimatePresence } from "framer-motion";
 import { listen, emit } from "@tauri-apps/api/event";
@@ -15,7 +15,7 @@ import { RadialMenu } from "./components/RadialMenu";
 import { LanguageProvider, useI18n } from "./i18n";
 import { DEFAULT_WHEEL_CONFIG, DEFAULT_WORKSPACES, type RadialWheelConfig } from "./radial/types";
 import { initTheme } from "./theme";
-import { createRegionSender, measureElements, type RegionRect } from "./windowRegion";
+import { createRegionSender, measureElements, type RegionRect, type RegionSender } from "./windowRegion";
 
 // ─── App Volume Mixer ───────────────────────────────────────────────────────
 
@@ -777,10 +777,16 @@ function OverlayApp() {
 					setScale(parseFloat(settings["zenith-scale"]));
 				}
 				if (settings["zenith-brightness-overlay-enabled"] !== undefined) {
-					setBrightnessOverlayEnabled(settings["zenith-brightness-overlay-enabled"] === "true");
+					setBrightnessOverlayEnabled(String(settings["zenith-brightness-overlay-enabled"]) === "true");
+				}
+				if (settings["zenith-brightness-edge-enabled"] !== undefined) {
+					setBrightnessEdgeEnabled(String(settings["zenith-brightness-edge-enabled"]) !== "false");
 				}
 				if (settings["zenith-volume-overlay-enabled"] !== undefined) {
-					setVolumeOverlayEnabled(settings["zenith-volume-overlay-enabled"] === "true");
+					setVolumeOverlayEnabled(String(settings["zenith-volume-overlay-enabled"]) === "true");
+				}
+				if (settings["zenith-volume-edge-enabled"] !== undefined) {
+					setVolumeEdgeEnabled(String(settings["zenith-volume-edge-enabled"]) !== "false");
 				}
 				if (settings["zenith-mouse-radial-enabled"] !== undefined) {
 					setMouseRadialEnabled(settings["zenith-mouse-radial-enabled"] !== "false");
@@ -950,61 +956,104 @@ function OverlayApp() {
 		}, 300);
 	}, []);
 
+	const volumeOverlayEnabledRef = useRef(volumeOverlayEnabled);
+	volumeOverlayEnabledRef.current = volumeOverlayEnabled;
+	const volumeEdgeEnabledRef = useRef(volumeEdgeEnabled);
+	volumeEdgeEnabledRef.current = volumeEdgeEnabled;
+	const brightnessOverlayEnabledRef = useRef(brightnessOverlayEnabled);
+	brightnessOverlayEnabledRef.current = brightnessOverlayEnabled;
+	const brightnessEdgeEnabledRef = useRef(brightnessEdgeEnabled);
+	brightnessEdgeEnabledRef.current = brightnessEdgeEnabled;
+	const mouseRadialEnabledRef = useRef(mouseRadialEnabled);
+	mouseRadialEnabledRef.current = mouseRadialEnabled;
+
 	// ── Event Listeners ──
 	useEffect(() => {
+		let disposed = false;
+		const unlisteners: Array<() => void> = [];
+		const track = (promise: Promise<() => void>) => {
+			promise
+				.then((fn) => {
+					if (disposed) fn();
+					else unlisteners.push(fn);
+				})
+				.catch(() => {});
+		};
+
 		const preventContext = (e: MouseEvent) => e.preventDefault();
 		document.addEventListener("contextmenu", preventContext);
 
-		const volPromise = listen("volume-change", (event: any) => {
-			if (splashActiveRef.current || converterLockRef.current || !volumeOverlayEnabled) return;
-			invoke("hide_native_osd");
-			const { volume: newVolume, is_muted } = event.payload;
-			setVolume(newVolume);
-			setIsMuted(is_muted);
-			setMode("volume");
-			resetHideTimeout();
-		});
-
-		const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled) return;
-			if (event.payload) {
+		track(
+			listen("volume-change", (event: any) => {
+				if (splashActiveRef.current || converterLockRef.current || !volumeOverlayEnabledRef.current) return;
+				invoke("hide_native_osd");
+				const { volume: newVolume, is_muted } = event.payload;
+				setVolume(newVolume);
+				setIsMuted(is_muted);
 				setMode("volume");
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-			} else {
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-				timeoutRef.current = setTimeout(
-					() => setMode((prev) => (prev === "volume" ? "idle" : prev)),
-					mixerExpandedRef.current ? 700 : 1500
-				);
-			}
-		});
+				resetHideTimeout();
+			})
+		);
 
-		const brightPromise = listen("brightness-change", (event: any) => {
-			if (splashActiveRef.current || converterLockRef.current || !brightnessOverlayEnabled) return;
-			invoke("hide_native_osd");
-			const { brightness: newBrightness } = event.payload;
-			setBrightness(newBrightness);
-			setMode("brightness");
-			resetHideTimeout();
-		});
+		track(
+			listen<boolean>("volume-edge-hover", (event) => {
+				if (
+					splashActiveRef.current ||
+					converterLockRef.current ||
+					!volumeOverlayEnabledRef.current ||
+					!volumeEdgeEnabledRef.current
+				) {
+					return;
+				}
+				if (event.payload) {
+					setMode("volume");
+					if (timeoutRef.current) clearTimeout(timeoutRef.current);
+				} else {
+					if (timeoutRef.current) clearTimeout(timeoutRef.current);
+					timeoutRef.current = setTimeout(
+						() => setMode((prev) => (prev === "volume" ? "idle" : prev)),
+						mixerExpandedRef.current ? 700 : 1500
+					);
+				}
+			})
+		);
 
-		const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled) return;
-			if (event.payload) {
+		track(
+			listen("brightness-change", (event: any) => {
+				if (splashActiveRef.current || converterLockRef.current || !brightnessOverlayEnabledRef.current) return;
+				invoke("hide_native_osd");
+				const { brightness: newBrightness } = event.payload;
+				setBrightness(newBrightness);
 				setMode("brightness");
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-			} else {
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-				timeoutRef.current = setTimeout(
-					() => setMode((prev) => (prev === "brightness" ? "idle" : prev)),
-					1500
-				);
-			}
-		});
+				resetHideTimeout();
+			})
+		);
 
-		const autoUpdatePromise = listen<{ status: string; progress?: number }>(
-			"auto-update-status",
-			(event) => {
+		track(
+			listen<boolean>("brightness-edge-hover", (event) => {
+				if (
+					splashActiveRef.current ||
+					converterLockRef.current ||
+					!brightnessOverlayEnabledRef.current ||
+					!brightnessEdgeEnabledRef.current
+				) {
+					return;
+				}
+				if (event.payload) {
+					setMode("brightness");
+					if (timeoutRef.current) clearTimeout(timeoutRef.current);
+				} else {
+					if (timeoutRef.current) clearTimeout(timeoutRef.current);
+					timeoutRef.current = setTimeout(
+						() => setMode((prev) => (prev === "brightness" ? "idle" : prev)),
+						1500
+					);
+				}
+			})
+		);
+
+		track(
+			listen<{ status: string; progress?: number }>("auto-update-status", (event) => {
 				const { status, progress } = event.payload;
 				setUpdateStatus(status);
 				if (progress !== undefined) setUpdateProgress(progress);
@@ -1022,13 +1071,12 @@ function OverlayApp() {
 						invoke("set_splash_fullscreen", { fullscreen: false });
 					}
 				}
-			}
+			})
 		);
 
-		const radialOpenPromise = listen<{ x: number; y: number; width?: number; height?: number }>(
-			"radial-open",
-			(event) => {
-				if (splashActiveRef.current || !mouseRadialEnabled) return;
+		track(
+			listen<{ x: number; y: number; width?: number; height?: number }>("radial-open", (event) => {
+				if (splashActiveRef.current || !mouseRadialEnabledRef.current) return;
 				converterLockRef.current = false;
 				if (timeoutRef.current) {
 					clearTimeout(timeoutRef.current);
@@ -1041,35 +1089,25 @@ function OverlayApp() {
 					height: event.payload.height
 				});
 				setMode("radial");
-			}
+			})
 		);
 
-		const radialClosePromise = listen("radial-close", () => {
-			setMode((prev) => (prev === "radial" ? "idle" : prev));
-			if (hideWindowTimeoutRef.current) {
-				clearTimeout(hideWindowTimeoutRef.current);
-				hideWindowTimeoutRef.current = null;
-			}
-		});
+		track(
+			listen("radial-close", () => {
+				setMode((prev) => (prev === "radial" ? "idle" : prev));
+				if (hideWindowTimeoutRef.current) {
+					clearTimeout(hideWindowTimeoutRef.current);
+					hideWindowTimeoutRef.current = null;
+				}
+			})
+		);
 
 		return () => {
-			volPromise.then((fn) => fn());
-			volEdgePromise.then((fn) => fn());
-			brightPromise.then((fn) => fn());
-			brightEdgePromise.then((fn) => fn());
-			autoUpdatePromise.then((fn) => fn());
-			radialOpenPromise.then((fn) => fn());
-			radialClosePromise.then((fn) => fn());
+			disposed = true;
+			for (const unlisten of unlisteners) unlisten();
 			document.removeEventListener("contextmenu", preventContext);
 		};
-	}, [
-		volumeOverlayEnabled,
-		volumeEdgeEnabled,
-		brightnessOverlayEnabled,
-		brightnessEdgeEnabled,
-		mouseRadialEnabled,
-		resetHideTimeout
-	]);
+	}, [resetHideTimeout]);
 
 	useSettingsSync({
 		"zenith-volume-overlay-enabled": setVolumeOverlayEnabled,
@@ -1095,10 +1133,10 @@ function OverlayApp() {
 		"zenith-mouse-sound-enabled": setMouseSoundEnabled,
 		"zenith-mouse-sound-volume": setMouseSoundVolume,
 		"zenith-mouse-workspaces": (v: unknown) => {
-			if (typeof v === "string") setMouseWorkspacesJson(v);
+			if (v !== null && v !== undefined) setMouseWorkspacesJson(String(v));
 		},
 		"zenith-mouse-active-workspace": (v: unknown) => {
-			if (typeof v === "string") setMouseActiveWorkspaceId(v);
+			if (v !== null && v !== undefined) setMouseActiveWorkspaceId(String(v));
 		},
 		"zenith-mouse-menu-radius": (v: unknown) =>
 			setMouseWheelConfig((prev) => ({ ...prev, menuRadius: Number(v) || prev.menuRadius })),
@@ -1119,11 +1157,11 @@ function OverlayApp() {
 				activationThreshold: Number(v) || prev.activationThreshold
 			})),
 		"zenith-mouse-show-labels": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, showLabels: Boolean(v) })),
+			setMouseWheelConfig((prev) => ({ ...prev, showLabels: v !== false && v !== "false" })),
 		"zenith-mouse-always-show-labels": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, alwaysShowAppLabels: Boolean(v) })),
+			setMouseWheelConfig((prev) => ({ ...prev, alwaysShowAppLabels: v === true || v === "true" })),
 		"zenith-mouse-show-workspace-pill": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, showWorkspacePill: Boolean(v) })),
+			setMouseWheelConfig((prev) => ({ ...prev, showWorkspacePill: v !== false && v !== "false" })),
 		"zenith-mouse-open-sound": (v: unknown) =>
 			setMouseWheelConfig((prev) => ({
 				...prev,
@@ -1139,7 +1177,7 @@ function OverlayApp() {
 		"zenith-converter-output-mode": (v: unknown) =>
 			setConverterOutputMode(v === "folder" ? "folder" : "next-to-source"),
 		"zenith-converter-output-folder": (v: unknown) =>
-			setConverterOutputFolder(typeof v === "string" ? v : "")
+			setConverterOutputFolder(v !== null && v !== undefined ? String(v) : "")
 	});
 
 	// Side effects: reset overlay mode to idle when overlay is disabled
@@ -1251,19 +1289,27 @@ function OverlayApp() {
 
 	const isLeft = mode === "volume";
 
-	const sendOverlayRegion = useMemo(
-		() =>
-			createRegionSender((rects) => {
+	const sendOverlayRegionRef = useRef<RegionSender | null>(null);
+	const getOverlayRegionSender = useCallback((): RegionSender => {
+		if (!sendOverlayRegionRef.current) {
+			sendOverlayRegionRef.current = createRegionSender((rects) => {
 				invoke("set_window_region", { rects }).catch(() => {});
-			}),
-		[]
-	);
+			});
+		}
+		return sendOverlayRegionRef.current;
+	}, []);
+	useEffect(() => {
+		getOverlayRegionSender();
+		return () => {
+			sendOverlayRegionRef.current?.dispose();
+			sendOverlayRegionRef.current = null;
+		};
+	}, [getOverlayRegionSender]);
 
 	// Clip the full-screen overlay to what it draws (see window_region.rs).
-	// The splashes cover the screen. Otherwise each HUD has a home zone at its
-	// edge, the full card size, so a card scaling in from the edge is never
-	// clipped; with the mixer open the left zone spans the widest mixer. The
-	// HUDs and the mixer panel are measured on top, padded for their shadows.
+	// The splashes cover the screen. Idle mode sends empty rects (holding any
+	// closing HUD animation until holdMs expires); edge hover is tracked in
+	// Rust via GetCursorPos so idle windows need no hit-test region.
 	const computeOverlayRegionRects = useCallback((): RegionRect[] => {
 		const width = window.innerWidth;
 		const height = window.innerHeight;
@@ -1276,6 +1322,9 @@ function OverlayApp() {
 		) {
 			return [{ x: 0, y: 0, width, height }];
 		}
+		if (mode === "idle" && converterPhase === "idle") {
+			return [];
+		}
 		const pad = 24 * scale;
 		const cardWidth = HUD_CARD_WIDTH * scale;
 		const cardHeight = HUD_CARD_HEIGHT * scale;
@@ -1287,9 +1336,13 @@ function OverlayApp() {
 			width: w,
 			height: cardHeight + pad * 2
 		});
-		return [
-			zone(0, leftWidth + pad),
-			zone(width - cardWidth - pad, cardWidth + pad),
+		const rects: RegionRect[] = [];
+		if (mode === "volume") {
+			rects.push(zone(0, leftWidth + pad));
+		} else if (mode === "brightness") {
+			rects.push(zone(width - cardWidth - pad, cardWidth + pad));
+		}
+		rects.push(
 			...measureElements([
 				[".volume-notch-wrapper", 24],
 				[".volume-mixer-panel", 24],
@@ -1298,7 +1351,8 @@ function OverlayApp() {
 				[".converter-install-card", 24],
 				[".converter-crop-modal", 24]
 			])
-		];
+		);
+		return rects;
 	}, [mode, converterPhase, scale, mixerExpanded]);
 
 	const handleConverterPhaseChange = useCallback((nextPhase: ConverterPhase) => {
@@ -1325,16 +1379,38 @@ function OverlayApp() {
 
 	const handleConverterRegionInvalidate = useCallback(
 		(force = false) => {
-			sendOverlayRegion(computeOverlayRegionRects(), force);
+			getOverlayRegionSender()(computeOverlayRegionRects(), force);
 		},
-		[computeOverlayRegionRects, sendOverlayRegion]
+		[computeOverlayRegionRects, getOverlayRegionSender]
 	);
 
 	useEffect(() => {
-		const force = converterForceRegionRef.current;
+		let rafId: number | null = null;
+		let pendingForce = converterForceRegionRef.current;
 		converterForceRegionRef.current = false;
-		sendOverlayRegion(computeOverlayRegionRects(), force);
-	});
+
+		const flush = () => {
+			rafId = null;
+			const force = pendingForce;
+			pendingForce = false;
+			getOverlayRegionSender()(computeOverlayRegionRects(), force);
+		};
+
+		const schedule = () => {
+			if (rafId !== null) cancelAnimationFrame(rafId);
+			rafId = requestAnimationFrame(flush);
+		};
+
+		schedule();
+		window.addEventListener("resize", schedule);
+		return () => {
+			window.removeEventListener("resize", schedule);
+			if (rafId !== null) {
+				cancelAnimationFrame(rafId);
+				if (pendingForce) converterForceRegionRef.current = true;
+			}
+		};
+	}, [mode, converterPhase, scale, mixerExpanded, computeOverlayRegionRects, getOverlayRegionSender]);
 
 	return (
 		<div className="overlay-container">

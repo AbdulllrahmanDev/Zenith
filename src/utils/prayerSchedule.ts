@@ -222,8 +222,6 @@ export function cacheKeyFor(parts: CacheKeyParts): string {
 		!isNaN(parts.longitude)
 	) {
 		place = `coords:${parts.latitude.toFixed(3)},${parts.longitude.toFixed(3)}`;
-	} else if (parts.city.trim()) {
-		place = `city:${parts.city.trim().toLowerCase()},${parts.country.trim().toLowerCase()}`;
 	} else {
 		place = "auto";
 	}

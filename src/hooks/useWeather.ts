@@ -107,7 +107,7 @@ async function fetchWeatherForCoords(
 
 	const data = await response.json();
 
-	if (!data?.current?.temperature_2m) {
+	if (data?.current?.temperature_2m == null || typeof data.current.temperature_2m !== "number") {
 		throw new Error("Invalid weather API response shape");
 	}
 
@@ -262,54 +262,87 @@ export function useWeather(enabled: boolean) {
 
 	// Listen for temp unit changes
 	useEffect(() => {
-		const unlisten = listen<{ key: string; value: any }>("settings-changed", (event) => {
+		let disposed = false;
+		let unlistenChanged: (() => void) | undefined;
+		let unlistenExternal: (() => void) | undefined;
+
+		listen<{ key: string; value: any }>("settings-changed", (event) => {
 			const { key, value } = event.payload;
-			if (key === "temp-unit") {
-				setTempUnit(value ? "fahrenheit" : "celsius");
+			if (key === "zenith-temp-unit") {
+				setTempUnit(String(value) === "fahrenheit" ? "fahrenheit" : "celsius");
 			}
-		});
-		const unlistenExternal = listen<{ key: string; value: any }>(
-			"settings-external-changed",
-			(event) => {
-				const { key, value } = event.payload;
-				if (key === "zenith-temp-unit") {
-					setTempUnit(String(value));
-				}
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenChanged = fn;
+			})
+			.catch(() => {});
+
+		listen<{ key: string; value: any }>("settings-external-changed", (event) => {
+			const { key, value } = event.payload;
+			if (key === "zenith-temp-unit") {
+				setTempUnit(String(value) === "fahrenheit" ? "fahrenheit" : "celsius");
 			}
-		);
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenExternal = fn;
+			})
+			.catch(() => {});
+
 		return () => {
-			unlisten.then((fn) => fn());
-			unlistenExternal.then((fn) => fn());
+			disposed = true;
+			unlistenChanged?.();
+			unlistenExternal?.();
 		};
 	}, []);
 
 	// Listen for instant refresh from Settings (direct Tauri event with coords)
 	useEffect(() => {
 		if (!enabled) return;
+		let disposed = false;
+		let unlistenFn: (() => void) | undefined;
 
-		const unlisten = listen<{ lat: number; lon: number } | true>("weather-refresh", (event) => {
+		listen<{ lat: number; lon: number } | true>("weather-refresh", (event) => {
 			const payload = event.payload;
 			if (payload && typeof payload === "object" && "lat" in payload && "lon" in payload) {
 				doFetch(false, { lat: (payload as any).lat, lon: (payload as any).lon });
 			} else {
 				doFetch(false, undefined, true);
 			}
-		});
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenFn = fn;
+			})
+			.catch(() => {});
+
 		return () => {
-			unlisten.then((fn) => fn());
+			disposed = true;
+			unlistenFn?.();
 		};
 	}, [enabled, doFetch]);
 
 	// Listen for city name changes from Settings
 	useEffect(() => {
-		const unlisten = listen<{ key: string; value: any }>("settings-changed", (event) => {
+		let disposed = false;
+		let unlistenFn: (() => void) | undefined;
+
+		listen<{ key: string; value: any }>("settings-changed", (event) => {
 			const { key, value } = event.payload;
-			if (key === "weather-city") {
+			if (key === "zenith-weather-city") {
 				setCityName(String(value || ""));
 			}
-		});
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenFn = fn;
+			})
+			.catch(() => {});
+
 		return () => {
-			unlisten.then((fn) => fn());
+			disposed = true;
+			unlistenFn?.();
 		};
 	}, []);
 
@@ -323,8 +356,11 @@ export function useWeather(enabled: boolean) {
 		return () => clearInterval(interval);
 	}, [enabled, doFetch]);
 
-	// Re-fetch when temperature unit changes (without resetting interval)
+	// Re-fetch only when temperature unit actually changes (without resetting interval)
+	const prevTempUnitRef = useRef(tempUnit);
 	useEffect(() => {
+		if (prevTempUnitRef.current === tempUnit) return;
+		prevTempUnitRef.current = tempUnit;
 		if (!enabled) return;
 		doFetch(true);
 	}, [tempUnit, enabled, doFetch]);
