@@ -39,7 +39,12 @@ export function useSettingsSync(
 	optionsRef.current = options;
 
 	useEffect(() => {
-		const unlistenSC = listen<{ key: string; value: any }>("settings-changed", (event) => {
+		let disposed = false;
+		let unlistenSCFn: (() => void) | undefined;
+		let unlistenSECFn: (() => void) | undefined;
+
+		listen<{ key: string; value: any }>("settings-changed", (event) => {
+			if (disposed) return;
 			const { key, value } = event.payload;
 			const handler = handlersRef.current[key];
 			if (handler && value !== null && value !== undefined) {
@@ -49,11 +54,17 @@ export function useSettingsSync(
 				}
 				handler(converted);
 			}
-		});
+		})
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenSCFn = fn;
+			})
+			.catch(() => {});
 
-		const unlistenSEC = listen<{ key: string; value: any }>(
+		listen<{ key: string; value: any }>(
 			"settings-external-changed",
 			(event) => {
+				if (disposed) return;
 				const { key, value } = event.payload;
 
 				if (key === "zenith-weather-lat" || key === "zenith-weather-lon") {
@@ -73,11 +84,17 @@ export function useSettingsSync(
 					handler(converted);
 				}
 			}
-		);
+		)
+			.then((fn) => {
+				if (disposed) fn();
+				else unlistenSECFn = fn;
+			})
+			.catch(() => {});
 
 		return () => {
-			unlistenSC.then((fn) => fn());
-			unlistenSEC.then((fn) => fn());
+			disposed = true;
+			unlistenSCFn?.();
+			unlistenSECFn?.();
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, deps ?? []);
