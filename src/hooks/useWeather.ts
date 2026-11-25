@@ -232,8 +232,10 @@ export function useWeather(enabled: boolean) {
 
 	// Load cached values from Tauri settings on mount
 	useEffect(() => {
+		let disposed = false;
 		invoke("load_settings")
 			.then((settings: any) => {
+				if (disposed) return;
 				const cachedTemp =
 					settings["zenith-weather-cached-temp"] ??
 					localStorage.getItem("zenith-weather-cached-temp");
@@ -258,9 +260,13 @@ export function useWeather(enabled: boolean) {
 				}
 			})
 			.catch(() => {});
+
+		return () => {
+			disposed = true;
+		};
 	}, []);
 
-	// Listen for temp unit changes
+	// Listen for temp unit and external weather city changes
 	useEffect(() => {
 		let disposed = false;
 		let unlistenChanged: (() => void) | undefined;
@@ -282,6 +288,8 @@ export function useWeather(enabled: boolean) {
 			const { key, value } = event.payload;
 			if (key === "zenith-temp-unit") {
 				setTempUnit(String(value) === "fahrenheit" ? "fahrenheit" : "celsius");
+			} else if (key === "zenith-weather-city") {
+				setCityName(String(value ?? ""));
 			}
 		})
 			.then((fn) => {

@@ -92,8 +92,6 @@ static MOUSE_HOOK_LAST_EVENT_MS: AtomicI64 = AtomicI64::new(0);
 pub(super) static MH_LAST_MAIN_IGNORE: AtomicI32 = AtomicI32::new(-1);
 pub(super) static MH_LAST_DOCK_IGNORE: AtomicI32 = AtomicI32::new(-1);
 pub static MH_LAST_OV_IGNORE: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_RIGHT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LEFT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
@@ -175,7 +173,7 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(200));
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
-            continue;
+            break;
         }
         let Some((rx, ry, rw, rh)) = volume_mixer_physical_rect_for(&app_handle) else {
             continue;
@@ -1216,6 +1214,23 @@ fn update_cached_notch_hover(label: &str, hovered: bool) -> bool {
     prev != Some(hovered)
 }
 
+fn clear_cached_hover(
+    cache: &Mutex<Option<std::collections::HashMap<String, bool>>>,
+) -> Vec<String> {
+    let mut lock = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(map) = lock.as_mut() else {
+        return Vec::new();
+    };
+    let mut transitioned = Vec::new();
+    for (label, hovered) in map.iter_mut() {
+        if *hovered {
+            *hovered = false;
+            transitioned.push(label.clone());
+        }
+    }
+    transitioned
+}
+
 /// Hover + click-through state for the notch windows. Evaluated independently
 /// for each notch window ("main", "main-2", ...) on its respective monitor.
 fn update_main_interaction(
@@ -1414,7 +1429,10 @@ fn setup_top_edge_watchdog(app_handle: AppHandle) {
         let mut last_ctrl = false;
         loop {
             std::thread::sleep(Duration::from_millis(TOP_EDGE_POLL_MS));
-            if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) || SHUTTING_DOWN.load(Ordering::Relaxed) {
+            if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                break;
+            }
+            if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
                 continue;
             }
             let mut pt = windows::Win32::Foundation::POINT::default();
@@ -1641,7 +1659,10 @@ fn setup_dock_edge_watchdog(app_handle: AppHandle) {
         let mut last_fg_fs = false;
         loop {
             std::thread::sleep(Duration::from_millis(BOTTOM_EDGE_POLL_MS));
-            if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) || SHUTTING_DOWN.load(Ordering::Relaxed) {
+            if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                break;
+            }
+            if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
                 continue;
             }
             let mut pt = windows::Win32::Foundation::POINT::default();
@@ -2103,11 +2124,28 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 }
                 MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
             }
-            if MH_LAST_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-                let _ = app_handle.emit("dock-edge-hover", false);
+            for label in clear_cached_hover(&DOCK_HOVER_CACHE) {
+                let _ = app_handle.emit_to(
+                    &label,
+                    "dock-edge-hover",
+                    serde_json::json!({
+                        "target": label,
+                        "hovered": false
+                    }),
+                );
             }
-            if MH_LAST_TOP_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-                let _ = app_handle.emit("notch-edge-hover", false);
+            for label in clear_cached_hover(&NOTCH_HOVER_CACHE) {
+                let _ = app_handle.emit_to(
+                    &label,
+                    "notch-edge-hover",
+                    serde_json::json!({
+                        "target": label,
+                        "hovered": false
+                    }),
+                );
+            }
+            if NOTCH_IS_HOVERED.swap(false, Ordering::Relaxed) {
+                let _ = app_handle.emit("notch-pointer-left", ());
             }
             return;
         }

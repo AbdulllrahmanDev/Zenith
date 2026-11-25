@@ -114,10 +114,13 @@ export function useMouseSettingsState(
 		saveSetting("zenith-mouse-radial-enabled", String(next));
 	};
 
-	const handleMouseTriggerButtonChange = (btn: string) => {
-		setMouseTriggerButton(btn);
-		saveSetting("zenith-mouse-trigger-button", btn);
-	};
+	const handleMouseTriggerButtonChange = useCallback(
+		(btn: string) => {
+			setMouseTriggerButton(btn);
+			saveSetting("zenith-mouse-trigger-button", btn);
+		},
+		[saveSetting]
+	);
 
 	const handleMouseTriggerModeChange = (mode: "hold" | "click") => {
 		setMouseTriggerMode(mode);

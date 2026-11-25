@@ -1374,6 +1374,17 @@ pub fn restore_taskbar_and_exit(handle: &AppHandle) {
 
 #[tauri::command]
 pub async fn quit_zenith(handle: AppHandle) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if handle
+        .run_on_main_thread(move || {
+            crate::cleanup_win32_tray_icon();
+            crate::services::unhook_win_event_hooks();
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), rx).await;
+    }
     restore_taskbar_and_exit(&handle);
 }
 
@@ -1381,6 +1392,7 @@ pub async fn quit_zenith(handle: AppHandle) {
 pub async fn restart_zenith(handle: AppHandle) {
     crate::diagnostics::record("restart", "restoring taskbar and releasing AppBars");
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    crate::state::signal_shutdown_events();
     crate::converter::shutdown_converter();
     crate::translator::shutdown();
     release_appbars(&handle);
@@ -1390,7 +1402,20 @@ pub async fn restart_zenith(handle: AppHandle) {
     set_taskbar_visibility(true, true);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
     crate::services::set_native_osd_suppressed(false);
-    crate::services::unhook_win_event_hooks();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if handle
+        .run_on_main_thread(move || {
+            crate::cleanup_win32_tray_icon();
+            crate::services::unhook_win_event_hooks();
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), rx).await;
+    } else {
+        crate::cleanup_win32_tray_icon();
+        crate::services::unhook_win_event_hooks();
+    }
     close_single_instance_handles();
     handle.restart();
 }

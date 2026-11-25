@@ -59,12 +59,18 @@ pub fn unhook_win_event_hooks() {
         let mut guard = WIN_EVENT_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard)
     };
+    let mut remaining = Vec::new();
     for raw in hooks {
         if raw != 0 {
-            unsafe {
-                let _ = UnhookWinEvent(HWINEVENTHOOK(raw as *mut _));
+            let unhooked = unsafe { UnhookWinEvent(HWINEVENTHOOK(raw as *mut _)).as_bool() };
+            if !unhooked {
+                remaining.push(raw);
             }
         }
+    }
+    if !remaining.is_empty() {
+        let mut guard = WIN_EVENT_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        guard.extend(remaining);
     }
 }
 
@@ -189,6 +195,10 @@ unsafe extern "system" fn window_change_event_proc(
     _event_thread: u32,
     _ms_event_time: u32,
 ) {
+    if SHUTTING_DOWN.load(Ordering::Relaxed) {
+        return;
+    }
+
     if hwnd.0.is_null() {
         return;
     }

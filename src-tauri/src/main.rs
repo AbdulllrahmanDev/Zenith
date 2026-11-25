@@ -973,7 +973,7 @@ fn ensure_win32_tray_icon_on_main(
     }
 }
 
-fn cleanup_win32_tray_icon() {
+pub(crate) fn cleanup_win32_tray_icon() {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
