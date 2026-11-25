@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence, useAnimation } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n";
-import { Visualizer } from "./App";
+import { Visualizer } from "./notch/components/Visualizer";
 import {
 	PlayIcon,
 	PauseIcon,
