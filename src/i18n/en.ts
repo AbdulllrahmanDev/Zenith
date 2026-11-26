@@ -756,7 +756,15 @@ export const en = {
 			toggleSilentTitle: "Toggle silent mode",
 			testSent: "Test Notification Sent!",
 			testBtn: "Test Notification",
-			moreSettings: "Notification Settings"
+			moreSettings: "Notification Settings",
+			recentTitle: "Recent",
+			clearAll: "Clear All",
+			noNotifications: "No recent notifications",
+			justNow: "Just now",
+			minutesAgo: (n: number) => `${n}m ago`,
+			hoursAgo: (n: number) => `${n}h ago`,
+			openApp: "Open",
+			dismiss: "Dismiss"
 		}
 	},
 	prayer: {

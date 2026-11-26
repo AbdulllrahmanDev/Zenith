@@ -757,7 +757,15 @@ export const ar: TranslationDict = {
 			toggleSilentTitle: "تبديل الوضع الصامت",
 			testSent: "تم إرسال إشعار تجريبي!",
 			testBtn: "تجربة الإشعار",
-			moreSettings: "إعدادات الإشعارات"
+			moreSettings: "إعدادات الإشعارات",
+			recentTitle: "الأخيرة",
+			clearAll: "مسح الكل",
+			noNotifications: "لا توجد إشعارات حديثة",
+			justNow: "الآن",
+			minutesAgo: (n: number) => `منذ ${n} د`,
+			hoursAgo: (n: number) => `منذ ${n} س`,
+			openApp: "فتح",
+			dismiss: "إغلاق"
 		}
 	},
 	prayer: {

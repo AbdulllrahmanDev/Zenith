@@ -91,6 +91,8 @@ pub(crate) fn save_setting_sync(
         crate::converter::sync_explorer_menu_from_settings(&app);
     } else if key.starts_with("zenith-converter-") {
         crate::converter::sync_trigger_config_from_settings(&app);
+    } else if key.starts_with("zenith-notifications-") || key.starts_with("bloom-notifications-") {
+        crate::notifications::sync_notifications_settings_from_cache();
     }
     Ok(())
 }
@@ -281,6 +283,7 @@ fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result<(), String
     sync_language_from_cache(app);
     crate::converter::sync_trigger_config_from_settings(app);
     crate::converter::sync_explorer_menu_from_settings(app);
+    crate::notifications::sync_notifications_settings_from_cache();
 
     Ok(())
 }
@@ -320,6 +323,7 @@ pub async fn reset_settings(app: AppHandle) -> Result<(), String> {
         apply_language(&app, None);
         crate::converter::sync_trigger_config_from_settings(&app);
         crate::converter::sync_explorer_menu_from_settings(&app);
+        crate::notifications::sync_notifications_settings_from_cache();
         // Mirror the external-edit watcher so every open window drops the removed
         // keys from localStorage. The caller restarts Zenith right after, but this
         // keeps the reset correct even if a window lingers.
@@ -484,6 +488,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                 };
                 if let Some(ref s) = synced_settings {
                     crate::services::sync_hook_settings_from_map(s);
+                    crate::notifications::sync_notifications_settings_from_map(s);
                 }
                 if let Some((changed, removed)) = changes {
                     // Both file and cache locks are released before emitting.

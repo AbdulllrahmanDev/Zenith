@@ -29,13 +29,15 @@ import { NotchCommandCenter } from "./notch/components/NotchCommandCenter";
 import { NotchCalendarPanel, calendarMonthRows } from "./notch/components/NotchCalendarPanel";
 import { NotchShelfPanel } from "./notch/components/NotchShelfPanel";
 import { NotchActivityBubbles, NotchConverterToast, NotchTranslatorToast } from "./notch/components/NotchActivityBubbles";
+import { NotchNotificationBanner } from "./notch/components/NotchNotificationBanner";
+import { useWindowsNotifications } from "./notch/hooks/useWindowsNotifications";
 
 export { Visualizer } from "./notch/components/Visualizer";
 
 const PANEL_TRANSITION = { type: "spring" as const, stiffness: 400, damping: 30 };
 const PANEL_EXIT = { opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } };
 const WHEEL_PASSTHROUGH =
-	".calendar-grid, .timer-column, .shelf-content, .qp-list, .prayer-split-view, .tasks-content-pane, .ai-chat-messages, .ai-chat-history-list, .ai-chat-staged-row, .ai-chat-input, .translator-notch-content, .converter-notch-content";
+	".calendar-grid, .timer-column, .shelf-content, .qp-list, .prayer-split-view, .tasks-content-pane, .ai-chat-messages, .ai-chat-history-list, .ai-chat-staged-row, .ai-chat-input, .translator-notch-content, .converter-notch-content, .notification-notch-body, .notif-inbox-list";
 const NOTCH_INITIAL = {
 	y: 250, width: 30.6, height: 44.2,
 	borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 18, borderBottomRightRadius: 18,
@@ -90,6 +92,7 @@ function App() {
 	const isOverlappedRef = useRef(false);
 	const notchTranslationOpenRef = useRef(false);
 	const notchConverterOpenRef = useRef(false);
+	const [notificationBannerOpen, setNotificationBannerOpen] = useState(false);
 	const triggerEventPeekRef = useRef<(duration?: number) => void>(() => {});
 	const triggerEventPeek = useCallback((d?: number) => triggerEventPeekRef.current(d), []);
 
@@ -104,6 +107,7 @@ function App() {
 		rememberPanelEnabledRef: settings.rememberPanelEnabledRef, rememberPanelRef: settings.rememberPanelRef,
 		setNotchPanelMode, isOverlappedRef,
 		notchTranslationOpen: notchPanelMode === "translator", notchConverterOpen: notchPanelMode === "converter",
+		notificationBannerOpen,
 		notchTranslationOpenRef, notchConverterOpenRef
 	});
 	triggerEventPeekRef.current = visibility.triggerEventPeek;
@@ -114,6 +118,25 @@ function App() {
 		setNotchPanelMode, restingModeRef, triggerEventPeek: visibility.triggerEventPeek,
 		notchTranslationOpenRef, notchConverterOpenRef
 	});
+
+	const canShowNotificationBanner =
+		!showAthanBanner && !isOpen && notchPanelMode !== "translator" && notchPanelMode !== "converter";
+	const winNotifications = useWindowsNotifications({
+		windowLabel,
+		notificationsEnabled: settings.notificationsEnabled,
+		notificationsNotchEnabled: settings.notificationsNotchEnabled,
+		notificationsSilent: settings.notificationsSilent,
+		isHovered: visibility.isHovered,
+		isNotchHovered: visibility.isNotchHovered,
+		isVisible: visibility.isVisible,
+		canShowBanner: canShowNotificationBanner,
+		triggerEventPeek: visibility.triggerEventPeek
+	});
+	const showNotificationBanner = Boolean(winNotifications.activeBanner) && canShowNotificationBanner;
+
+	useEffect(() => {
+		setNotificationBannerOpen(showNotificationBanner);
+	}, [showNotificationBanner]);
 
 	const telemetry = useSystemTelemetry({
 		windowLabel, isNativeVisible: visibility.isNativeVisible, isVisible: visibility.isVisible,
@@ -263,7 +286,10 @@ function App() {
 
 	const region = useNotchRegion({
 		windowLabel, isOpen, notchPanelMode, statusFitWidth, statusTooltipId, isMusicMode,
-		showMusicOnStatusHover, showAthanBanner, calendarMonthRows, settings, visibility,
+		showMusicOnStatusHover, showAthanBanner,
+		isNotificationBanner: showNotificationBanner,
+		activeNotificationBanner: winNotifications.activeBanner,
+		calendarMonthRows, settings, visibility,
 		telemetry, media, shelf, toasts
 	});
 
@@ -288,7 +314,7 @@ function App() {
 				>
 					<motion.div
 						ref={region.notchRef}
-						className={`zenith-notch ${visibility.isHovered ? "expanded" : ""} ${visibility.isImpacted ? "is-impacted" : ""} ${shelf.isDragHovering ? "drag-hover" : ""} ${notchPanelMode === "translator" && toasts.notchTranslation ? "is-translator" : ""} ${notchPanelMode === "converter" && toasts.notchConverterToast ? `is-converter is-converter-${toasts.notchConverterToast.status}` : ""}`}
+						className={`zenith-notch ${visibility.isHovered ? "expanded" : ""} ${visibility.isImpacted ? "is-impacted" : ""} ${shelf.isDragHovering ? "drag-hover" : ""} ${notchPanelMode === "translator" && toasts.notchTranslation ? "is-translator" : ""} ${notchPanelMode === "converter" && toasts.notchConverterToast ? `is-converter is-converter-${toasts.notchConverterToast.status}` : ""} ${showNotificationBanner ? "is-notification-banner" : ""}`}
 						onMouseEnter={() => { if (!(settings.notchMode === "work" && visibility.isHidden)) visibility.setIsNotchHovered(true); }}
 						onMouseLeave={() => visibility.setIsNotchHovered(false)}
 						onWheel={handleWheel}
@@ -388,8 +414,23 @@ function App() {
 											notificationsEnabled={settings.notificationsEnabled} onToggleNotifications={settings.toggleNotificationsSetting}
 											notificationsSilent={settings.notificationsSilent} onToggleSilent={settings.toggleNotificationsSilentSetting}
 											notificationsNotchEnabled={settings.notificationsNotchEnabled} onToggleNotchDelivery={settings.toggleNotificationsNotchSetting}
+											notifications={winNotifications.notifications}
+											onDismissNotification={winNotifications.dismissNotification}
+											onClearAllNotifications={winNotifications.clearAllNotifications}
+											onActivateNotification={winNotifications.activateNotification}
 										/>
 									</NotchPanelSlot>
+									<AnimatePresence>
+										{showNotificationBanner && winNotifications.activeBanner && (
+											<NotchNotificationBanner
+												key={`notif-slot-${winNotifications.activeBanner.id}`}
+												item={winNotifications.activeBanner}
+												isPaused={visibility.isHovered || visibility.isNotchHovered}
+												onDismiss={winNotifications.dismissBanner}
+												onActivate={winNotifications.activateNotification}
+											/>
+										)}
+									</AnimatePresence>
 									<AnimatePresence>
 										{!showAthanBanner && notchPanelMode === "command-center" && (
 											<NotchCommandCenter

@@ -21,6 +21,7 @@ export interface UseNotchVisibilityOptions {
 	isOverlappedRef: React.MutableRefObject<boolean>;
 	notchTranslationOpen: boolean;
 	notchConverterOpen: boolean;
+	notificationBannerOpen?: boolean;
 	notchTranslationOpenRef: React.MutableRefObject<boolean>;
 	notchConverterOpenRef: React.MutableRefObject<boolean>;
 }
@@ -41,6 +42,7 @@ export function useNotchVisibility({
 	isOverlappedRef,
 	notchTranslationOpen,
 	notchConverterOpen,
+	notificationBannerOpen = false,
 	notchTranslationOpenRef,
 	notchConverterOpenRef
 }: UseNotchVisibilityOptions) {
@@ -219,12 +221,14 @@ export function useNotchVisibility({
 		effectiveEdgeHovered ||
 		eventPeek ||
 		notchTranslationOpen ||
-		notchConverterOpen;
+		notchConverterOpen ||
+		notificationBannerOpen;
 	const isHidden =
 		!startupAnimating &&
 		!showAthanBanner &&
 		!notchTranslationOpen &&
 		!notchConverterOpen &&
+		!notificationBannerOpen &&
 		(notchMode === "smart" || notchMode === "work") &&
 		isOverlapped &&
 		interactionState === "none";

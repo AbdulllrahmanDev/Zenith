@@ -7,6 +7,7 @@ mod commands;
 mod converter;
 mod diagnostics;
 mod dock_extras;
+mod notifications;
 mod services;
 mod shelf;
 mod shelf_preview;
@@ -42,6 +43,7 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
+        crate::notifications::set_native_toast_suppressed(false);
         unhook_win_event_hooks();
         close_single_instance_handles();
     }
@@ -321,7 +323,13 @@ fn main() {
             converter::converter_clear_history,
             converter::converter_open_output,
             converter::converter_load_image_preview,
-            converter::converter_fetch_browser_asset
+            converter::converter_fetch_browser_asset,
+            notifications::get_windows_notifications,
+            notifications::dismiss_windows_notification,
+            notifications::clear_all_windows_notifications,
+            notifications::activate_windows_notification,
+            notifications::set_windows_notifications_mode,
+            notifications::trigger_test_windows_notification
         ])
         .setup(move |app| {
             let _ = APP_HANDLE.set(app.handle().clone());
@@ -378,6 +386,7 @@ fn main() {
                                 set_taskbar_visibility(true, true);
                                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
                                 set_native_osd_suppressed(false);
+                                crate::notifications::set_native_toast_suppressed(false);
                                 unhook_win_event_hooks();
 
                                 ah.exit(0);
@@ -395,6 +404,7 @@ fn main() {
                                 set_taskbar_visibility(true, true);
                                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
                                 set_native_osd_suppressed(false);
+                                crate::notifications::set_native_toast_suppressed(false);
                                 unhook_win_event_hooks();
                                 close_single_instance_handles();
 
@@ -710,6 +720,7 @@ fn main() {
             diagnostics::record("services_ready", "hooks and settings watcher initialized");
             wifi::setup_wifi_notifications(app.handle().clone());
             bluetooth::setup_bluetooth_notifications(app.handle().clone());
+            notifications::setup_notifications(app.handle().clone());
             translator::init(app.handle());
             diagnostics::record("translator_ready", "translator hotkeys initialized");
 
@@ -817,6 +828,7 @@ fn main() {
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             set_native_osd_suppressed(false);
+            crate::notifications::set_native_toast_suppressed(false);
             unhook_win_event_hooks();
             close_single_instance_handles();
         }

@@ -15,6 +15,7 @@ import {
 	type NotchPanelMode,
 	type NotchTranslationState
 } from "../types";
+import type { WindowsNotificationItem } from "./useWindowsNotifications";
 
 export interface UseNotchRegionOptions {
 	windowLabel: string;
@@ -25,6 +26,8 @@ export interface UseNotchRegionOptions {
 	isMusicMode: boolean;
 	showMusicOnStatusHover: boolean;
 	showAthanBanner: boolean;
+	isNotificationBanner?: boolean;
+	activeNotificationBanner?: WindowsNotificationItem | null;
 	calendarMonthRows: number;
 	settings: {
 		scale: number;
@@ -76,6 +79,8 @@ export function useNotchRegion(opts: UseNotchRegionOptions) {
 		isMusicMode,
 		showMusicOnStatusHover,
 		showAthanBanner,
+		isNotificationBanner = false,
+		activeNotificationBanner = null,
 		calendarMonthRows,
 		settings,
 		visibility,
@@ -259,16 +264,17 @@ export function useNotchRegion(opts: UseNotchRegionOptions) {
 			return notchTranslation.text.length > 260 ? 480 : 420;
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) return 360;
+		if (isNotificationBanner && activeNotificationBanner) return 420;
 		if (isCalendarMode) return 480;
 		if (notchPanelMode === "prayer" && isOpen) return 480;
 		if (notchPanelMode === "tasks" && isOpen) return 480;
 		if (notchPanelMode === "ai-chat" && isOpen) return 480;
 		if (notchPanelMode === "shelf") return 380;
 		if (notchPanelMode === "command-center" && isOpen) return 350;
+		if (notchPanelMode === "notifications") return 370;
 		if (
 			notchPanelMode === "wifi" ||
-			notchPanelMode === "bluetooth" ||
-			notchPanelMode === "notifications"
+			notchPanelMode === "bluetooth"
 		)
 			return 350;
 		if (showMusicOnStatusHover) {
@@ -308,6 +314,15 @@ export function useNotchRegion(opts: UseNotchRegionOptions) {
 		if (notchPanelMode === "converter" && notchConverterToast) {
 			return notchConverterToast.status === "failed" && notchConverterToast.error ? 114 : 102;
 		}
+		if (isNotificationBanner && activeNotificationBanner) {
+			const bodyText = activeNotificationBanner.body.trim();
+			const bodyLines = bodyText
+				? Math.min(3, Math.max(bodyText.split("\n").length, Math.ceil(bodyText.length / 46)))
+				: 0;
+			const actionsH = activeNotificationBanner.actions.length > 0 ? 34 : 0;
+			const bodyH = bodyLines * 17;
+			return Math.min(196, Math.max(106, 36 + 52 + bodyH + actionsH));
+		}
 		if (notchPanelMode === "calendar") return calendarMonthRows >= 6 ? 305 : 273;
 		if (notchPanelMode === "prayer") return isOpen ? 273 : 36;
 		if (notchPanelMode === "tasks") return isOpen ? 284 : 36;
@@ -318,7 +333,7 @@ export function useNotchRegion(opts: UseNotchRegionOptions) {
 		}
 		if (notchPanelMode === "command-center") return isOpen ? 230 : 36;
 		if (notchPanelMode === "wifi" || notchPanelMode === "bluetooth") return 300;
-		if (notchPanelMode === "notifications") return 240;
+		if (notchPanelMode === "notifications") return 310;
 		if (notchPanelMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaDurationMs ?? 0) > 0;
@@ -356,7 +371,7 @@ export function useNotchRegion(opts: UseNotchRegionOptions) {
 		notchPanelMode === "translator" ||
 		(showAthanBanner && isOpen)
 			? 26
-			: notchPanelMode === "converter"
+			: notchPanelMode === "converter" || isNotificationBanner
 				? 22
 				: 18;
 
@@ -402,6 +417,9 @@ export function useNotchRegion(opts: UseNotchRegionOptions) {
 		hasMedia,
 		shelfItemsCount,
 		showAthanBanner,
+		isNotificationBanner,
+		activeNotificationBanner?.id,
+		activeNotificationBanner?.actions.length,
 		notchTranslation?.id,
 		notchTranslation?.status,
 		notchTranslation?.text,
