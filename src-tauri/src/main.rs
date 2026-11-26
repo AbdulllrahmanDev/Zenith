@@ -388,6 +388,7 @@ fn main() {
                                 set_native_osd_suppressed(false);
                                 crate::notifications::set_native_toast_suppressed(false);
                                 unhook_win_event_hooks();
+                                crate::notifications::unhook_toast_win_event_hooks();
 
                                 ah.exit(0);
                             }
@@ -406,6 +407,7 @@ fn main() {
                                 set_native_osd_suppressed(false);
                                 crate::notifications::set_native_toast_suppressed(false);
                                 unhook_win_event_hooks();
+                                crate::notifications::unhook_toast_win_event_hooks();
                                 close_single_instance_handles();
 
                                 ah.restart();
@@ -830,6 +832,7 @@ fn main() {
             set_native_osd_suppressed(false);
             crate::notifications::set_native_toast_suppressed(false);
             unhook_win_event_hooks();
+            crate::notifications::unhook_toast_win_event_hooks();
             close_single_instance_handles();
         }
     });

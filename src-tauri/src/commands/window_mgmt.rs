@@ -1380,6 +1380,7 @@ pub async fn quit_zenith(handle: AppHandle) {
         .run_on_main_thread(move || {
             crate::cleanup_win32_tray_icon();
             crate::services::unhook_win_event_hooks();
+            crate::notifications::unhook_toast_win_event_hooks();
             let _ = tx.send(());
         })
         .is_ok()
@@ -1409,6 +1410,7 @@ pub async fn restart_zenith(handle: AppHandle) {
         .run_on_main_thread(move || {
             crate::cleanup_win32_tray_icon();
             crate::services::unhook_win_event_hooks();
+            crate::notifications::unhook_toast_win_event_hooks();
             let _ = tx.send(());
         })
         .is_ok()

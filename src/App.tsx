@@ -120,7 +120,7 @@ function App() {
 	});
 
 	const canShowNotificationBanner =
-		!showAthanBanner && !isOpen && notchPanelMode !== "translator" && notchPanelMode !== "converter";
+		!showAthanBanner && !isOpen && (notchPanelMode === "status" || notchPanelMode === "music");
 	const winNotifications = useWindowsNotifications({
 		windowLabel,
 		notificationsEnabled: settings.notificationsEnabled,
@@ -425,6 +425,7 @@ function App() {
 											<NotchNotificationBanner
 												key={`notif-slot-${winNotifications.activeBanner.id}`}
 												item={winNotifications.activeBanner}
+												durationMs={winNotifications.bannerDurationMs}
 												isPaused={visibility.isHovered || visibility.isNotchHovered}
 												onDismiss={winNotifications.dismissBanner}
 												onActivate={winNotifications.activateNotification}

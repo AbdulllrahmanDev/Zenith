@@ -786,14 +786,15 @@ unsafe fn suppress_if_toast_popup(hwnd: HWND) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindow, ShowWindow,
-        GWL_EXSTYLE, SW_HIDE,
+        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+        ShowWindow, GWL_EXSTYLE, SW_HIDE,
     };
 
     if hwnd.0.is_null()
         || SHUTTING_DOWN.load(Ordering::Relaxed)
         || !SUPPRESS_NATIVE_TOASTS.load(Ordering::Relaxed)
         || !IsWindow(Some(hwnd)).as_bool()
+        || !IsWindowVisible(hwnd).as_bool()
     {
         return;
     }
@@ -880,24 +881,30 @@ unsafe extern "system" fn toast_win_event_proc(
     }
 }
 
-fn unhook_toast_win_event_hooks() {
+pub fn unhook_toast_win_event_hooks() {
     use windows::Win32::UI::Accessibility::{UnhookWinEvent, HWINEVENTHOOK};
     let hooks = {
         let mut guard = TOAST_EVENT_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard)
     };
+    let mut remaining = Vec::new();
     for raw in hooks {
         if raw != 0 {
-            unsafe {
-                let _ = UnhookWinEvent(HWINEVENTHOOK(raw as *mut c_void));
+            let unhooked = unsafe { UnhookWinEvent(HWINEVENTHOOK(raw as *mut c_void)).as_bool() };
+            if !unhooked {
+                remaining.push(raw);
             }
         }
+    }
+    if !remaining.is_empty() {
+        let mut guard = TOAST_EVENT_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        guard.extend(remaining);
     }
 }
 
 pub fn set_native_toast_suppressed(active: bool) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
-    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, ShowWindow, SW_SHOWNOACTIVATE};
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
     SUPPRESS_NATIVE_TOASTS.store(active, Ordering::SeqCst);
 
@@ -923,13 +930,8 @@ pub fn set_native_toast_suppressed(active: bool) {
                     &uncloak as *const u32 as *const c_void,
                     std::mem::size_of::<u32>() as u32,
                 );
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
         }
-    }
-
-    if SHUTTING_DOWN.load(Ordering::Relaxed) {
-        unhook_toast_win_event_hooks();
     }
 }
 
@@ -959,6 +961,8 @@ pub fn sync_notifications_settings_from_cache() {
 }
 
 // --- Watcher & setup ---
+
+static NEEDS_RESEED: AtomicBool = AtomicBool::new(false);
 
 fn install_toast_win_event_hooks() {
     use windows::Win32::UI::Accessibility::SetWinEventHook;
@@ -1001,12 +1005,22 @@ fn install_toast_win_event_hooks() {
 fn process_db_poll_tick(app: &AppHandle) {
     sweep_native_toast_popups();
 
+    if !NOTIFICATIONS_ENABLED.load(Ordering::Relaxed) {
+        NEEDS_RESEED.store(true, Ordering::Relaxed);
+        return;
+    }
+
+    if NEEDS_RESEED.swap(false, Ordering::AcqRel) {
+        seed_initial_notification_ids();
+        let _ = app.emit("windows-notification-list-changed", ());
+        return;
+    }
+
     let Ok(mut items) = read_wpndatabase_notifications() else {
         return;
     };
 
     let current_ids: HashSet<i64> = items.iter().map(|i| i.id).collect();
-    let enabled = NOTIFICATIONS_ENABLED.load(Ordering::Relaxed);
 
     let newly_added = {
         let mut seen = SEEN_IDS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1014,7 +1028,7 @@ fn process_db_poll_tick(app: &AppHandle) {
         let mut added = Vec::new();
         // `items` comes newest-first; iterate in reverse so banners emit oldest-to-newest.
         for item in items.drain(..).rev() {
-            if seen.insert(item.id) && enabled && !dismissed.contains(&item.id) {
+            if seen.insert(item.id) && !dismissed.contains(&item.id) {
                 added.push(item);
             }
         }
@@ -1329,10 +1343,14 @@ pub fn dismiss_windows_notification(app: AppHandle, id: i64) {
 }
 
 #[tauri::command]
-pub fn clear_all_windows_notifications(app: AppHandle) {
-    let db_ids: Vec<i64> = read_wpndatabase_notifications()
-        .map(|items| items.into_iter().map(|i| i.id).collect())
-        .unwrap_or_default();
+pub async fn clear_all_windows_notifications(app: AppHandle) {
+    let db_ids: Vec<i64> = tauri::async_runtime::spawn_blocking(move || {
+        read_wpndatabase_notifications()
+            .map(|items| items.into_iter().map(|i| i.id).collect())
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
 
     if let Ok(mut dismissed) = DISMISSED_IDS.lock() {
         dismissed.extend(db_ids);

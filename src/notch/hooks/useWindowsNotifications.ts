@@ -84,6 +84,7 @@ export function useWindowsNotifications({
 }: UseWindowsNotificationsOptions) {
 	const [notifications, setNotifications] = useState<WindowsNotificationItem[]>([]);
 	const [activeBanner, setActiveBanner] = useState<WindowsNotificationItem | null>(null);
+	const [bannerDurationMs, setBannerDurationMs] = useState<number>(BANNER_TIMEOUT_MS);
 
 	const bannerQueueRef = useRef<WindowsNotificationItem[]>([]);
 	const activeBannerRef = useRef<WindowsNotificationItem | null>(null);
@@ -103,7 +104,7 @@ export function useWindowsNotifications({
 	const triggerEventPeekRef = useRef(triggerEventPeek);
 	triggerEventPeekRef.current = triggerEventPeek;
 
-	const isPrimaryNotch = !windowLabel || windowLabel === "main";
+	const isPrimaryNotch = windowLabel === "main";
 
 	// Sync delivery & suppression mode to Rust backend.
 	useEffect(() => {
@@ -120,9 +121,19 @@ export function useWindowsNotifications({
 		if (!notificationsEnabled || !notificationsNotchEnabled || !isVisible) {
 			bannerQueueRef.current = [];
 			bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+			setBannerDurationMs(BANNER_TIMEOUT_MS);
 			setActiveBanner(null);
 		}
 	}, [notificationsEnabled, notificationsNotchEnabled, isVisible]);
+
+	// Clear an active banner cleanly if the user opens another panel or Athan interrupts.
+	useEffect(() => {
+		if (!canShowBanner && activeBanner !== null) {
+			bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+			setBannerDurationMs(BANNER_TIMEOUT_MS);
+			setActiveBanner(null);
+		}
+	}, [canShowBanner, activeBanner]);
 
 	// Promote queued banners whenever the Notch is free to show one.
 	useEffect(() => {
@@ -140,6 +151,7 @@ export function useWindowsNotifications({
 		const next = bannerQueueRef.current.shift() ?? null;
 		if (next) {
 			bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+			setBannerDurationMs(BANNER_TIMEOUT_MS);
 			setActiveBanner(next);
 			triggerEventPeekRef.current(BANNER_TIMEOUT_MS + 500);
 		}
@@ -202,6 +214,7 @@ export function useWindowsNotifications({
 
 				if (canShowBannerRef.current && activeBannerRef.current === null) {
 					bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+					setBannerDurationMs(BANNER_TIMEOUT_MS);
 					setActiveBanner(item);
 					triggerEventPeekRef.current(BANNER_TIMEOUT_MS + 500);
 				} else {
@@ -229,6 +242,7 @@ export function useWindowsNotifications({
 
 	const dismissBanner = useCallback(() => {
 		bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+		setBannerDurationMs(BANNER_TIMEOUT_MS);
 		setActiveBanner(null);
 	}, []);
 
@@ -265,6 +279,7 @@ export function useWindowsNotifications({
 		setNotifications([]);
 		bannerQueueRef.current = [];
 		bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+		setBannerDurationMs(BANNER_TIMEOUT_MS);
 		setActiveBanner(null);
 		try {
 			await invoke("clear_all_windows_notifications");
@@ -284,6 +299,7 @@ export function useWindowsNotifications({
 			}
 			setActiveBanner((prev) => (prev?.id === item.id ? null : prev));
 			bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
+			setBannerDurationMs(BANNER_TIMEOUT_MS);
 			try {
 				await invoke("activate_windows_notification", {
 					appId: item.appId,
@@ -301,6 +317,7 @@ export function useWindowsNotifications({
 	return {
 		notifications,
 		activeBanner,
+		bannerDurationMs,
 		dismissBanner,
 		dismissNotification,
 		clearAllNotifications,

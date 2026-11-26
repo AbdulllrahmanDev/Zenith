@@ -26,6 +26,7 @@ export function formatNotificationRelativeTime(
 
 export interface NotchNotificationBannerProps {
 	item: WindowsNotificationItem;
+	durationMs?: number;
 	isPaused: boolean;
 	onDismiss: () => void;
 	onActivate: (item: WindowsNotificationItem, action?: WindowsNotificationAction) => void;
@@ -33,6 +34,7 @@ export interface NotchNotificationBannerProps {
 
 export function NotchNotificationBanner({
 	item,
+	durationMs = 6000,
 	isPaused,
 	onDismiss,
 	onActivate
@@ -132,7 +134,7 @@ export function NotchNotificationBanner({
 					key={item.id}
 					className="notification-notch-progress-fill"
 					style={{
-						animationDuration: "6s",
+						animationDuration: `${Math.max(200, durationMs)}ms`,
 						animationPlayState: isPaused ? "paused" : "running"
 					}}
 				/>
