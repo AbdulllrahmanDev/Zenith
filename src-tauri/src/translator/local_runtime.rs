@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -15,7 +15,7 @@ use super::config::{
     LLAMA_RUNTIME_ZIP_URL, LOCAL_MODEL_APPROX_MB, LOCAL_MODEL_FILENAME, LOCAL_MODEL_URL,
 };
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::utils::CREATE_NO_WINDOW;
 const MIN_VALID_MODEL_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +40,77 @@ struct ServerState {
 static SERVER_PROC: OnceLock<Mutex<Option<ServerState>>> = OnceLock::new();
 static DOWNLOAD_STATE: OnceLock<Mutex<LocalDownloadStatus>> = OnceLock::new();
 static CANCEL_DOWNLOAD: AtomicBool = AtomicBool::new(false);
+static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_ACTIVITY_SECS: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
+static IDLE_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn monotonic_secs() -> u64 {
+    let epoch = MONOTONIC_EPOCH.get_or_init(Instant::now);
+    epoch.elapsed().as_secs()
+}
+
+fn touch_activity() {
+    LAST_ACTIVITY_SECS.store(monotonic_secs(), Ordering::Release);
+}
+
+fn read_idle_timeout_secs(app: &AppHandle) -> u64 {
+    crate::utils::get_setting_str(app, "zenith-local-ai-idle-timeout")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+fn should_stop_for_idle(active_requests: usize, idle_secs: u64, timeout_secs: u64) -> bool {
+    timeout_secs > 0 && active_requests == 0 && idle_secs >= timeout_secs
+}
+
+struct ActiveRequestGuard;
+
+impl ActiveRequestGuard {
+    fn enter() -> Self {
+        ACTIVE_REQUESTS.fetch_add(1, Ordering::AcqRel);
+        touch_activity();
+        Self
+    }
+}
+
+impl Drop for ActiveRequestGuard {
+    fn drop(&mut self) {
+        touch_activity();
+        ACTIVE_REQUESTS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn start_idle_watcher_once(app: &AppHandle) {
+    if IDLE_WATCHER_STARTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let timeout_secs = read_idle_timeout_secs(&app_handle);
+            if timeout_secs == 0 {
+                continue;
+            }
+            let active = ACTIVE_REQUESTS.load(Ordering::Acquire);
+            let idle_secs = monotonic_secs().saturating_sub(LAST_ACTIVITY_SECS.load(Ordering::Acquire));
+            if !should_stop_for_idle(active, idle_secs, timeout_secs) {
+                continue;
+            }
+            let has_server = server_mutex()
+                .lock()
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
+            if has_server && ACTIVE_REQUESTS.load(Ordering::Acquire) == 0 {
+                stop_local_server();
+            }
+        }
+    });
+}
 
 fn server_mutex() -> &'static Mutex<Option<ServerState>> {
     SERVER_PROC.get_or_init(|| Mutex::new(None))
@@ -482,6 +553,8 @@ fn find_free_port() -> Result<u16, String> {
 }
 
 pub async fn ensure_server_running(app: &AppHandle) -> Result<u16, String> {
+    start_idle_watcher_once(app);
+    touch_activity();
     if !is_runtime_ready(app) {
         return Err(
             "أدوات تشغيل الموديل المحلي غير مثبتة بعد — اضغط «تحميل الموديل والأدوات» في إعدادات المترجم"
@@ -563,6 +636,7 @@ pub async fn ensure_server_running(app: &AppHandle) -> Result<u16, String> {
         }
         if let Ok(resp) = client.get(&health_url).send().await {
             if resp.status().is_success() {
+                touch_activity();
                 return Ok(port);
             }
         }
@@ -585,6 +659,7 @@ pub async fn run_local_chat(
     max_tokens: u32,
     temperature: f32,
 ) -> Result<String, String> {
+    let _active_guard = ActiveRequestGuard::enter();
     let port = ensure_server_running(app).await?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
@@ -621,4 +696,30 @@ pub async fn run_local_chat(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "عاد المحرك المحلي برد فارغ".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_stop_for_idle;
+
+    #[test]
+    fn disabled_timeout_never_stops_server() {
+        assert!(!should_stop_for_idle(0, 3600, 0));
+    }
+
+    #[test]
+    fn active_requests_prevent_idle_stop() {
+        assert!(!should_stop_for_idle(1, 120, 60));
+    }
+
+    #[test]
+    fn below_timeout_does_not_stop_server() {
+        assert!(!should_stop_for_idle(0, 59, 60));
+    }
+
+    #[test]
+    fn at_or_above_timeout_with_no_active_requests_stops_server() {
+        assert!(should_stop_for_idle(0, 60, 60));
+        assert!(should_stop_for_idle(0, 90, 60));
+    }
 }

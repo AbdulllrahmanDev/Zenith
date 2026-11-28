@@ -44,25 +44,9 @@ pub fn set_window_region(window: Window, rects: Vec<IntRect>) {
     // A region on a window that isn't layered turns its transparent pixels
     // opaque (see set_click_through). Make sure it's layered before the region
     // lands, keeping whatever click-through state it has.
-    // Strip any caption or frame styles so SetWindowRgn never draws a classic titlebar
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongW, SetWindowLongW, GWL_STYLE, WS_BORDER, WS_CAPTION,
-            WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
-        };
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        let clean = (style | WS_POPUP.0)
-            & !(WS_CAPTION.0
-                | WS_THICKFRAME.0
-                | WS_MINIMIZEBOX.0
-                | WS_MAXIMIZEBOX.0
-                | WS_SYSMENU.0
-                | WS_BORDER.0
-                | WS_DLGFRAME.0);
-        if clean != style {
-            SetWindowLongW(hwnd, GWL_STYLE, clean as i32);
-        }
-    }
+    // Strip any caption/frame styles and disable DWM non-client rendering so
+    // SetWindowRgn + focus/click never draws a classic titlebar.
+    crate::utils::make_frameless_transparent(hwnd);
 
     // If a single rectangle covers the full window, remove the clipping region
     // entirely so DWM handles transparency without any GDI region clipping.
@@ -97,8 +81,8 @@ pub fn set_window_region(window: Window, rects: Vec<IntRect>) {
             let _ = DeleteObject(part.into());
         }
         // The system owns the region from here on, so it isn't deleted on
-        // success. Redraw so the newly uncovered parts paint.
-        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+        // success. Pass bRedraw=false to avoid non-client GDI titlebar flashes.
+        if SetWindowRgn(hwnd, Some(region), false) == 0 {
             let _ = DeleteObject(region.into());
         }
     }

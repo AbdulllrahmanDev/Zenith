@@ -232,8 +232,8 @@ export function useWeather(enabled: boolean) {
 
 	// Load cached values from Tauri settings on mount
 	useEffect(() => {
-		invoke("load_settings")
-			.then((settings: any) => {
+		invoke<Record<string, string>>("load_settings")
+			.then((settings) => {
 				const cachedTemp =
 					settings["zenith-weather-cached-temp"] ??
 					localStorage.getItem("zenith-weather-cached-temp");
@@ -262,13 +262,13 @@ export function useWeather(enabled: boolean) {
 
 	// Listen for temp unit changes
 	useEffect(() => {
-		const unlisten = listen<{ key: string; value: any }>("settings-changed", (event) => {
+		const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (event) => {
 			const { key, value } = event.payload;
 			if (key === "temp-unit") {
 				setTempUnit(value ? "fahrenheit" : "celsius");
 			}
 		});
-		const unlistenExternal = listen<{ key: string; value: any }>(
+		const unlistenExternal = listen<{ key: string; value: unknown }>(
 			"settings-external-changed",
 			(event) => {
 				const { key, value } = event.payload;
@@ -290,7 +290,7 @@ export function useWeather(enabled: boolean) {
 		const unlisten = listen<{ lat: number; lon: number } | true>("weather-refresh", (event) => {
 			const payload = event.payload;
 			if (payload && typeof payload === "object" && "lat" in payload && "lon" in payload) {
-				doFetch(false, { lat: (payload as any).lat, lon: (payload as any).lon });
+				doFetch(false, { lat: payload.lat, lon: payload.lon });
 			} else {
 				doFetch(false, undefined, true);
 			}
@@ -302,7 +302,7 @@ export function useWeather(enabled: boolean) {
 
 	// Listen for city name changes from Settings
 	useEffect(() => {
-		const unlisten = listen<{ key: string; value: any }>("settings-changed", (event) => {
+		const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (event) => {
 			const { key, value } = event.payload;
 			if (key === "weather-city") {
 				setCityName(String(value || ""));

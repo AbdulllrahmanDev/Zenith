@@ -630,6 +630,34 @@ function SettingsApp() {
 							handleAiChatProviderChange={settings.handleAiChatProviderChange}
 							aiChatSystemPrompt={settings.aiChatSystemPrompt}
 							handleAiChatSystemPromptChange={settings.handleAiChatSystemPromptChange}
+							localAiIdleTimeout={settings.localAiIdleTimeout}
+							handleLocalAiIdleTimeoutChange={settings.handleLocalAiIdleTimeoutChange}
+							voiceEnabled={settings.voiceEnabled}
+							toggleVoiceEnabled={settings.toggleVoiceEnabled}
+							voiceEngine={settings.voiceEngine}
+							handleVoiceEngineChange={settings.handleVoiceEngineChange}
+							voiceModel={settings.voiceModel}
+							handleVoiceModelChange={settings.handleVoiceModelChange}
+							voiceLanguage={settings.voiceLanguage}
+							handleVoiceLanguageChange={settings.handleVoiceLanguageChange}
+							voiceHotkey={settings.voiceHotkey}
+							handleVoiceHotkeyChange={settings.handleVoiceHotkeyChange}
+							voiceAutoPaste={settings.voiceAutoPaste}
+							toggleVoiceAutoPaste={settings.toggleVoiceAutoPaste}
+							voiceOutputMode={settings.voiceOutputMode}
+							handleVoiceOutputModeChange={settings.handleVoiceOutputModeChange}
+							voiceMultiHotkeys={settings.voiceMultiHotkeys}
+							toggleVoiceMultiHotkeys={settings.toggleVoiceMultiHotkeys}
+							voiceHotkeyPaste={settings.voiceHotkeyPaste}
+							handleVoiceHotkeyPasteChange={settings.handleVoiceHotkeyPasteChange}
+							voiceHotkeyShelf={settings.voiceHotkeyShelf}
+							handleVoiceHotkeyShelfChange={settings.handleVoiceHotkeyShelfChange}
+							voiceHotkeyNote={settings.voiceHotkeyNote}
+							handleVoiceHotkeyNoteChange={settings.handleVoiceHotkeyNoteChange}
+							voiceHotkeyTask={settings.voiceHotkeyTask}
+							handleVoiceHotkeyTaskChange={settings.handleVoiceHotkeyTaskChange}
+							voiceTriggerMode={settings.voiceTriggerMode}
+							handleVoiceTriggerModeChange={settings.handleVoiceTriggerModeChange}
 						/>
 					)}
 					{activeTab === "translator" && (

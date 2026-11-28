@@ -10,8 +10,8 @@ use super::local_runtime::{run_local_chat, LocalChatMessage};
 use super::ocr::{pick_nearest_ocr_lines, OcrBlock, RawOcrLine};
 
 const GEMINI_DEFAULT_MODEL: &str = "gemini-flash-lite-latest";
-const GROQ_TEXT_MODEL: &str = "llama-3.3-70b-versatile";
-const GROQ_VISION_MODEL: &str = "meta-llama/llama-4-scout-17b-16e-instruct";
+const GROQ_TEXT_MODEL: &str = "openai/gpt-oss-120b";
+const GROQ_VISION_MODEL: &str = "openai/gpt-oss-120b";
 const OPENAI_MODEL: &str = "gpt-4o-mini";
 const ANTHROPIC_DEFAULT_MODEL: &str = "claude-3-5-haiku-latest";
 

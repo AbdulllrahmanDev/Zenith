@@ -435,8 +435,6 @@ fn build_ocr_engines(prefer_arabic: bool) -> Result<Vec<OcrEngine>, String> {
         }
     }
 
-    drop(push_engine);
-
     if engines.is_empty() {
         if let Ok(lang) = Language::CreateLanguage(&HSTRING::from("en-US")) {
             if let Ok(eng) = OcrEngine::TryCreateFromLanguage(&lang) {

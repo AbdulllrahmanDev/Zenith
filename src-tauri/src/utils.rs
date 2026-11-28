@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose, Engine as _};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use tauri::Manager;
 use windows::core::Interface;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
@@ -10,10 +10,56 @@ use windows::Win32::Graphics::Imaging::{
 };
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
 use windows::Win32::System::Com::{
-    CoCreateInstance, IPersistFile, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_ALL,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
+
+/// Win32 process creation flag to spawn console helpers without flashing a window.
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Acquires a `Mutex`, recovering its inner value if a previous holder panicked.
+pub fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Initializes COM on the current thread for the guard's lifetime. Every
+/// successful `CoInitializeEx` (`S_FALSE` included) is balanced by `CoUninitialize`
+/// on drop; a failed one (such as `RPC_E_CHANGED_MODE`) is left alone.
+pub struct ComGuard {
+    initialized: bool,
+}
+
+impl ComGuard {
+    pub fn new_mta() -> Self {
+        Self {
+            initialized: unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok(),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn new_sta() -> Self {
+        Self {
+            initialized: unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_initialized(&self) -> bool {
+        self.initialized
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.initialized {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
 
 pub fn resolve_shortcut(path: &str) -> Option<(String, String)> {
     unsafe {
@@ -1441,6 +1487,109 @@ pub fn set_click_through(hwnd: HWND, ignore: bool) -> bool {
     }
 }
 
+static FRAMELESS_ORIG_WNDPROCS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<isize, isize>>,
+> = std::sync::OnceLock::new();
+
+fn frameless_wndproc_map() -> &'static std::sync::Mutex<std::collections::HashMap<isize, isize>> {
+    FRAMELESS_ORIG_WNDPROCS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+unsafe extern "system" fn frameless_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
+        WM_NCDESTROY, WM_NCPAINT, WNDPROC,
+    };
+
+    match msg {
+        WM_NCPAINT => return LRESULT(0),
+        WM_NCACTIVATE => return LRESULT(1),
+        WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
+        WM_ERASEBKGND => return LRESULT(1),
+        _ => {}
+    }
+
+    let orig = if msg == WM_NCDESTROY {
+        frameless_wndproc_map()
+            .lock()
+            .ok()
+            .and_then(|mut m| m.remove(&(hwnd.0 as isize)))
+    } else {
+        frameless_wndproc_map()
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&(hwnd.0 as isize)).copied())
+    };
+
+    if let Some(prev) = orig {
+        if prev != 0 {
+            let proc_fn: WNDPROC = std::mem::transmute(prev);
+            return CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam);
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// Strips all caption/frame window styles and subclasses the window to block
+/// `WM_NCPAINT`, `WM_NCACTIVATE`, `WM_NCCALCSIZE`, and `WM_ERASEBKGND` so GDI
+/// `SetWindowRgn` + focus/click never paints a classic Win32 titlebar behind
+/// transparent frameless windows.
+pub fn make_frameless_transparent(hwnd: HWND) {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, GWLP_WNDPROC,
+            GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+            WS_SYSMENU, WS_THICKFRAME,
+        };
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let clean = (style | WS_POPUP.0)
+            & !(WS_CAPTION.0
+                | WS_THICKFRAME.0
+                | WS_MINIMIZEBOX.0
+                | WS_MAXIMIZEBOX.0
+                | WS_SYSMENU.0
+                | WS_BORDER.0
+                | WS_DLGFRAME.0);
+        if clean != style {
+            SetWindowLongW(hwnd, GWL_STYLE, clean as i32);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+
+        let key = hwnd.0 as isize;
+        let already_subclassed = frameless_wndproc_map()
+            .lock()
+            .map(|m| m.contains_key(&key))
+            .unwrap_or(false);
+        if !already_subclassed {
+            let prev = SetWindowLongPtrW(
+                hwnd,
+                GWLP_WNDPROC,
+                frameless_wnd_proc as *const () as usize as isize,
+            );
+            if prev != 0 {
+                if let Ok(mut m) = frameless_wndproc_map().lock() {
+                    m.insert(key, prev);
+                }
+            }
+        }
+    }
+}
+
 /// The extended style with WS_EX_LAYERED set and WS_EX_TRANSPARENT set only
 /// when ignoring input, every other bit kept.
 fn click_through_style(style: u32, ignore: bool) -> u32 {
@@ -1936,5 +2085,61 @@ mod tests {
     fn current_identifier_matches_tauri_config() {
         let config = include_str!("../tauri.conf.json");
         assert!(config.contains(&format!("\"identifier\": \"{}\"", super::CURRENT_IDENTIFIER)));
+    }
+
+    #[test]
+    fn com_guard_balances_every_initialization() {
+        use windows::Win32::Foundation::S_OK;
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+        std::thread::spawn(|| unsafe {
+            for _ in 0..3 {
+                assert!(super::ComGuard::new_mta().is_initialized());
+            }
+            assert_eq!(CoInitializeEx(None, COINIT_MULTITHREADED), S_OK);
+            CoUninitialize();
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn com_guard_leaves_a_failed_initialization_alone() {
+        use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_OK};
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+        };
+
+        std::thread::spawn(|| unsafe {
+            assert_eq!(CoInitializeEx(None, COINIT_APARTMENTTHREADED), S_OK);
+            let guard = super::ComGuard::new_mta();
+            assert!(!guard.is_initialized());
+            drop(guard);
+            assert_eq!(
+                CoInitializeEx(None, COINIT_MULTITHREADED),
+                RPC_E_CHANGED_MODE
+            );
+            CoUninitialize();
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn lock_recover_recovers_after_poison() {
+        use std::sync::{Arc, Mutex};
+
+        let mutex = Arc::new(Mutex::new(41_u32));
+        let poisoned = Arc::clone(&mutex);
+        let _ = std::thread::spawn(move || {
+            let mut guard = poisoned.lock().unwrap();
+            *guard = 42;
+            panic!("intentional poison");
+        })
+        .join();
+
+        assert!(mutex.is_poisoned());
+        let guard = super::lock_recover(&mutex);
+        assert_eq!(*guard, 42);
     }
 }

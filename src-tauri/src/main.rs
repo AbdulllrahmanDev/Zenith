@@ -17,6 +17,7 @@ mod tray;
 mod types;
 mod updater;
 mod utils;
+mod voice;
 mod wifi;
 mod window_region;
 
@@ -64,6 +65,36 @@ fn main() {
             }
         }
         return;
+    }
+
+    // Debug builds load the UI from Vite on http://127.0.0.1:1420. If launched
+    // standalone (e.g. from Windows Startup) without the dev server running,
+    // WebView2 renders an opaque fullscreen error page over the always-on-top
+    // windows and blocks all input. Bail out early before creating any window.
+    #[cfg(debug_assertions)]
+    {
+        use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+        use std::time::Duration;
+        let addrs = [
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 1420)),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 1420)),
+        ];
+        let mut dev_server_up = false;
+        'probe: for attempt in 0..3 {
+            for addr in &addrs {
+                if TcpStream::connect_timeout(addr, Duration::from_millis(250)).is_ok() {
+                    dev_server_up = true;
+                    break 'probe;
+                }
+            }
+            if attempt < 2 {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        if !dev_server_up {
+            eprintln!("Zenith debug build aborted: Vite dev server is not running on localhost:1420.");
+            return;
+        }
     }
     let cli_convert_paths = crate::converter::parse_convert_cli_args(
         std::env::args_os().map(|s| s.to_string_lossy().into_owned()),
@@ -158,20 +189,15 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             hide_native_osd,
             open_settings_window,
-            open_wifi_settings,
             open_sound_settings,
             open_notification_center,
             open_system_tray,
-            set_ignore_cursor_events,
-            set_window_height,
             resize_settings_window,
             minimize_settings_window,
             toggle_maximize_settings_window,
-            hide_overlay,
             start_mouse_recording,
             stop_mouse_recording,
             close_radial_menu,
-            trigger_radial_menu,
             launch_radial_item,
             set_splash_fullscreen,
             sync_overlay_position,
@@ -179,7 +205,6 @@ fn main() {
             media_next,
             media_previous,
             media_seek,
-            open_media_source_app,
             init_dock,
             toggle_dock,
             change_dock_mode,
@@ -200,7 +225,6 @@ fn main() {
             shelf_open,
             get_active_windows,
             get_available_displays,
-            reposition_displays,
             get_tray_apps,
             show_tray_context_menu,
             activate_tray_icon,
@@ -219,7 +243,6 @@ fn main() {
             close_window,
             quit_zenith,
             restart_zenith,
-            get_volume,
             get_volume_state,
             get_brightness,
             set_volume,
@@ -237,7 +260,6 @@ fn main() {
             get_bluetooth_state,
             set_bluetooth_state,
             open_bluetooth_settings,
-            open_airplane_mode_settings,
             set_brightness,
             get_battery_saver_state,
             open_battery_saver_settings,
@@ -281,7 +303,6 @@ fn main() {
             translator_close_card,
             translator_save_card_position,
             translator_copy_text,
-            translator_trigger_action,
             translator_get_initial_state,
             set_notch_keyboard_focus,
             tasks_get_snapshot,
@@ -316,7 +337,6 @@ fn main() {
             converter::converter_set_overlay_open,
             converter::converter_set_progress_rect,
             converter::converter_clear_progress_rect,
-            converter::converter_update_trigger_config,
             converter::converter_get_state,
             converter::converter_save_profiles,
             converter::converter_save_presets,
@@ -326,7 +346,16 @@ fn main() {
             converter::converter_clear_history,
             converter::converter_open_output,
             converter::converter_load_image_preview,
-            converter::converter_fetch_browser_asset
+            converter::converter_fetch_browser_asset,
+            voice::voice_get_status,
+            voice::voice_download_runtime_and_model,
+            voice::voice_cancel_download,
+            voice::voice_delete_model,
+            voice::voice_start_recording,
+            voice::voice_stop_recording,
+            voice::voice_cancel_recording,
+            voice::voice_toggle_recording,
+            voice::voice_test_engine
         ])
         .setup(move |app| {
             crate::converter::set_main_thread_id(std::thread::current().id());
@@ -338,6 +367,7 @@ fn main() {
             crate::converter::sync_trigger_config_from_settings(app.handle());
             crate::converter::sync_explorer_menu_from_settings(app.handle());
             crate::converter::start_enabled_watches(app.handle());
+            crate::voice::init(app.handle().clone());
 
             // Register system tray icon immediately on startup with a persistent ID
             {
@@ -508,8 +538,8 @@ fn main() {
 
             for label in ["main", "main-2", "main-3", "dock", "dock-2", "dock-3"] {
                 if let Some(w) = app.get_webview_window(label) {
-                    let _ = w.set_ignore_cursor_events(true);
                     if let Ok(hwnd) = w.hwnd() {
+                        crate::utils::make_frameless_transparent(hwnd);
                         crate::utils::re_assert_topmost(hwnd);
                         crate::utils::set_click_through(hwnd, true);
                         if label.starts_with("dock") {
@@ -609,47 +639,11 @@ fn main() {
             if let Some(ov_win) = app.get_webview_window("overlay") {
                 // Layered from the start, like the notch and dock (see
                 // set_click_through): the overlay has a window region too.
-                let _ = ov_win.set_ignore_cursor_events(true);
                 if let Ok(hwnd) = ov_win.hwnd() {
                     OVERLAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+                    crate::utils::make_frameless_transparent(hwnd);
+                    crate::utils::set_click_through(hwnd, true);
                     unsafe {
-                        use windows::Win32::Graphics::Dwm::{
-                            DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY,
-                        };
-                        let policy = DWMNCRP_DISABLED;
-                        let _ = DwmSetWindowAttribute(
-                            hwnd,
-                            DWMWA_NCRENDERING_POLICY,
-                            &policy as *const _ as *const _,
-                            std::mem::size_of_val(&policy) as u32,
-                        );
-                        use windows::Win32::UI::WindowsAndMessaging::{
-                            GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE,
-                            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                            WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-                            WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
-                        };
-                        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-                        let clean = (style | WS_POPUP.0)
-                            & !(WS_CAPTION.0
-                                | WS_THICKFRAME.0
-                                | WS_MINIMIZEBOX.0
-                                | WS_MAXIMIZEBOX.0
-                                | WS_SYSMENU.0
-                                | WS_BORDER.0
-                                | WS_DLGFRAME.0);
-                        if clean != style {
-                            SetWindowLongW(hwnd, GWL_STYLE, clean as i32);
-                            let _ = SetWindowPos(
-                                hwnd,
-                                None,
-                                0,
-                                0,
-                                0,
-                                0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                            );
-                        }
                         use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
                         use windows::Win32::UI::WindowsAndMessaging::{SetWindowTextW, ShowWindow, SW_SHOWNA};
                         use windows::core::w;
@@ -793,6 +787,7 @@ fn main() {
             cleanup_win32_tray_icon();
             crate::converter::shutdown_converter();
             crate::translator::shutdown();
+            crate::voice::shutdown();
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             set_native_osd_suppressed(false);

@@ -71,7 +71,7 @@ function MixerTile({
 	const [icon, setIcon] = useState<string | null>(null);
 	const [showPercentage, setShowPercentage] = useState(false);
 	const barRef = useRef<HTMLDivElement>(null);
-	const percentageTimeoutRef = useRef<any>(null);
+	const percentageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const lastPercentageRef = useRef<number | null>(null);
 
 	useEffect(() => {
@@ -207,7 +207,7 @@ function VolumeNotch({
 	const [sessionsLoaded, setSessionsLoaded] = useState(false);
 	const [sessionsError, setSessionsError] = useState(false);
 	const [showPercentage, setShowPercentage] = useState(false);
-	const percentageTimeoutRef = useRef<any>(null);
+	const percentageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	// Panel width follows the app count (empty state keeps room for the message).
 	const mixerColumns =
@@ -309,7 +309,7 @@ function VolumeNotch({
 	// per ~60ms and always flush the final value, so releasing quickly doesn't
 	// leave the backend (and the next poll) snapped back to a stale volume.
 	const pendingAppVolumes = useRef<Map<number, number>>(new Map());
-	const appVolumeFlushRef = useRef<any>(null);
+	const appVolumeFlushRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const flushAppVolumes = useCallback(() => {
 		appVolumeFlushRef.current = null;
@@ -731,8 +731,8 @@ function OverlayApp() {
 	const [scale, setScale] = useState(() =>
 		parseFloat(localStorage.getItem("zenith-scale") || "1.0")
 	);
-	const timeoutRef = useRef<any>(null);
-	const hideWindowTimeoutRef = useRef<any>(null);
+	const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const hideWindowTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const splashActiveRef = useRef(false);
 	const mixerExpandedRef = useRef(false);
 
@@ -769,8 +769,8 @@ function OverlayApp() {
 
 	// Load scale and radial settings from backend
 	useEffect(() => {
-		invoke("load_settings")
-			.then(async (settings: any) => {
+		invoke<Record<string, string>>("load_settings")
+			.then(async (settings) => {
 				if (await reloadIfMirrorWasStale(settings)) return;
 				if (!settings) return;
 				if (settings["zenith-scale"] !== undefined) {
@@ -955,7 +955,7 @@ function OverlayApp() {
 		const preventContext = (e: MouseEvent) => e.preventDefault();
 		document.addEventListener("contextmenu", preventContext);
 
-		const volPromise = listen("volume-change", (event: any) => {
+		const volPromise = listen<{ volume: number; is_muted: boolean }>("volume-change", (event) => {
 			if (splashActiveRef.current || converterLockRef.current || !volumeOverlayEnabled) return;
 			invoke("hide_native_osd");
 			const { volume: newVolume, is_muted } = event.payload;
@@ -979,7 +979,7 @@ function OverlayApp() {
 			}
 		});
 
-		const brightPromise = listen("brightness-change", (event: any) => {
+		const brightPromise = listen<{ brightness: number }>("brightness-change", (event) => {
 			if (splashActiveRef.current || converterLockRef.current || !brightnessOverlayEnabled) return;
 			invoke("hide_native_osd");
 			const { brightness: newBrightness } = event.payload;

@@ -11,6 +11,7 @@ import {
 	History,
 	Image as ImageIcon,
 	Loader2,
+	Mic,
 	Paperclip,
 	Plus,
 	SendHorizontal,
@@ -66,6 +67,7 @@ export function AiChatNotchPanel({
 	const [historyOpen, setHistoryOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState<string | null>(null);
 	const [sendError, setSendError] = useState<string | null>(null);
+	const [voiceActive, setVoiceActive] = useState(false);
 
 	const focusedRef = useRef(false);
 	const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +104,32 @@ export function AiChatNotchPanel({
 			}
 		};
 	}, [onPinChange]);
+
+	useEffect(() => {
+		let unlisten: (() => void) | undefined;
+		listen<{ status: string; target: string; final_text: string; error: string | null }>(
+			"voice-state",
+			(ev) => {
+				const p = ev.payload;
+				if (p.target !== "ai-chat") return;
+				const active = p.status === "starting" || p.status === "recording" || p.status === "transcribing";
+				setVoiceActive(active);
+				if (p.final_text && (p.status === "recording" || p.status === "idle" || p.status === "done")) {
+					setInput((prev) => (prev.trim() ? `${prev.trim()} ${p.final_text}` : p.final_text));
+					inputRef.current?.focus();
+				} else if (p.status === "error" && p.error) {
+					setSendError(p.error);
+				}
+			}
+		)
+			.then((fn) => {
+				unlisten = fn;
+			})
+			.catch(() => {});
+		return () => {
+			unlisten?.();
+		};
+	}, []);
 
 	const activeConversation = useMemo(() => {
 		if (snapshot.active_conversation_id) {
@@ -555,6 +583,20 @@ export function AiChatNotchPanel({
 					aria-label={ac.attachFiles}
 				>
 					<Paperclip size={14} />
+				</button>
+				<button
+					type="button"
+					className={`ai-chat-icon-btn ${voiceActive ? "recording" : ""}`}
+					onMouseDown={(e) => e.preventDefault()}
+					onClick={() => {
+						invoke("voice_toggle_recording", { target: "ai-chat" }).catch((err) => {
+							setSendError(String(err));
+						});
+					}}
+					title={t.aiSettings.voiceMicBtn}
+					aria-label={t.aiSettings.voiceMicBtn}
+				>
+					<Mic size={14} />
 				</button>
 
 				<textarea

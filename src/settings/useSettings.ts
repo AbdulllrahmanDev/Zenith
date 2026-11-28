@@ -6,6 +6,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import type { UpdateCheckResult } from "../updater";
 import { useSettingsSync } from "../hooks/useSettingsSync";
 import { reloadIfMirrorWasStale } from "../hooks/settingsMirror";
+import {
+	settingsStore,
+	subscribeTauriSettingsSync,
+	useSettingBool,
+	useSettingNumber
+} from "./settingsStore";
 import { getStoredLanguage, getTranslations } from "../i18n";
 import { hexToHsl } from "../theme";
 import {
@@ -101,33 +107,19 @@ export function useSettings() {
 	const [shelfPersist, setShelfPersist] = useState(
 		() => localStorage.getItem("zenith-shelf-persist") === "true"
 	);
-	const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(true);
-	const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(
-		() => localStorage.getItem("zenith-volume-edge-enabled") !== "false"
-	);
-	const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(
-		() => localStorage.getItem("zenith-brightness-overlay-enabled") !== "false"
-	);
-	const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(
-		() => localStorage.getItem("zenith-brightness-edge-enabled") !== "false"
-	);
+	const volumeOverlayEnabled = useSettingBool("zenith-volume-overlay-enabled", true);
+	const volumeEdgeEnabled = useSettingBool("zenith-volume-edge-enabled", true);
+	const brightnessOverlayEnabled = useSettingBool("zenith-brightness-overlay-enabled", true);
+	const brightnessEdgeEnabled = useSettingBool("zenith-brightness-edge-enabled", true);
 	const [mediaAmbienceEnabled, setMediaAmbienceEnabled] = useState(true);
 	const [mediaCompactGlowEnabled, setMediaCompactGlowEnabled] = useState(true);
 	const [mediaLayout, setMediaLayout] = useState<"classic" | "compact">(
 		() => (localStorage.getItem("zenith-media-layout") as "classic" | "compact") || "classic"
 	);
-	const [cornersEnabled, setCornersEnabled] = useState(
-		() => localStorage.getItem("zenith-corners-enabled") === "true"
-	);
-	const [notchFloating, setNotchFloating] = useState(
-		() => localStorage.getItem("zenith-notch-floating") !== "false"
-	);
-	const [showUpdateIndicator, setShowUpdateIndicator] = useState(
-		() => localStorage.getItem("zenith-show-update-indicator") !== "false"
-	);
-	const [timeFormat24h, setTimeFormat24h] = useState(
-		() => localStorage.getItem("zenith-time-format-24h") === "true"
-	);
+	const cornersEnabled = useSettingBool("zenith-corners-enabled", false);
+	const notchFloating = useSettingBool("zenith-notch-floating", true);
+	const showUpdateIndicator = useSettingBool("zenith-show-update-indicator", true);
+	const timeFormat24h = useSettingBool("zenith-time-format-24h", false);
 	const [tempUnitFahrenheit, setTempUnitFahrenheit] = useState(false);
 	const [cityName, setCityName] = useState("");
 	const [citySearchResults, setCitySearchResults] = useState<
@@ -341,7 +333,7 @@ export function useSettings() {
 		() => localStorage.getItem("zenith-converter-explorer-menu") === "true"
 	);
 
-	const [lowBatteryThreshold, setLowBatteryThreshold] = useState(20);
+	const lowBatteryThreshold = useSettingNumber("zenith-low-battery-threshold", 20);
 
 	// ── Translator state ──
 	const [translatorEnabled, setTranslatorEnabled] = useState(
@@ -436,6 +428,57 @@ export function useSettings() {
 	});
 	const [aiChatSystemPrompt, setAiChatSystemPrompt] = useState(
 		() => localStorage.getItem("zenith-ai-chat-system-prompt") || ""
+	);
+	const [localAiIdleTimeout, setLocalAiIdleTimeout] = useState<
+		"0" | "60" | "300" | "600" | "900"
+	>(() => {
+		const s = localStorage.getItem("zenith-local-ai-idle-timeout");
+		return s === "60" || s === "300" || s === "600" || s === "900" ? s : "0";
+	});
+	const [voiceEnabled, setVoiceEnabled] = useState(
+		() => localStorage.getItem("zenith-voice-enabled") !== "false"
+	);
+	const [voiceEngine, setVoiceEngine] = useState<"local" | "groq">(() =>
+		localStorage.getItem("zenith-voice-engine") === "groq" ? "groq" : "local"
+	);
+	const [voiceModel, setVoiceModel] = useState<"base" | "small" | "turbo">(() => {
+		const s = localStorage.getItem("zenith-voice-model");
+		return s === "small" || s === "turbo" ? s : "base";
+	});
+	const [voiceLanguage, setVoiceLanguage] = useState<"auto" | "ar" | "en" | "ar-en">(() => {
+		const s = localStorage.getItem("zenith-voice-language");
+		return s === "ar" || s === "en" || s === "ar-en" ? s : "auto";
+	});
+	const [voiceHotkey, setVoiceHotkey] = useState(
+		() => localStorage.getItem("zenith-voice-hotkey") || "Win+Alt"
+	);
+	const [voiceAutoPaste, setVoiceAutoPaste] = useState(
+		() => localStorage.getItem("zenith-voice-auto-paste") !== "false"
+	);
+	const [voiceOutputMode, setVoiceOutputMode] = useState<"paste" | "shelf" | "note" | "task">(
+		() => {
+			const s = localStorage.getItem("zenith-voice-output-mode");
+			if (s === "paste" || s === "shelf" || s === "note" || s === "task") return s;
+			return localStorage.getItem("zenith-voice-auto-paste") === "false" ? "shelf" : "paste";
+		}
+	);
+	const [voiceMultiHotkeys, setVoiceMultiHotkeys] = useState(
+		() => localStorage.getItem("zenith-voice-multi-hotkeys") === "true"
+	);
+	const [voiceHotkeyPaste, setVoiceHotkeyPaste] = useState(
+		() => localStorage.getItem("zenith-voice-hotkey-paste") || ""
+	);
+	const [voiceHotkeyShelf, setVoiceHotkeyShelf] = useState(
+		() => localStorage.getItem("zenith-voice-hotkey-shelf") || ""
+	);
+	const [voiceHotkeyNote, setVoiceHotkeyNote] = useState(
+		() => localStorage.getItem("zenith-voice-hotkey-note") || ""
+	);
+	const [voiceHotkeyTask, setVoiceHotkeyTask] = useState(
+		() => localStorage.getItem("zenith-voice-hotkey-task") || ""
+	);
+	const [voiceTriggerMode, setVoiceTriggerMode] = useState<"toggle" | "hold">(() =>
+		localStorage.getItem("zenith-voice-trigger-mode") === "hold" ? "hold" : "toggle"
 	);
 
 	// ── Tasks & Notes state ──
@@ -536,6 +579,7 @@ export function useSettings() {
 		try {
 			const settings: Record<string, string> = await invoke("load_settings");
 			if (await reloadIfMirrorWasStale(settings)) return;
+			settingsStore.hydrate(settings);
 			const getVal = (key: string) => {
 				const val = settings[key];
 				if (val !== undefined && val !== null) return String(val);
@@ -563,17 +607,9 @@ export function useSettings() {
 			);
 			apply(getVal("zenith-music-compact-notch"), setMusicCompactNotch, readBool);
 			apply(getVal("zenith-shelf-persist"), setShelfPersist, readBool);
-			apply(getVal("zenith-volume-overlay-enabled"), setVolumeOverlayEnabled, readBool);
-			apply(getVal("zenith-brightness-overlay-enabled"), setBrightnessOverlayEnabled, readBool);
 			apply(getVal("zenith-media-ambience-enabled"), setMediaAmbienceEnabled, readBool);
 			apply(getVal("zenith-media-compact-glow-enabled"), setMediaCompactGlowEnabled, readBool);
-			apply(getVal("zenith-corners-enabled"), setCornersEnabled, readBool);
-			apply(getVal("zenith-notch-floating"), setNotchFloating, readBool);
-			apply(getVal("zenith-time-format-24h"), setTimeFormat24h, readBool);
-			apply(getVal("zenith-show-update-indicator"), setShowUpdateIndicator, readBool);
 			apply(getVal("zenith-auto-update"), setAutoUpdate, readBool);
-			apply(getVal("zenith-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
-			apply(getVal("zenith-brightness-edge-enabled"), setBrightnessEdgeEnabled, readBool);
 			apply(getVal("zenith-dock-enabled"), setDockEnabled, readBool);
 			apply(getVal("zenith-dock-preview-enabled"), setDockPreviewEnabled, readBool);
 			apply(getVal("zenith-dock-icon-only"), setDockIconOnly, readBool);
@@ -591,7 +627,6 @@ export function useSettings() {
 
 			apply(getVal("zenith-temp-unit"), setTempUnitFahrenheit, (v) => v === "fahrenheit");
 			apply(getVal("zenith-scale"), setScale, parseFloat);
-			apply(getVal("zenith-low-battery-threshold"), setLowBatteryThreshold, parseInt);
 
 			apply(getVal("zenith-notch-mode"), setNotchMode, (v) => (v === "auto-hide" ? "smart" : v));
 			apply(getVal("zenith-notch-edge-delay"), setNotchEdgeDelay, parseInt);
@@ -724,6 +759,30 @@ export function useSettings() {
 					: "inherit"
 			);
 			apply(getVal("zenith-ai-chat-system-prompt"), setAiChatSystemPrompt, (v) => v);
+			apply(getVal("zenith-local-ai-idle-timeout"), setLocalAiIdleTimeout, (v) =>
+				v === "60" || v === "300" || v === "600" || v === "900" ? v : "0"
+			);
+			apply(getVal("zenith-voice-enabled"), setVoiceEnabled, (v) => v !== "false");
+			apply(getVal("zenith-voice-engine"), setVoiceEngine, (v) => (v === "groq" ? "groq" : "local"));
+			apply(getVal("zenith-voice-model"), setVoiceModel, (v) =>
+				v === "small" || v === "turbo" ? v : "base"
+			);
+			apply(getVal("zenith-voice-language"), setVoiceLanguage, (v) =>
+				v === "ar" || v === "en" || v === "ar-en" ? v : "auto"
+			);
+			apply(getVal("zenith-voice-hotkey"), setVoiceHotkey, (v) => v || "Win+Alt");
+			apply(getVal("zenith-voice-auto-paste"), setVoiceAutoPaste, (v) => v !== "false");
+			apply(getVal("zenith-voice-output-mode"), setVoiceOutputMode, (v) =>
+				v === "shelf" || v === "note" || v === "task" ? v : "paste"
+			);
+			apply(getVal("zenith-voice-multi-hotkeys"), setVoiceMultiHotkeys, (v) => v === "true");
+			apply(getVal("zenith-voice-hotkey-paste"), setVoiceHotkeyPaste, (v) => v || "");
+			apply(getVal("zenith-voice-hotkey-shelf"), setVoiceHotkeyShelf, (v) => v || "");
+			apply(getVal("zenith-voice-hotkey-note"), setVoiceHotkeyNote, (v) => v || "");
+			apply(getVal("zenith-voice-hotkey-task"), setVoiceHotkeyTask, (v) => v || "");
+			apply(getVal("zenith-voice-trigger-mode"), setVoiceTriggerMode, (v) =>
+				v === "hold" ? "hold" : "toggle"
+			);
 
 			apply(getVal("zenith-tasks-enabled"), setTasksEnabled, (v) => v !== "false");
 			apply(getVal("zenith-tasks-default-tab"), setTasksDefaultTab, (v) =>
@@ -766,6 +825,7 @@ export function useSettings() {
 
 	const saveSetting = (key: string, value: string | null): Promise<boolean> => {
 		pendingLocalWrites.current[key] = { value, until: Date.now() + 900 };
+		settingsStore.setLocal(key, value, { persist: false });
 		const operation = saveQueue.current.then(async () => {
 			if (saveFailed.current) return false;
 			try {
@@ -794,6 +854,7 @@ export function useSettings() {
 
 	const saveSettingDebounced = (key: string, value: string | null, delayMs = 90) => {
 		pendingLocalWrites.current[key] = { value, until: Date.now() + 900 };
+		settingsStore.setLocal(key, value, { persist: false });
 		try {
 			if (value === null) localStorage.removeItem(key);
 			else localStorage.setItem(key, value);
@@ -849,6 +910,7 @@ export function useSettings() {
 
 	// ── Initialize on mount ──
 	useEffect(() => {
+		const unsubStoreSync = subscribeTauriSettingsSync(settingsStore);
 		loadAllSettings();
 
 		invoke<DisplayInfo[]>("get_available_displays")
@@ -876,6 +938,7 @@ export function useSettings() {
 			.catch(() => setAppVersion("3.1.2"));
 
 		checkForUpdates(false);
+		return unsubStoreSync;
 	}, []);
 
 	// ── Sync settings from other windows ──
@@ -941,18 +1004,9 @@ export function useSettings() {
 		"zenith-media-ambience-enabled": setMediaAmbienceEnabled,
 		"zenith-media-compact-glow-enabled": setMediaCompactGlowEnabled,
 		"zenith-media-layout": setMediaLayout,
-		"zenith-corners-enabled": setCornersEnabled,
-		"zenith-notch-floating": setNotchFloating,
-		"zenith-show-update-indicator": setShowUpdateIndicator,
-		"zenith-time-format-24h": setTimeFormat24h,
-		"zenith-low-battery-threshold": setLowBatteryThreshold,
 		"zenith-scale": setScale,
 		"zenith-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
 		"zenith-auto-update": setAutoUpdate,
-		"zenith-volume-overlay-enabled": setVolumeOverlayEnabled,
-		"zenith-volume-edge-enabled": setVolumeEdgeEnabled,
-		"zenith-brightness-overlay-enabled": setBrightnessOverlayEnabled,
-		"zenith-brightness-edge-enabled": setBrightnessEdgeEnabled,
 		"zenith-theme-mode": setThemeMode,
 		"zenith-theme-color": setThemeColor,
 		"zenith-theme-opacity": setThemeOpacity,
@@ -1020,6 +1074,30 @@ export function useSettings() {
 					: "inherit"
 			),
 		"zenith-ai-chat-system-prompt": (v: unknown) => setAiChatSystemPrompt(String(v ?? "")),
+		"zenith-local-ai-idle-timeout": (v: unknown) =>
+			setLocalAiIdleTimeout(
+				v === "60" || v === "300" || v === "600" || v === "900" ? v : "0"
+			),
+		"zenith-voice-enabled": (v: unknown) => setVoiceEnabled(v !== false && v !== "false"),
+		"zenith-voice-engine": (v: unknown) => setVoiceEngine(v === "groq" ? "groq" : "local"),
+		"zenith-voice-model": (v: unknown) =>
+			setVoiceModel(v === "small" || v === "turbo" ? v : "base"),
+		"zenith-voice-language": (v: unknown) =>
+			setVoiceLanguage(v === "ar" || v === "en" || v === "ar-en" ? v : "auto"),
+		"zenith-voice-hotkey": (v: unknown) => setVoiceHotkey(String(v ?? "Win+Alt")),
+		"zenith-voice-auto-paste": (v: unknown) => setVoiceAutoPaste(v !== false && v !== "false"),
+		"zenith-voice-output-mode": (v: unknown) =>
+			setVoiceOutputMode(
+				v === "shelf" || v === "note" || v === "task" ? v : "paste"
+			),
+		"zenith-voice-multi-hotkeys": (v: unknown) =>
+			setVoiceMultiHotkeys(v === true || v === "true"),
+		"zenith-voice-hotkey-paste": (v: unknown) => setVoiceHotkeyPaste(String(v ?? "")),
+		"zenith-voice-hotkey-shelf": (v: unknown) => setVoiceHotkeyShelf(String(v ?? "")),
+		"zenith-voice-hotkey-note": (v: unknown) => setVoiceHotkeyNote(String(v ?? "")),
+		"zenith-voice-hotkey-task": (v: unknown) => setVoiceHotkeyTask(String(v ?? "")),
+		"zenith-voice-trigger-mode": (v: unknown) =>
+			setVoiceTriggerMode(v === "hold" ? "hold" : "toggle"),
 		"zenith-mouse-sound-volume": setMouseSoundVolume,
 		"zenith-mouse-menu-radius": setMouseMenuRadius,
 		"zenith-mouse-icon-size": setMouseIconSize,
@@ -1188,6 +1266,13 @@ export function useSettings() {
 				await disable();
 				setAutostart(false);
 			} else {
+				if (import.meta.env.DEV) {
+					console.warn(
+						"Autostart cannot be enabled from dev mode (would register debug binary)."
+					);
+					setAutostart(false);
+					return;
+				}
 				await enable();
 				setAutostart(true);
 			}
@@ -1330,25 +1415,21 @@ export function useSettings() {
 
 	const toggleVolumeOverlay = () => {
 		const next = !volumeOverlayEnabled;
-		setVolumeOverlayEnabled(next);
 		saveSetting("zenith-volume-overlay-enabled", String(next));
 	};
 
 	const toggleVolumeEdge = () => {
 		const next = !volumeEdgeEnabled;
-		setVolumeEdgeEnabled(next);
 		saveSetting("zenith-volume-edge-enabled", String(next));
 	};
 
 	const toggleBrightnessOverlay = () => {
 		const next = !brightnessOverlayEnabled;
-		setBrightnessOverlayEnabled(next);
 		saveSetting("zenith-brightness-overlay-enabled", String(next));
 	};
 
 	const toggleBrightnessEdge = () => {
 		const next = !brightnessEdgeEnabled;
-		setBrightnessEdgeEnabled(next);
 		saveSetting("zenith-brightness-edge-enabled", String(next));
 	};
 
@@ -1538,25 +1619,21 @@ export function useSettings() {
 
 	const toggleCorners = () => {
 		const next = !cornersEnabled;
-		setCornersEnabled(next);
 		saveSetting("zenith-corners-enabled", String(next));
 	};
 
 	const toggleNotchFloating = () => {
 		const next = !notchFloating;
-		setNotchFloating(next);
 		saveSetting("zenith-notch-floating", String(next));
 	};
 
 	const toggleUpdateIndicator = () => {
 		const next = !showUpdateIndicator;
-		setShowUpdateIndicator(next);
 		saveSetting("zenith-show-update-indicator", String(next));
 	};
 
 	const toggleTimeFormat24h = () => {
 		const next = !timeFormat24h;
-		setTimeFormat24h(next);
 		saveSetting("zenith-time-format-24h", String(next));
 	};
 
@@ -1737,7 +1814,6 @@ export function useSettings() {
 	};
 
 	const handleThresholdChange = (val: number) => {
-		setLowBatteryThreshold(val);
 		saveSetting("zenith-low-battery-threshold", val.toString());
 	};
 
@@ -1857,6 +1933,67 @@ export function useSettings() {
 	const handleAiChatSystemPromptChange = (v: string) => {
 		setAiChatSystemPrompt(v);
 		saveSetting("zenith-ai-chat-system-prompt", v);
+	};
+	const handleLocalAiIdleTimeoutChange = (v: "0" | "60" | "300" | "600" | "900") => {
+		setLocalAiIdleTimeout(v);
+		saveSetting("zenith-local-ai-idle-timeout", v);
+	};
+	const toggleVoiceEnabled = () => {
+		const next = !voiceEnabled;
+		setVoiceEnabled(next);
+		saveSetting("zenith-voice-enabled", String(next));
+	};
+	const handleVoiceEngineChange = (v: "local" | "groq") => {
+		setVoiceEngine(v);
+		saveSetting("zenith-voice-engine", v);
+	};
+	const handleVoiceModelChange = (v: "base" | "small" | "turbo") => {
+		setVoiceModel(v);
+		saveSetting("zenith-voice-model", v);
+	};
+	const handleVoiceLanguageChange = (v: "auto" | "ar" | "en" | "ar-en") => {
+		setVoiceLanguage(v);
+		saveSetting("zenith-voice-language", v);
+	};
+	const handleVoiceHotkeyChange = (v: string) => {
+		setVoiceHotkey(v);
+		saveSetting("zenith-voice-hotkey", v);
+	};
+	const toggleVoiceAutoPaste = () => {
+		const next = !voiceAutoPaste;
+		setVoiceAutoPaste(next);
+		saveSetting("zenith-voice-auto-paste", String(next));
+	};
+	const handleVoiceOutputModeChange = (v: "paste" | "shelf" | "note" | "task") => {
+		setVoiceOutputMode(v);
+		setVoiceAutoPaste(v === "paste");
+		saveSetting("zenith-voice-output-mode", v);
+		saveSetting("zenith-voice-auto-paste", String(v === "paste"));
+	};
+	const toggleVoiceMultiHotkeys = () => {
+		const next = !voiceMultiHotkeys;
+		setVoiceMultiHotkeys(next);
+		saveSetting("zenith-voice-multi-hotkeys", String(next));
+	};
+	const handleVoiceHotkeyPasteChange = (v: string) => {
+		setVoiceHotkeyPaste(v);
+		saveSetting("zenith-voice-hotkey-paste", v);
+	};
+	const handleVoiceHotkeyShelfChange = (v: string) => {
+		setVoiceHotkeyShelf(v);
+		saveSetting("zenith-voice-hotkey-shelf", v);
+	};
+	const handleVoiceHotkeyNoteChange = (v: string) => {
+		setVoiceHotkeyNote(v);
+		saveSetting("zenith-voice-hotkey-note", v);
+	};
+	const handleVoiceHotkeyTaskChange = (v: string) => {
+		setVoiceHotkeyTask(v);
+		saveSetting("zenith-voice-hotkey-task", v);
+	};
+	const handleVoiceTriggerModeChange = (v: "toggle" | "hold") => {
+		setVoiceTriggerMode(v);
+		saveSetting("zenith-voice-trigger-mode", v);
 	};
 
 	// ── Tasks & Notes handlers ──
@@ -2402,6 +2539,34 @@ export function useSettings() {
 		handleAiChatProviderChange,
 		aiChatSystemPrompt,
 		handleAiChatSystemPromptChange,
+		localAiIdleTimeout,
+		handleLocalAiIdleTimeoutChange,
+		voiceEnabled,
+		toggleVoiceEnabled,
+		voiceEngine,
+		handleVoiceEngineChange,
+		voiceModel,
+		handleVoiceModelChange,
+		voiceLanguage,
+		handleVoiceLanguageChange,
+		voiceHotkey,
+		handleVoiceHotkeyChange,
+		voiceAutoPaste,
+		toggleVoiceAutoPaste,
+		voiceOutputMode,
+		handleVoiceOutputModeChange,
+		voiceMultiHotkeys,
+		toggleVoiceMultiHotkeys,
+		voiceHotkeyPaste,
+		handleVoiceHotkeyPasteChange,
+		voiceHotkeyShelf,
+		handleVoiceHotkeyShelfChange,
+		voiceHotkeyNote,
+		handleVoiceHotkeyNoteChange,
+		voiceHotkeyTask,
+		handleVoiceHotkeyTaskChange,
+		voiceTriggerMode,
+		handleVoiceTriggerModeChange,
 
 		// Tasks & Notes
 		tasksEnabled,

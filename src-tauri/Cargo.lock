@@ -7343,7 +7343,7 @@ dependencies = [
 
 [[package]]
 name = "zenith"
-version = "1.4.1"
+version = "1.4.5"
 dependencies = [
  "base64 0.22.1",
  "futures-util",

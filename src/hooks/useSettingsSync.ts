@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 
-function convertSettingValue(value: any): any {
+function convertSettingValue(value: unknown): unknown {
 	if (value === "true") return true;
 	if (value === "false") return false;
 	if (typeof value === "string" && value.trim() !== "" && !isNaN(Number(value)))
@@ -25,7 +25,7 @@ function convertSettingValue(value: any): any {
  * @param deps - Optional additional dependency array
  */
 export interface UseSettingsSyncOptions {
-	shouldApply?: (key: string, value: any, source: "local-event" | "external") => boolean;
+	shouldApply?: (key: string, value: unknown, source: "local-event" | "external") => boolean;
 }
 
 export function useSettingsSync(
@@ -39,7 +39,7 @@ export function useSettingsSync(
 	optionsRef.current = options;
 
 	useEffect(() => {
-		const unlistenSC = listen<{ key: string; value: any }>("settings-changed", (event) => {
+		const unlistenSC = listen<{ key: string; value: unknown }>("settings-changed", (event) => {
 			const { key, value } = event.payload;
 			const handler = handlersRef.current[key];
 			if (handler && value !== null && value !== undefined) {
@@ -51,7 +51,7 @@ export function useSettingsSync(
 			}
 		});
 
-		const unlistenSEC = listen<{ key: string; value: any }>(
+		const unlistenSEC = listen<{ key: string; value: unknown }>(
 			"settings-external-changed",
 			(event) => {
 				const { key, value } = event.payload;

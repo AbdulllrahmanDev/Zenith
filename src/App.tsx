@@ -33,6 +33,7 @@ import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { useAnnouncement } from "./hooks/useAnnouncement";
+import { useVoiceNotch } from "./hooks/useVoiceNotch";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -45,6 +46,7 @@ import { BluetoothPanel } from "./components/BluetoothPanel";
 import { PrayerTimesPanel } from "./components/PrayerTimesPanel";
 import { TasksNotchPanel } from "./components/TasksNotchPanel";
 import { AiChatNotchPanel } from "./components/AiChatNotchPanel";
+import { VoiceNotchBar } from "./components/VoiceNotchBar";
 import { AthanNotchBanner } from "./components/AthanNotchBanner";
 import type { TasksNotchConfig, TasksSubTab } from "./types/tasks";
 import type { AiChatNotchConfig, AiChatProviderChoice } from "./types/aiChat";
@@ -466,6 +468,7 @@ type NotchPanelMode =
 	| "announcement"
 	| "translator"
 	| "converter"
+	| "voice"
 	| "status"
 	| "shelf"
 	| "wifi"
@@ -609,12 +612,12 @@ function App() {
 		parseInt(localStorage.getItem("zenith-low-battery-threshold") || "20")
 	);
 	const prevChargingRef = useRef<boolean | null>(null);
-	const powerPulseTimeoutRef = useRef<any>(null);
+	const powerPulseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const lowBatteryPulseShownRef = useRef<boolean>(false);
 
 	const [eventPeek, setEventPeek] = useState(false);
-	const eventPeekTimeoutRef = useRef<any>(null);
-	const updatePulseTimerRef = useRef<any>(null);
+	const eventPeekTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const updatePulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const triggerEventPeek = useCallback((duration = 3000) => {
 		setEventPeek(true);
 		if (eventPeekTimeoutRef.current) clearTimeout(eventPeekTimeoutRef.current);
@@ -791,6 +794,14 @@ function App() {
 	notchConverterOpenRef.current = notchConverterOpen;
 	const seenConverterJobIdsRef = useRef<Set<string>>(new Set());
 
+	const addShelfTextRef = useRef<(text: string) => void>(() => {});
+	const { voiceState, setVoiceState, voiceLevel, voiceOpen, voiceOpenRef } = useVoiceNotch({
+		getRestingMode: () => restingModeRef.current,
+		addShelfTextRef,
+		onExpand: () => setIsExpanded(true),
+		onSetPanelMode: (updater) => setNotchPanelMode(updater)
+	});
+
 	const [isVisible, setIsVisible] = useState(true);
 	const isVisibleRef = useRef(true);
 	isVisibleRef.current = isVisible;
@@ -889,12 +900,14 @@ function App() {
 		effectiveEdgeHovered ||
 		eventPeek ||
 		notchTranslationOpen ||
-		notchConverterOpen;
+		notchConverterOpen ||
+		voiceOpen;
 	const isHidden =
 		!startupAnimating &&
 		!showAthanBanner &&
 		!notchTranslationOpen &&
 		!notchConverterOpen &&
+		!voiceOpen &&
 		(notchMode === "smart" || notchMode === "work") &&
 		isOverlapped &&
 		interactionState === "none";
@@ -1041,7 +1054,7 @@ function App() {
 		const waitForSplash = () => {
 			// Splash is definitely coming — register listener now (2800ms animation gives us plenty of time)
 			let started = false;
-			let interval: any;
+			let interval: ReturnType<typeof setInterval> | undefined;
 			const unlistenSplash = listen("splash-done", () => {
 				if (started) return;
 				started = true;
@@ -1067,7 +1080,7 @@ function App() {
 		}
 
 		// Has a version key — need async check to know if version changed
-		let interval: any;
+		let interval: ReturnType<typeof setInterval> | undefined;
 		getVersion()
 			.then((currentVersion) => {
 				if (storedVersion !== currentVersion) {
@@ -1246,8 +1259,8 @@ function App() {
 		if (!windowLabel) return;
 		let cancelled = false;
 
-		invoke("load_settings")
-			.then(async (settings: any) => {
+		invoke<Record<string, string>>("load_settings")
+			.then(async (settings) => {
 				if (await reloadIfMirrorWasStale(settings)) return;
 				if (cancelled) return;
 				const getVal = (key: string, fallback: string | null = null) => {
@@ -1416,15 +1429,18 @@ function App() {
 			setIsVisible(event.payload);
 		});
 
-		const unlistenNotchOverlap = listen<any>("notch-overlap", (event) => {
-			const payload = event.payload;
-			if (typeof payload === "object" && payload !== null) {
-				if (payload.target && payload.target !== windowLabel) return;
-				setIsOverlapped(Boolean(payload.overlapped));
-			} else {
-				setIsOverlapped(Boolean(payload));
+		const unlistenNotchOverlap = listen<boolean | { target?: string; overlapped: boolean }>(
+			"notch-overlap",
+			(event) => {
+				const payload = event.payload;
+				if (typeof payload === "object" && payload !== null) {
+					if (payload.target && payload.target !== windowLabel) return;
+					setIsOverlapped(Boolean(payload.overlapped));
+				} else {
+					setIsOverlapped(Boolean(payload));
+				}
 			}
-		});
+		);
 
 		const unlistenNotchEdgeHover = listen<boolean | { target?: string; hovered: boolean; in_top_span?: boolean }>("notch-edge-hover", (event) => {
 			const payload = event.payload;
@@ -1457,7 +1473,7 @@ function App() {
 		// The backend emits this when the window flips to click-through while
 		// the webview still thinks the pointer is inside the notch (it cannot
 		// receive the mouseleave once the window is click-through).
-		const unlistenNotchPointerLeft = listen<any>("notch-pointer-left", (event) => {
+		const unlistenNotchPointerLeft = listen<{ target?: string } | null>("notch-pointer-left", (event) => {
 			if (event?.payload && typeof event.payload === "object" && event.payload.target) {
 				if (event.payload.target !== windowLabel) return;
 			}
@@ -1949,6 +1965,9 @@ function App() {
 		if (notchPanelModeRef.current === "converter" && notchConverterOpenRef.current) {
 			return;
 		}
+		if (notchPanelModeRef.current === "voice" && voiceOpenRef.current) {
+			return;
+		}
 		setNotchPanelMode((prev) =>
 			prev === "music" ||
 			prev === "command-center" ||
@@ -2066,6 +2085,7 @@ function App() {
 		markShelfNew([item.id]);
 		setShelfItems([item, ...prev]);
 	};
+	addShelfTextRef.current = addShelfText;
 
 	// Files open in their default app; text items are copied to the clipboard
 	// so they can be pasted anywhere. A file that no longer exists is reported
@@ -2465,7 +2485,8 @@ function App() {
 		if (
 			notchPanelMode === "announcement" ||
 			notchPanelMode === "translator" ||
-			notchPanelMode === "converter"
+			notchPanelMode === "converter" ||
+			notchPanelMode === "voice"
 		) {
 			return false;
 		}
@@ -2499,7 +2520,7 @@ function App() {
 	});
 	const timerInputRef = useRef<HTMLInputElement>(null);
 	const timerEditActiveRef = useRef(false);
-	const timerIntervalRef = useRef<any>(null);
+	const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const prevTimerFinishedRef = useRef(false);
 
 	const formatTimerTime = (totalSeconds: number) => {
@@ -2707,7 +2728,8 @@ function App() {
 		if (
 			notchPanelMode === "announcement" ||
 			notchPanelMode === "translator" ||
-			notchPanelMode === "converter"
+			notchPanelMode === "converter" ||
+			notchPanelMode === "voice"
 		) {
 			return;
 		}
@@ -2800,7 +2822,8 @@ function App() {
 			isOpen ||
 			announcementOpenRef.current ||
 			notchTranslationOpenRef.current ||
-			notchConverterOpenRef.current
+			notchConverterOpenRef.current ||
+			voiceOpenRef.current
 		) {
 			return;
 		}
@@ -2832,32 +2855,48 @@ function App() {
 
 	// Battery API
 	useEffect(() => {
-		let battery: any = null;
+		interface BrowserBatteryManager extends EventTarget {
+			level: number;
+			charging: boolean;
+		}
+		type NavigatorWithBattery = Navigator & {
+			getBattery?: () => Promise<BrowserBatteryManager>;
+		};
+		let battery: BrowserBatteryManager | null = null;
+		let cancelled = false;
+		let updateBattery: (() => void) | null = null;
 
 		const initBattery = async () => {
 			try {
-				battery = await (navigator as any).getBattery();
+				const getBattery = (navigator as NavigatorWithBattery).getBattery;
+				if (!getBattery) return;
+				const currentBattery = await getBattery.call(navigator);
+				if (cancelled) return;
+				battery = currentBattery;
 
-				const updateBattery = () => {
-					setBatteryLevel(Math.round(battery.level * 100));
-					setIsCharging(battery.charging);
+				const onBatteryChange = () => {
+					setBatteryLevel(Math.round(currentBattery.level * 100));
+					setIsCharging(currentBattery.charging);
 				};
+				updateBattery = onBatteryChange;
 
-				updateBattery();
+				onBatteryChange();
 
-				battery.addEventListener("levelchange", updateBattery);
-				battery.addEventListener("chargingchange", updateBattery);
-
-				return () => {
-					battery.removeEventListener("levelchange", updateBattery);
-					battery.removeEventListener("chargingchange", updateBattery);
-				};
+				currentBattery.addEventListener("levelchange", onBatteryChange);
+				currentBattery.addEventListener("chargingchange", onBatteryChange);
 			} catch (e) {
 				// Battery API not supported
 			}
 		};
 
-		initBattery();
+		void initBattery();
+		return () => {
+			cancelled = true;
+			if (battery && updateBattery) {
+				battery.removeEventListener("levelchange", updateBattery);
+				battery.removeEventListener("chargingchange", updateBattery);
+			}
+		};
 	}, []);
 
 	// Listen for Volume Changes
@@ -3510,6 +3549,20 @@ function App() {
 			return notchTranslation.text.length > 260 ? 480 : 420;
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) return 360;
+		if (notchPanelMode === "voice" && voiceState) {
+			if (voiceState.status === "recording") return 156;
+			if (voiceState.status === "error") return 280;
+			if (
+				voiceState.status === "done" &&
+				voiceState.final_text.trim().length > 0 &&
+				(voiceState.target === "shelf" ||
+					voiceState.target === "note" ||
+					voiceState.target === "task")
+			) {
+				return 280;
+			}
+			return 88;
+		}
 		if (notchPanelMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (isCalendarMode) return 480;
 		if (notchPanelMode === "prayer" && isOpen) return 480;
@@ -3553,6 +3606,9 @@ function App() {
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) {
 			return notchConverterToast.status === "failed" && notchConverterToast.error ? 114 : 102;
+		}
+		if (notchPanelMode === "voice" && voiceState) {
+			return 38;
 		}
 		// Announcement card: body is line-clamped, so a fixed size fits both cases.
 		if (notchPanelMode === "announcement" && announcement && !announcementDismissed) {
@@ -3626,7 +3682,7 @@ function App() {
 		notchPanelMode === "translator" ||
 		(showAthanBanner && isOpen)
 			? 26
-			: notchPanelMode === "converter"
+			: notchPanelMode === "converter" || notchPanelMode === "voice"
 				? 22
 				: 18;
 	targetBoxRef.current = {
@@ -3947,7 +4003,7 @@ function App() {
 
 								{/* Faster Waiting Transition Area */}
 								<AnimatePresence mode="wait">
-									{!showAthanBanner && (
+									{!showAthanBanner && notchPanelMode !== "voice" && (
 										isOpen && isMusicMode && !isCalendarMode ? (
 											<motion.div
 											key="expanded-music"
@@ -4912,6 +4968,39 @@ function App() {
 													</div>
 												</>
 											)}
+										</motion.div>
+									)}
+								</AnimatePresence>
+
+								{/* Live Offline Voice-to-Text Bar */}
+								<AnimatePresence>
+									{!showAthanBanner && notchPanelMode === "voice" && voiceOpen && voiceState && (
+										<motion.div
+											key="voice-notch-view"
+											initial={{ opacity: 0, scale: 0.92 }}
+											animate={{ opacity: 1, scale: 1 }}
+											exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.12 } }}
+											transition={{ type: "spring", stiffness: 460, damping: 32 }}
+											style={{
+												position: "absolute",
+												inset: 0,
+												display: "flex",
+												alignItems: "center",
+												justifyContent: "center",
+												width: "100%",
+												height: "100%"
+											}}
+										>
+											<VoiceNotchBar
+												state={voiceState}
+												level={voiceLevel}
+												onDismissError={() => {
+													setVoiceState(null);
+													setNotchPanelMode((prev) =>
+														prev === "voice" ? restingModeRef.current : prev
+													);
+												}}
+											/>
 										</motion.div>
 									)}
 								</AnimatePresence>

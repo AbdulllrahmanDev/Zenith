@@ -4,21 +4,45 @@ import { listen } from "@tauri-apps/api/event";
 import {
 	AlertCircle,
 	CheckCircle2,
+	CheckSquare,
+	ClipboardPaste,
+	Clock,
 	Cpu,
 	Download,
 	Eye,
 	EyeOff,
+	FileText,
 	Globe,
+	Inbox,
+	Keyboard,
+	Languages,
 	MessageSquare,
+	Mic,
 	Play,
-	Power
+	Power,
+	Trash2,
+	X
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { HotkeyRecorder } from "./HotkeyRecorder";
 import { ZenithSelect } from "../components/ZenithSelect";
 import { ZenithAiIcon } from "../icons/ZenithAiIcon";
 import { useI18n } from "../i18n";
 
 export interface LocalDownloadStatus {
+	model_downloaded: boolean;
+	runtime_ready: boolean;
+	ready: boolean;
+	downloading: boolean;
+	percent: number;
+	downloaded_mb: number;
+	total_mb: number;
+	phase: string;
+	error: string | null;
+}
+
+export interface VoiceDownloadStatus {
+	model_id: string;
 	model_downloaded: boolean;
 	runtime_ready: boolean;
 	ready: boolean;
@@ -57,6 +81,34 @@ export interface AiTabProps {
 	) => void;
 	aiChatSystemPrompt: string;
 	handleAiChatSystemPromptChange: (v: string) => void;
+	localAiIdleTimeout: "0" | "60" | "300" | "600" | "900";
+	handleLocalAiIdleTimeoutChange: (v: "0" | "60" | "300" | "600" | "900") => void;
+	voiceEnabled: boolean;
+	toggleVoiceEnabled: () => void;
+	voiceEngine: "local" | "groq";
+	handleVoiceEngineChange: (v: "local" | "groq") => void;
+	voiceModel: "base" | "small" | "turbo";
+	handleVoiceModelChange: (v: "base" | "small" | "turbo") => void;
+	voiceLanguage: "auto" | "ar" | "en" | "ar-en";
+	handleVoiceLanguageChange: (v: "auto" | "ar" | "en" | "ar-en") => void;
+	voiceHotkey: string;
+	handleVoiceHotkeyChange: (v: string) => void;
+	voiceAutoPaste: boolean;
+	toggleVoiceAutoPaste: () => void;
+	voiceOutputMode: "paste" | "shelf" | "note" | "task";
+	handleVoiceOutputModeChange: (v: "paste" | "shelf" | "note" | "task") => void;
+	voiceMultiHotkeys: boolean;
+	toggleVoiceMultiHotkeys: () => void;
+	voiceHotkeyPaste: string;
+	handleVoiceHotkeyPasteChange: (v: string) => void;
+	voiceHotkeyShelf: string;
+	handleVoiceHotkeyShelfChange: (v: string) => void;
+	voiceHotkeyNote: string;
+	handleVoiceHotkeyNoteChange: (v: string) => void;
+	voiceHotkeyTask: string;
+	handleVoiceHotkeyTaskChange: (v: string) => void;
+	voiceTriggerMode: "toggle" | "hold";
+	handleVoiceTriggerModeChange: (v: "toggle" | "hold") => void;
 }
 
 type SpeedTier = "fast" | "good" | "moderate" | "slow";
@@ -89,7 +141,20 @@ export function AiTab(props: AiTabProps) {
 	const tr = t.translatorSettings;
 	const ai = t.aiSettings;
 	const [showKey, setShowKey] = useState(false);
+	const [showVoiceGroqKey, setShowVoiceGroqKey] = useState(false);
+	const [recordingVoiceHotkey, setRecordingVoiceHotkey] = useState(false);
+	const [recordingMultiHotkey, setRecordingMultiHotkey] = useState<
+		"paste" | "shelf" | "note" | "task" | null
+	>(null);
 	const [testState, setTestState] = useState<{
+		status: "idle" | "testing" | "ok" | "error";
+		text: string;
+		elapsedMs?: number;
+	}>({
+		status: "idle",
+		text: ""
+	});
+	const [voiceTestState, setVoiceTestState] = useState<{
 		status: "idle" | "testing" | "ok" | "error";
 		text: string;
 		elapsedMs?: number;
@@ -105,6 +170,18 @@ export function AiTab(props: AiTabProps) {
 		percent: 0,
 		downloaded_mb: 0,
 		total_mb: 1010,
+		phase: "idle",
+		error: null
+	});
+	const [voiceStatus, setVoiceStatus] = useState<VoiceDownloadStatus>({
+		model_id: props.voiceModel,
+		model_downloaded: false,
+		runtime_ready: false,
+		ready: false,
+		downloading: false,
+		percent: 0,
+		downloaded_mb: 0,
+		total_mb: 556,
 		phase: "idle",
 		error: null
 	});
@@ -127,6 +204,25 @@ export function AiTab(props: AiTabProps) {
 			unlisten?.();
 		};
 	}, []);
+
+	useEffect(() => {
+		invoke<VoiceDownloadStatus>("voice_get_status", { model: props.voiceModel })
+			.then(setVoiceStatus)
+			.catch(() => {});
+
+		let unlisten: (() => void) | undefined;
+		listen<VoiceDownloadStatus>("voice-download-progress", (ev) => {
+			setVoiceStatus(ev.payload);
+		})
+			.then((fn) => {
+				unlisten = fn;
+			})
+			.catch(() => {});
+
+		return () => {
+			unlisten?.();
+		};
+	}, [props.voiceModel]);
 
 	const currentApiKey =
 		props.translatorProvider === "groq"
@@ -156,6 +252,69 @@ export function AiTab(props: AiTabProps) {
 		}, 5000);
 		return () => window.clearTimeout(timer);
 	}, [testState]);
+
+	const renderLocalIdleTimeoutRow = () => (
+		<SettingRow icon={Clock} label={ai.localIdleTimeout} desc={ai.localIdleTimeoutDesc}>
+			<ZenithSelect
+				className="settings-select"
+				value={props.localAiIdleTimeout}
+				onChange={(e) =>
+					props.handleLocalAiIdleTimeoutChange(
+						e.target.value as "0" | "60" | "300" | "600" | "900"
+					)
+				}
+			>
+				<option value="0">{ai.localIdleNever}</option>
+				<option value="60">{ai.localIdle1m}</option>
+				<option value="300">{ai.localIdle5m}</option>
+				<option value="600">{ai.localIdle10m}</option>
+				<option value="900">{ai.localIdle15m}</option>
+			</ZenithSelect>
+		</SettingRow>
+	);
+
+	const startVoiceDownload = async () => {
+		try {
+			await invoke("voice_download_runtime_and_model", { model: props.voiceModel });
+		} catch (e) {
+			setVoiceStatus((prev) => ({
+				...prev,
+				downloading: false,
+				phase: "error",
+				error: String(e)
+			}));
+		}
+	};
+
+	const cancelVoiceDownload = async () => {
+		await invoke("voice_cancel_download").catch(() => {});
+		setVoiceStatus((prev) => ({ ...prev, downloading: false, phase: "idle", error: null }));
+	};
+
+	const deleteVoiceModel = async () => {
+		await invoke("voice_delete_model", { model: props.voiceModel }).catch(() => {});
+		setVoiceTestState({ status: "idle", text: "" });
+	};
+
+	const runVoiceTest = async () => {
+		setVoiceTestState({ status: "testing", text: tr.testing });
+		const startedAt = performance.now();
+		try {
+			const reply = await invoke<string>("voice_test_engine");
+			const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+			setVoiceTestState({ status: "ok", text: reply, elapsedMs });
+		} catch (e) {
+			setVoiceTestState({ status: "error", text: String(e) });
+		}
+	};
+
+	const voiceProgressPct = Math.max(0, Math.min(100, voiceStatus.percent));
+	const voiceDownloadLabel = (() => {
+		if (!voiceStatus.downloading) return ai.voiceDownloadBtn;
+		if (voiceStatus.phase === "extract") return ai.voiceExtracting(voiceStatus.percent);
+		if (voiceStatus.phase === "runtime") return ai.voiceDownloadingRuntime(voiceStatus.percent);
+		return ai.voiceDownloadingModel(voiceStatus.percent);
+	})();
 
 	const runTest = async () => {
 		setTestState({ status: "testing", text: tr.testing });
@@ -375,6 +534,7 @@ export function AiTab(props: AiTabProps) {
 						</div>
 					</>
 				) : (
+					<>
 					<div className="tr-local-box">
 						<div className="tr-local-header">
 							<div>
@@ -434,6 +594,8 @@ export function AiTab(props: AiTabProps) {
 						)}
 						{renderTestBanner()}
 					</div>
+					{renderLocalIdleTimeoutRow()}
+				</>
 				)}
 			</div>
 
@@ -480,6 +642,8 @@ export function AiTab(props: AiTabProps) {
 					</ZenithSelect>
 				</SettingRow>
 
+				{props.translatorEngine !== "local" && props.aiChatProvider === "local" && renderLocalIdleTimeoutRow()}
+
 				<div className="tr-prompts-block">
 					<div className="tr-prompt-field">
 						<label className="tr-prompt-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -497,6 +661,379 @@ export function AiTab(props: AiTabProps) {
 						/>
 					</div>
 				</div>
+			</div>
+
+			{/* 3. Offline Voice-to-Text (Whisper) */}
+			<div className="setting-group-label">{ai.voiceGroup}</div>
+			<div className="setting-group">
+				<SettingRow icon={Mic} label={ai.voiceEnabled} desc={ai.voiceEnabledDesc}>
+					<label className="toggle-switch">
+						<input
+							type="checkbox"
+							checked={props.voiceEnabled}
+							onChange={props.toggleVoiceEnabled}
+						/>
+						<span className="slider" />
+					</label>
+				</SettingRow>
+
+				<SettingRow icon={Globe} label={ai.voiceEngine} desc={ai.voiceEngineDesc}>
+					<div className="tr-segmented">
+						<button
+							type="button"
+							className={`tr-seg-btn ${props.voiceEngine === "local" ? "active" : ""}`}
+							onClick={() => {
+								props.handleVoiceEngineChange("local");
+								setVoiceTestState({ status: "idle", text: "" });
+							}}
+						>
+							{ai.voiceEngineLocal}
+						</button>
+						<button
+							type="button"
+							className={`tr-seg-btn ${props.voiceEngine === "groq" ? "active" : ""}`}
+							onClick={() => {
+								props.handleVoiceEngineChange("groq");
+								setVoiceTestState({ status: "idle", text: "" });
+							}}
+						>
+							{ai.voiceEngineGroq}
+						</button>
+					</div>
+				</SettingRow>
+
+				{props.voiceEngine === "groq" ? (
+					<div className="tr-local-box">
+						<div className="tr-local-header">
+							<div>
+								<div className="tr-local-title">Groq Whisper (large-v3-turbo)</div>
+								<div className="tr-local-sub">{ai.voiceGroqReadyDesc}</div>
+							</div>
+							{props.translatorGroqApiKey.trim().length > 0 && (
+								<span
+									className="tr-speed-pill fast"
+									style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+								>
+									<CheckCircle2 size={12} />
+									<span>Groq API</span>
+								</span>
+							)}
+						</div>
+						<div className="tr-api-row" style={{ marginTop: 10 }}>
+							<input
+								type={showVoiceGroqKey ? "text" : "password"}
+								className="settings-text-input tr-api-input"
+								dir="ltr"
+								placeholder="gsk_..."
+								value={props.translatorGroqApiKey}
+								onChange={(e) => props.handleTranslatorGroqApiKeyChange(e.target.value)}
+							/>
+							<button
+								type="button"
+								className="settings-btn tr-icon-btn"
+								onClick={() => setShowVoiceGroqKey((v) => !v)}
+								title={showVoiceGroqKey ? tr.hideKey : tr.showKey}
+								aria-label={showVoiceGroqKey ? tr.hideKey : tr.showKey}
+							>
+								{showVoiceGroqKey ? <EyeOff size={15} /> : <Eye size={15} />}
+							</button>
+							<button
+								type="button"
+								className="settings-btn tr-accent-btn"
+								onClick={() => void runVoiceTest()}
+								disabled={voiceTestState.status === "testing"}
+							>
+								<Play size={14} />
+								<span>{ai.voiceTestBtn}</span>
+							</button>
+						</div>
+						{voiceTestState.status !== "idle" && (
+							<div className={`tr-test-banner ${voiceTestState.status}`}>
+								{voiceTestState.status === "ok" && <CheckCircle2 size={14} />}
+								{voiceTestState.status === "error" && <AlertCircle size={14} />}
+								<span className="tr-test-banner-text">{voiceTestState.text}</span>
+								{voiceTestState.status === "ok" && voiceTestState.elapsedMs !== undefined && (() => {
+									const sp = formatResponseSpeed(voiceTestState.elapsedMs, tr);
+									return (
+										<span className={`tr-speed-pill ${sp.tier}`} dir="ltr">
+											{sp.timeLabel} · {sp.ratingLabel}
+										</span>
+									);
+								})()}
+							</div>
+						)}
+					</div>
+				) : (
+					<>
+				<SettingRow icon={Cpu} label={ai.voiceModel} desc={ai.voiceModelDesc}>
+					<ZenithSelect
+						className="settings-select"
+						value={props.voiceModel}
+						onChange={(e) =>
+							props.handleVoiceModelChange(e.target.value as "base" | "small" | "turbo")
+						}
+					>
+						<option value="base">{ai.voiceModelBase}</option>
+						<option value="small">{ai.voiceModelSmall}</option>
+						<option value="turbo">{ai.voiceModelTurbo}</option>
+					</ZenithSelect>
+				</SettingRow>
+
+				<div className="tr-local-box">
+					<div className="tr-local-header">
+						<div>
+							<div className="tr-local-title">
+								Whisper.cpp (
+								{props.voiceModel === "base"
+									? "Base"
+									: props.voiceModel === "small"
+										? "Small"
+										: "Large-v3 Turbo"}
+								)
+							</div>
+							<div className="tr-local-sub">
+								{voiceStatus.ready
+									? ai.voiceReadyDesc
+									: voiceStatus.downloading
+										? `${voiceStatus.downloaded_mb.toFixed(0)} MB / ${voiceStatus.total_mb.toFixed(0)} MB`
+										: ai.voiceIdleDesc}
+							</div>
+						</div>
+						<div className="tr-local-actions">
+							{voiceStatus.ready && !voiceStatus.downloading ? (
+								<>
+									<button
+										type="button"
+										className="settings-btn tr-accent-btn"
+										onClick={() => void runVoiceTest()}
+										disabled={voiceTestState.status === "testing"}
+									>
+										<Play size={14} />
+										<span>{ai.voiceTestBtn}</span>
+									</button>
+									<button
+										type="button"
+										className="settings-btn"
+										onClick={() => void deleteVoiceModel()}
+										title={ai.voiceDeleteModel}
+									>
+										<Trash2 size={14} />
+										<span>{ai.voiceDeleteModel}</span>
+									</button>
+								</>
+							) : (
+								<>
+									<button
+										type="button"
+										className={`tr-download-progress-btn ${voiceStatus.downloading ? "downloading" : ""}`}
+										style={
+											voiceStatus.downloading
+												? {
+														backgroundImage: `linear-gradient(${dir === "rtl" ? "to left" : "to right"}, var(--zenith-text, #ffffff) ${voiceProgressPct}%, rgba(255, 255, 255, 0.08) ${voiceProgressPct}%)`
+													}
+												: undefined
+										}
+										onClick={voiceStatus.downloading ? undefined : () => void startVoiceDownload()}
+										disabled={voiceStatus.downloading}
+									>
+										{!voiceStatus.downloading && <Download size={14} />}
+										<span>{voiceDownloadLabel}</span>
+									</button>
+									{voiceStatus.downloading && (
+										<button
+											type="button"
+											className="settings-btn"
+											onClick={() => void cancelVoiceDownload()}
+										>
+											{tr.cancel}
+										</button>
+									)}
+								</>
+							)}
+						</div>
+					</div>
+					{voiceStatus.error && (
+						<div className="tr-test-banner error">
+							<AlertCircle size={14} />
+							<span className="tr-test-banner-text">{voiceStatus.error}</span>
+						</div>
+					)}
+					{voiceTestState.status !== "idle" && (
+						<div className={`tr-test-banner ${voiceTestState.status}`}>
+							{voiceTestState.status === "ok" && <CheckCircle2 size={14} />}
+							{voiceTestState.status === "error" && <AlertCircle size={14} />}
+							<span className="tr-test-banner-text">{voiceTestState.text}</span>
+							{voiceTestState.status === "ok" && voiceTestState.elapsedMs !== undefined && (() => {
+								const sp = formatResponseSpeed(voiceTestState.elapsedMs, tr);
+								return (
+									<span className={`tr-speed-pill ${sp.tier}`} dir="ltr">
+										{sp.timeLabel} · {sp.ratingLabel}
+									</span>
+								);
+							})()}
+						</div>
+					)}
+				</div>
+					</>
+				)}
+
+				<SettingRow icon={Languages} label={ai.voiceLanguage} desc={ai.voiceLanguageDesc}>
+					<ZenithSelect
+						className="settings-select"
+						value={props.voiceLanguage}
+						onChange={(e) =>
+							props.handleVoiceLanguageChange(
+								e.target.value as "auto" | "ar" | "en" | "ar-en"
+							)
+						}
+					>
+						<option value="ar">{ai.voiceLangAr}</option>
+						<option value="en">{ai.voiceLangEn}</option>
+						<option value="ar-en">{ai.voiceLangArEn}</option>
+						<option value="auto">{ai.voiceLangAuto}</option>
+					</ZenithSelect>
+				</SettingRow>
+
+				<SettingRow icon={Keyboard} label={ai.voiceHotkey} desc={ai.voiceHotkeyDesc}>
+					<HotkeyRecorder
+						value={props.voiceHotkey}
+						recording={recordingVoiceHotkey}
+						allowModifierChord
+						onStart={() => setRecordingVoiceHotkey(true)}
+						onSave={(combo) => {
+							props.handleVoiceHotkeyChange(combo);
+							setRecordingVoiceHotkey(false);
+						}}
+						onCancel={() => setRecordingVoiceHotkey(false)}
+					/>
+				</SettingRow>
+
+				<SettingRow
+					icon={Mic}
+					label={ai.voiceTriggerMode}
+					desc={ai.voiceTriggerModeDesc}
+				>
+					<div className="tr-segmented">
+						<button
+							type="button"
+							className={`tr-seg-btn ${props.voiceTriggerMode === "toggle" ? "active" : ""}`}
+							onClick={() => props.handleVoiceTriggerModeChange("toggle")}
+						>
+							{ai.voiceModeToggle}
+						</button>
+						<button
+							type="button"
+							className={`tr-seg-btn ${props.voiceTriggerMode === "hold" ? "active" : ""}`}
+							onClick={() => props.handleVoiceTriggerModeChange("hold")}
+						>
+							{ai.voiceModeHold}
+						</button>
+					</div>
+				</SettingRow>
+
+				<SettingRow
+					icon={ClipboardPaste}
+					label={ai.voiceOutputMode}
+					desc={ai.voiceOutputModeDesc}
+				>
+					<ZenithSelect
+						className="settings-select"
+						value={props.voiceOutputMode}
+						onChange={(e) =>
+							props.handleVoiceOutputModeChange(
+								e.target.value as "paste" | "shelf" | "note" | "task"
+							)
+						}
+					>
+						<option value="paste">{ai.voiceOutputPaste}</option>
+						<option value="shelf">{ai.voiceOutputShelf}</option>
+						<option value="note">{ai.voiceOutputNote}</option>
+						<option value="task">{ai.voiceOutputTask}</option>
+					</ZenithSelect>
+				</SettingRow>
+
+				<SettingRow
+					icon={Keyboard}
+					label={ai.voiceMultiHotkeys}
+					desc={ai.voiceMultiHotkeysDesc}
+				>
+					<label className="toggle-switch">
+						<input
+							type="checkbox"
+							checked={props.voiceMultiHotkeys}
+							onChange={props.toggleVoiceMultiHotkeys}
+						/>
+						<span className="slider" />
+					</label>
+				</SettingRow>
+
+				{props.voiceMultiHotkeys && (
+					<>
+						{(
+							[
+								{
+									id: "paste" as const,
+									icon: ClipboardPaste,
+									label: ai.voiceHotkeyPasteLabel,
+									desc: ai.voiceHotkeyPasteDesc,
+									value: props.voiceHotkeyPaste,
+									onChange: props.handleVoiceHotkeyPasteChange
+								},
+								{
+									id: "shelf" as const,
+									icon: Inbox,
+									label: ai.voiceHotkeyShelfLabel,
+									desc: ai.voiceHotkeyShelfDesc,
+									value: props.voiceHotkeyShelf,
+									onChange: props.handleVoiceHotkeyShelfChange
+								},
+								{
+									id: "note" as const,
+									icon: FileText,
+									label: ai.voiceHotkeyNoteLabel,
+									desc: ai.voiceHotkeyNoteDesc,
+									value: props.voiceHotkeyNote,
+									onChange: props.handleVoiceHotkeyNoteChange
+								},
+								{
+									id: "task" as const,
+									icon: CheckSquare,
+									label: ai.voiceHotkeyTaskLabel,
+									desc: ai.voiceHotkeyTaskDesc,
+									value: props.voiceHotkeyTask,
+									onChange: props.handleVoiceHotkeyTaskChange
+								}
+							] as const
+						).map((item) => (
+							<SettingRow key={item.id} icon={item.icon} label={item.label} desc={item.desc}>
+								<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+									<HotkeyRecorder
+										value={item.value}
+										recording={recordingMultiHotkey === item.id}
+										allowModifierChord
+										onStart={() => setRecordingMultiHotkey(item.id)}
+										onSave={(combo) => {
+											item.onChange(combo);
+											setRecordingMultiHotkey(null);
+										}}
+										onCancel={() => setRecordingMultiHotkey(null)}
+									/>
+									{item.value && (
+										<button
+											type="button"
+											className="settings-btn"
+											title={ai.voiceHotkeyClear}
+											onClick={() => item.onChange("")}
+											style={{ padding: "5px 7px" }}
+										>
+											<X size={13} />
+										</button>
+									)}
+								</div>
+							</SettingRow>
+						))}
+					</>
+				)}
 			</div>
 		</div>
 	);

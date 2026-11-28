@@ -45,7 +45,8 @@ pub fn setup_keyboard_hook(app_handle: AppHandle) {
     std::thread::spawn(move || {
         // Exiting removes the hook with the process; never touch it mid-shutdown.
         while !SHUTTING_DOWN.load(Ordering::Relaxed) {
-            let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && dock_win_number_enabled();
+            let wanted = (NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && dock_win_number_enabled())
+                || crate::voice::wants_keyboard_hook();
             if wanted != (KEYBOARD_HOOK.load(Ordering::Relaxed) != 0) {
                 // A low-level hook runs on the thread that installed it, which
                 // needs a message loop, so install and remove it on the main thread.
@@ -181,6 +182,9 @@ unsafe extern "system" fn keyboard_hook_proc(
         // Only physical presses drive the Win+Number replacement; injected
         // events (our own Start taps and mask key) must not re-enter it.
         if (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
+            if crate::voice::handle_low_level_key(vk_code.0, is_down, is_up) {
+                send_start_menu_mask();
+            }
             if is_down
                 && vk_code == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE
                 && crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed)
@@ -2179,10 +2183,6 @@ static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_RIGHT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-#[allow(dead_code)]
-static MH_DOCK_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
-#[allow(dead_code)]
-static MH_TOPBAR_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LEFT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_RIGHT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LAST_MONITOR_UPDATE_MS: AtomicI64 = AtomicI64::new(0);
@@ -2311,17 +2311,19 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
             continue;
         }
         let at_left_edge = {
-            let hmon = unsafe { windows::Win32::Graphics::Gdi::MonitorFromPoint(pt, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTOPRIMARY) };
-            let mut mon_info = windows::Win32::Graphics::Gdi::MONITORINFO {
-                cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
-                ..Default::default()
+            let cached_pos = MH_CACHED_MON_POS.lock().ok().and_then(|g| *g);
+            let cached_size = MH_CACHED_MON_SIZE.lock().ok().and_then(|g| *g);
+            let mon_bounds = match (cached_pos, cached_size) {
+                (Some((mx, my)), Some((mw, mh))) => Some((mx, my, mh as i32, mw)),
+                _ => app_handle.primary_monitor().ok().flatten().map(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    (p.x, p.y, s.height as i32, s.width)
+                }),
             };
-            if unsafe { windows::Win32::Graphics::Gdi::GetMonitorInfoW(hmon, &mut mon_info) }.as_bool() {
-                let rc = mon_info.rcMonitor;
-                pt.x <= rc.left + 8 && pt.y >= rc.top && pt.y <= rc.bottom
-            } else {
-                false
-            }
+            mon_bounds.is_some_and(|(mx, my, mh, _)| {
+                is_at_monitor_left_edge(pt.x, pt.y, mx, my, mh, 8)
+            })
         };
         if !at_left_edge && MH_LAST_LEFT_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
             MH_LEFT_EXPIRY_MS.store(0, Ordering::Relaxed);
@@ -3337,14 +3339,14 @@ static DOCK_HOVER_CACHE: Mutex<Option<std::collections::HashMap<String, bool>>> 
 static NOTCH_HOVER_CACHE: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
 
 fn update_cached_dock_hover(label: &str, hovered: bool) -> bool {
-    let mut lock = DOCK_HOVER_CACHE.lock().unwrap();
+    let mut lock = crate::utils::lock_recover(&DOCK_HOVER_CACHE);
     let map = lock.get_or_insert_with(std::collections::HashMap::new);
     let prev = map.insert(label.to_string(), hovered);
     prev != Some(hovered)
 }
 
 fn update_cached_notch_hover(label: &str, hovered: bool) -> bool {
-    let mut lock = NOTCH_HOVER_CACHE.lock().unwrap();
+    let mut lock = crate::utils::lock_recover(&NOTCH_HOVER_CACHE);
     let map = lock.get_or_insert_with(std::collections::HashMap::new);
     let prev = map.insert(label.to_string(), hovered);
     prev != Some(hovered)
@@ -3609,7 +3611,7 @@ fn update_dock_interaction(
     now: i64,
     fg_fs: bool,
 ) {
-    if fg_fs {
+    if fg_fs || !crate::utils::dock_enabled() {
         MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
         if let Ok(windows) = crate::state::DOCK_HWNDS.lock() {
@@ -3659,7 +3661,9 @@ fn update_dock_interaction(
         let mon_rc = if mon_ok { mon_info.rcMonitor } else { win_rect };
 
         let in_mon_x = cursor.x >= mon_rc.left && cursor.x <= mon_rc.right;
-        let at_bottom_edge = in_mon_x && cursor.y >= (mon_rc.bottom - (BOTTOM_EDGE_BAND_PX * scale) as i32);
+        let at_bottom_edge = in_mon_x
+            && cursor.y >= (mon_rc.bottom - (BOTTOM_EDGE_BAND_PX * scale) as i32)
+            && cursor.y <= mon_rc.bottom;
 
         let edge_armed = at_bottom_edge && dock_edge_armed_for(app_handle, cursor, now, scale);
 
@@ -4183,6 +4187,43 @@ fn cursor_over_converter_ring(ov_win: &tauri::WebviewWindow, cursor: windows::Wi
     crate::converter::is_point_in_converter_progress_rect(rx as f64, ry as f64)
 }
 
+fn is_at_monitor_left_edge(
+    cursor_x: i32,
+    cursor_y: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_h: i32,
+    band_px: i32,
+) -> bool {
+    cursor_x >= mon_x
+        && cursor_x <= mon_x + band_px
+        && cursor_y >= mon_y
+        && cursor_y <= mon_y + mon_h
+}
+
+fn is_at_monitor_right_edge(
+    cursor_x: i32,
+    cursor_y: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+    band_px: i32,
+) -> bool {
+    cursor_x >= mon_x + mon_w - band_px
+        && cursor_x < mon_x + mon_w
+        && cursor_y >= mon_y
+        && cursor_y <= mon_y + mon_h
+}
+
+fn cursor_crossed_past_left_edge(cursor_x: i32, mon_x: i32) -> bool {
+    cursor_x < mon_x
+}
+
+fn cursor_crossed_past_right_edge(cursor_x: i32, mon_x: i32, mon_w: i32) -> bool {
+    cursor_x >= mon_x + mon_w
+}
+
 fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT) {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
@@ -4229,14 +4270,14 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             if let Ok(Some(monitor)) = app_handle.primary_monitor() {
                 let pos = *monitor.position();
                 let size = *monitor.size();
-                *MH_CACHED_MON_POS.lock().unwrap() = Some((pos.x, pos.y));
-                *MH_CACHED_MON_SIZE.lock().unwrap() = Some((size.width, size.height));
+                *crate::utils::lock_recover(&MH_CACHED_MON_POS) = Some((pos.x, pos.y));
+                *crate::utils::lock_recover(&MH_CACHED_MON_SIZE) = Some((size.width, size.height));
                 MH_LAST_MONITOR_UPDATE_MS.store(now, Ordering::Relaxed);
             }
         }
 
-        let cached_pos = MH_CACHED_MON_POS.lock().unwrap().unwrap_or((0, 0));
-        let cached_size = MH_CACHED_MON_SIZE.lock().unwrap().unwrap_or((1920, 1080));
+        let cached_pos = crate::utils::lock_recover(&MH_CACHED_MON_POS).unwrap_or((0, 0));
+        let cached_size = crate::utils::lock_recover(&MH_CACHED_MON_SIZE).unwrap_or((1920, 1080));
         let mon_x = cached_pos.0;
         let mon_y = cached_pos.1;
         let mon_w = cached_size.0 as i32;
@@ -4263,7 +4304,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         // --- Left Edge (Volume) ---
         if !fg_fs && !radial_menu_open && !converter_open {
             let at_left_edge =
-                cursor.x <= (mon_x + 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
+                is_at_monitor_left_edge(cursor.x, cursor.y, mon_x, mon_y, mon_h, 8);
 
             // The collapsed card extends past the 8px edge band, so once the
             // edge hover is established, keep it alive while the cursor is
@@ -4293,6 +4334,8 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
 
             if at_left_edge || in_mixer || over_card {
                 MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+            } else if cursor_crossed_past_left_edge(cursor.x, mon_x) {
+                MH_LEFT_EXPIRY_MS.store(0, Ordering::Relaxed);
             }
 
             let final_left_hover = now < MH_LEFT_EXPIRY_MS.load(Ordering::Relaxed);
@@ -4313,10 +4356,12 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         // --- Right Edge (Brightness) ---
         if !fg_fs && !radial_menu_open && !converter_open {
             let at_right_edge =
-                cursor.x >= (mon_x + mon_w - 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
+                is_at_monitor_right_edge(cursor.x, cursor.y, mon_x, mon_y, mon_w, mon_h, 8);
 
             if at_right_edge {
                 MH_RIGHT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+            } else if cursor_crossed_past_right_edge(cursor.x, mon_x, mon_w) {
+                MH_RIGHT_EXPIRY_MS.store(0, Ordering::Relaxed);
             }
 
             let final_right_hover = now < MH_RIGHT_EXPIRY_MS.load(Ordering::Relaxed);
@@ -4680,7 +4725,10 @@ fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32)
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
             {
-                let name = path.file_stem().unwrap().to_string_lossy().to_string();
+                let Some(stem) = path.file_stem() else {
+                    continue;
+                };
+                let name = stem.to_string_lossy().to_string();
                 if is_helper_name(&name) || name.starts_with("Install") {
                     continue;
                 }
@@ -4767,7 +4815,9 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
     if let Some(monitor) = crate::utils::get_target_monitor(window.app_handle(), "zenith-notch-display") {
         let m_size = monitor.size();
         let m_pos = monitor.position();
-        let hwnd = window.hwnd().unwrap();
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
         let scale = monitor.scale_factor();
         let zenith_scale =
             crate::utils::notch_scale_for(crate::utils::get_zenith_scale(window.app_handle()), &monitor);
@@ -6022,5 +6072,38 @@ mod tests {
             "Brave",
             "C:\\Program Files\\Brave\\brave.exe"
         ));
+    }
+
+    #[test]
+    fn left_and_right_edge_bounds_respect_adjacent_monitors() {
+        use super::{
+            cursor_crossed_past_left_edge, cursor_crossed_past_right_edge,
+            is_at_monitor_left_edge, is_at_monitor_right_edge,
+        };
+        // Primary monitor at (0, 0) 1920x1080
+        assert!(is_at_monitor_left_edge(0, 500, 0, 0, 1080, 8));
+        assert!(is_at_monitor_left_edge(8, 500, 0, 0, 1080, 8));
+        // Adjacent monitor on the left (negative X) must not trigger primary's left edge
+        assert!(!is_at_monitor_left_edge(-1, 500, 0, 0, 1080, 8));
+        assert!(!is_at_monitor_left_edge(-500, 500, 0, 0, 1080, 8));
+        // Outside Y range
+        assert!(!is_at_monitor_left_edge(2, -10, 0, 0, 1080, 8));
+        assert!(!is_at_monitor_left_edge(2, 1090, 0, 0, 1080, 8));
+
+        // Right edge: [1912, 1920)
+        assert!(is_at_monitor_right_edge(1912, 500, 0, 0, 1920, 1080, 8));
+        assert!(is_at_monitor_right_edge(1919, 500, 0, 0, 1920, 1080, 8));
+        // Adjacent monitor on the right (x >= 1920) must not trigger primary's right edge
+        assert!(!is_at_monitor_right_edge(1920, 500, 0, 0, 1920, 1080, 8));
+        assert!(!is_at_monitor_right_edge(2400, 500, 0, 0, 1920, 1080, 8));
+        // Outside Y range
+        assert!(!is_at_monitor_right_edge(1915, -5, 0, 0, 1920, 1080, 8));
+        assert!(!is_at_monitor_right_edge(1915, 1090, 0, 0, 1920, 1080, 8));
+
+        // Boundary crossing helpers
+        assert!(cursor_crossed_past_left_edge(-1, 0));
+        assert!(!cursor_crossed_past_left_edge(0, 0));
+        assert!(cursor_crossed_past_right_edge(1920, 0, 1920));
+        assert!(!cursor_crossed_past_right_edge(1919, 0, 1920));
     }
 }

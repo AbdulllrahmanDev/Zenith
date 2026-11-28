@@ -275,6 +275,20 @@ Shared AI provider & local model settings (stored under `zenith-translator-*` ke
 | `zenith-ai-chat-enabled` | boolean string | `"true"` | Enable or disable the AI Chat panel in the Notch and drag-and-drop routing |
 | `zenith-ai-chat-provider` | `"inherit"` \| `"gemini"` \| `"groq"` \| `"openai"` \| `"custom"` \| `"local"` | `"inherit"` | Quick provider override for Notch AI Chat (`"inherit"` uses the shared AI engine & provider) |
 | `zenith-ai-chat-system-prompt` | string | `""` | Optional custom system prompt for Notch AI Chat |
+| `zenith-local-ai-idle-timeout` | `"0"` \| `"60"` \| `"300"` \| `"600"` \| `"900"` | `"0"` | Seconds of inactivity before stopping the local `llama-server` process (`"0"` disables auto-stop) |
+| `zenith-voice-enabled` | boolean string | `"true"` | Enable or disable offline Whisper voice-to-text dictation |
+| `zenith-voice-engine` | `"local"` \| `"groq"` | `"local"` | Voice transcription backend (`local` = `whisper.cpp`, `groq` = Groq `whisper-large-v3-turbo`) |
+| `zenith-voice-model` | `"base"` \| `"small"` \| `"turbo"` | `"base"` | Whisper GGML model (`base` = `ggml-base-q5_1.bin`, `small` = `ggml-small-q5_1.bin`, `turbo` = `ggml-large-v3-turbo-q5_0.bin`) |
+| `zenith-voice-language` | `"ar"` \| `"en"` \| `"ar-en"` \| `"auto"` | `"auto"` | Spoken language mode for Whisper (`ar` = Arabic only, `en` = English only, `ar-en` = mixed Arabic/English, `auto` = all languages) |
+| `zenith-voice-hotkey` | string | `"Win+Alt"` | Global hotkey to toggle voice dictation |
+| `zenith-voice-trigger-mode` | `"toggle"` \| `"hold"` | `"toggle"` | `"toggle"` starts/stops on press; `"hold"` records while held and stops on release |
+| `zenith-voice-output-mode` | `"paste"` \| `"shelf"` \| `"note"` \| `"task"` | `"paste"` | Default destination for dictated text (`paste` at cursor, `shelf` + clipboard + Notch, `note` in Notes + Notch, `task` in Tasks + Notch) |
+| `zenith-voice-multi-hotkeys` | boolean string | `"false"` | Enable separate global shortcuts per voice destination |
+| `zenith-voice-hotkey-paste` | string | `""` | Optional shortcut dedicated to auto-paste dictation |
+| `zenith-voice-hotkey-shelf` | string | `""` | Optional shortcut dedicated to Shelf & Clipboard dictation |
+| `zenith-voice-hotkey-note` | string | `""` | Optional shortcut dedicated to Notes dictation |
+| `zenith-voice-hotkey-task` | string | `""` | Optional shortcut dedicated to Tasks dictation |
+| `zenith-voice-auto-paste` | boolean string | `"true"` | Legacy alias synced with `zenith-voice-output-mode === "paste"` |
 
 ### Translator (`المترجم`)
 

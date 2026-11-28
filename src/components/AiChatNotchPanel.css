@@ -132,6 +132,12 @@
 	color: var(--zenith-bg-solid, #111113);
 }
 
+.ai-chat-icon-btn.recording {
+	background: rgba(255, 69, 58, 0.24);
+	border-color: rgba(255, 69, 58, 0.5);
+	color: #ff6b63;
+}
+
 .ai-chat-icon-btn:focus-visible {
 	outline: 1.5px solid rgba(255, 255, 255, 0.6);
 	outline-offset: 1px;

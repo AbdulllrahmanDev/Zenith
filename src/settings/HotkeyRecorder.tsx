@@ -31,14 +31,21 @@ const ARABIC_TO_LATIN_KEY: Record<string, string> = {
 	ة: "M"
 };
 
-function formatKeyEvent(e: KeyboardEvent): string | null {
+function formatKeyEvent(e: KeyboardEvent, allowModifierChord = false): string | null {
 	const ignored = new Set(["Control", "Alt", "Shift", "Meta", "OS", "Process", "Dead"]);
-	if (ignored.has(e.key)) return null;
 
 	const mods: string[] = [];
+	if (e.metaKey) mods.push("Win");
 	if (e.ctrlKey) mods.push("Ctrl");
 	if (e.altKey) mods.push("Alt");
 	if (e.shiftKey) mods.push("Shift");
+
+	if (ignored.has(e.key)) {
+		if (allowModifierChord && mods.length >= 2) {
+			return mods.join("+");
+		}
+		return null;
+	}
 
 	let main = "";
 	if (e.code && e.code.startsWith("Key")) {
@@ -67,13 +74,21 @@ function formatKeyEvent(e: KeyboardEvent): string | null {
 interface HotkeyRecorderProps {
 	value: string;
 	recording: boolean;
+	allowModifierChord?: boolean;
 	onStart: () => void;
 	onSave: (combo: string) => void;
 	onCancel: () => void;
 }
 
 /** Captures a global hotkey combination while temporarily pausing backend hotkey dispatch. */
-export function HotkeyRecorder({ value, recording, onStart, onSave, onCancel }: HotkeyRecorderProps) {
+export function HotkeyRecorder({
+	value,
+	recording,
+	allowModifierChord = false,
+	onStart,
+	onSave,
+	onCancel
+}: HotkeyRecorderProps) {
 	const { lang } = useI18n();
 	const pressPrompt = lang === "ar" ? "اضغط الاختصار الجديد" : "Press new shortcut";
 	const cancelLabel = lang === "ar" ? "إلغاء" : "Cancel";
@@ -90,7 +105,7 @@ export function HotkeyRecorder({ value, recording, onStart, onSave, onCancel }: 
 				onCancel();
 				return;
 			}
-			const formatted = formatKeyEvent(e);
+			const formatted = formatKeyEvent(e, allowModifierChord);
 			if (formatted) {
 				onSave(formatted);
 			}
@@ -101,7 +116,7 @@ export function HotkeyRecorder({ value, recording, onStart, onSave, onCancel }: 
 			window.removeEventListener("keydown", onKeyDown, true);
 			invoke("translator_set_hotkeys_paused", { paused: false }).catch(() => {});
 		};
-	}, [recording, onSave, onCancel]);
+	}, [recording, allowModifierChord, onSave, onCancel]);
 
 	const parts = value.split("+").filter(Boolean);
 
