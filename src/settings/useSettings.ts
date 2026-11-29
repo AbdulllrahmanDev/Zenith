@@ -9,7 +9,8 @@ import {
 	settingsStore,
 	subscribeTauriSettingsSync,
 	useSettingBool,
-	useSettingNumber
+	useSettingNumber,
+	useSettingString
 } from "./settingsStore";
 import { getStoredLanguage, getTranslations } from "../i18n";
 import { hexToHsl } from "../theme";
@@ -44,6 +45,18 @@ export function useSettings() {
 	const [autostart, setAutostart] = useState(false);
 	const [weatherEnabled, setWeatherEnabled] = useState(true);
 	const [calendarEnabled, setCalendarEnabled] = useState(true);
+	const clipboardEnabled = useSettingBool("zenith-clipboard-enabled", true);
+	const clipboardMaxItems = useSettingString("zenith-clipboard-max-items", "40");
+	const clipboardSaveImages = useSettingBool("zenith-clipboard-save-images", true);
+	const clipboardIgnorePasswords = useSettingBool("zenith-clipboard-ignore-passwords", true);
+	const clipboardClearOnExit = useSettingBool("zenith-clipboard-clear-on-exit", false);
+	const shareProvider = useSettingString("zenith-share-provider", "tunnel");
+	const shareTempExpiry = useSettingString("zenith-share-temp-expiry", "24h");
+	const shareCustomUrl = useSettingString("zenith-share-custom-url", "");
+	const shareCustomField = useSettingString("zenith-share-custom-field", "file");
+	const shareCustomHeaders = useSettingString("zenith-share-custom-headers", "");
+	const shareCustomJsonPath = useSettingString("zenith-share-custom-json-path", "");
+	const shareAutoCopy = useSettingBool("zenith-share-auto-copy", true);
 	const [prayerEnabled, setPrayerEnabled] = useState(
 		() => localStorage.getItem("zenith-prayer-enabled") !== "false"
 	);
@@ -319,6 +332,17 @@ export function useSettings() {
 		const k = localStorage.getItem("zenith-converter-trigger-key");
 		return k === "alt" || k === "shift" || k === "right-drag" ? k : "ctrl";
 	});
+	const rawConverterFlipKey = useSettingString("zenith-converter-flip-key", "trigger");
+	const converterFlipKey: "trigger" | "tab" | "space" | "ctrl" | "alt" | "shift" | "right-click" | "off" =
+		rawConverterFlipKey === "tab" ||
+		rawConverterFlipKey === "space" ||
+		rawConverterFlipKey === "ctrl" ||
+		rawConverterFlipKey === "alt" ||
+		rawConverterFlipKey === "shift" ||
+		rawConverterFlipKey === "right-click" ||
+		rawConverterFlipKey === "off"
+			? rawConverterFlipKey
+			: "trigger";
 	const [converterBrowserDrag, setConverterBrowserDrag] = useState(
 		() => localStorage.getItem("zenith-converter-browser-drag") !== "false"
 	);
@@ -1404,6 +1428,54 @@ export function useSettings() {
 		saveSetting("zenith-notch-remember-panel", String(next));
 	};
 
+	const toggleClipboardEnabled = () => {
+		saveSetting("zenith-clipboard-enabled", String(!clipboardEnabled));
+	};
+
+	const handleClipboardMaxItemsChange = (val: string) => {
+		saveSetting("zenith-clipboard-max-items", val);
+	};
+
+	const toggleClipboardSaveImages = () => {
+		saveSetting("zenith-clipboard-save-images", String(!clipboardSaveImages));
+	};
+
+	const toggleClipboardIgnorePasswords = () => {
+		saveSetting("zenith-clipboard-ignore-passwords", String(!clipboardIgnorePasswords));
+	};
+
+	const toggleClipboardClearOnExit = () => {
+		saveSetting("zenith-clipboard-clear-on-exit", String(!clipboardClearOnExit));
+	};
+
+	const handleShareProviderChange = (val: string) => {
+		saveSetting("zenith-share-provider", val);
+	};
+
+	const handleShareTempExpiryChange = (val: string) => {
+		saveSetting("zenith-share-temp-expiry", val);
+	};
+
+	const handleShareCustomUrlChange = (val: string) => {
+		saveSettingDebounced("zenith-share-custom-url", val);
+	};
+
+	const handleShareCustomFieldChange = (val: string) => {
+		saveSettingDebounced("zenith-share-custom-field", val);
+	};
+
+	const handleShareCustomHeadersChange = (val: string) => {
+		saveSettingDebounced("zenith-share-custom-headers", val);
+	};
+
+	const handleShareCustomJsonPathChange = (val: string) => {
+		saveSettingDebounced("zenith-share-custom-json-path", val);
+	};
+
+	const toggleShareAutoCopy = () => {
+		saveSetting("zenith-share-auto-copy", String(!shareAutoCopy));
+	};
+
 	const changeNotchDefaultPanel = (panel: "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat") => {
 		setNotchDefaultPanel(panel);
 		saveSetting("zenith-notch-default-panel", panel);
@@ -2100,6 +2172,11 @@ export function useSettings() {
 		setConverterTriggerKey(v);
 		saveSetting("zenith-converter-trigger-key", v);
 	};
+	const handleConverterFlipKeyChange = (
+		v: "trigger" | "tab" | "space" | "ctrl" | "alt" | "shift" | "right-click" | "off"
+	) => {
+		saveSetting("zenith-converter-flip-key", v);
+	};
 	const toggleConverterBrowserDrag = () => {
 		const next = !converterBrowserDrag;
 		setConverterBrowserDrag(next);
@@ -2303,6 +2380,16 @@ export function useSettings() {
 		displays,
 		calendarEnabled,
 		toggleCalendar,
+		clipboardEnabled,
+		toggleClipboardEnabled,
+		clipboardMaxItems,
+		handleClipboardMaxItemsChange,
+		clipboardSaveImages,
+		toggleClipboardSaveImages,
+		clipboardIgnorePasswords,
+		toggleClipboardIgnorePasswords,
+		clipboardClearOnExit,
+		toggleClipboardClearOnExit,
 		prayerEnabled,
 		togglePrayer,
 		prayerCity,
@@ -2474,12 +2561,28 @@ export function useSettings() {
 		handleMouseOpenSoundChange,
 		mouseHoverSound,
 		handleMouseHoverSoundChange,
+		shareProvider,
+		handleShareProviderChange,
+		shareTempExpiry,
+		handleShareTempExpiryChange,
+		shareCustomUrl,
+		handleShareCustomUrlChange,
+		shareCustomField,
+		handleShareCustomFieldChange,
+		shareCustomHeaders,
+		handleShareCustomHeadersChange,
+		shareCustomJsonPath,
+		handleShareCustomJsonPathChange,
+		shareAutoCopy,
+		toggleShareAutoCopy,
 
 		// Converter
 		converterEnabled,
 		toggleConverterEnabled,
 		converterTriggerKey,
 		handleConverterTriggerKeyChange,
+		converterFlipKey,
+		handleConverterFlipKeyChange,
 		converterBrowserDrag,
 		toggleConverterBrowserDrag,
 		converterOutputMode,

@@ -68,6 +68,7 @@ fn session_mutex() -> &'static Mutex<Option<ActiveSession>> {
 }
 
 fn stop_inner() {
+    crate::online_share::stop_tunnel_process();
     let prev = {
         let mut guard = session_mutex().lock().unwrap_or_else(|e| e.into_inner());
         guard.take()
@@ -413,8 +414,11 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     --border: rgba(15, 23, 42, 0.09);
     --text: #0f172a;
     --muted: #64748b;
-    --accent: #2563eb;
-    --accent-hover: #1d4ed8;
+    --accent: #0f172a;
+    --accent-hover: #1e293b;
+    --accent-fg: #ffffff;
+    --drop-border: rgba(15, 23, 42, 0.28);
+    --drop-hover-bg: rgba(15, 23, 42, 0.05);
     --ok: #16a34a;
     --err: #dc2626;
     --icon-bg: rgba(15, 23, 42, 0.055);
@@ -434,8 +438,11 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     --border: rgba(255, 255, 255, 0.14);
     --text: #ffffff;
     --muted: #cbd5e1;
-    --accent: #3b82f6;
-    --accent-hover: #2563eb;
+    --accent: #ffffff;
+    --accent-hover: #e2e8f0;
+    --accent-fg: #090b10;
+    --drop-border: rgba(255, 255, 255, 0.28);
+    --drop-hover-bg: rgba(255, 255, 255, 0.07);
     --ok: #22c55e;
     --err: #f87171;
     --icon-bg: rgba(255, 255, 255, 0.09);
@@ -448,7 +455,7 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     --subtle-btn-hover: rgba(255, 255, 255, 0.2);
   }}
   * {{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }}
-  ::selection {{ background: rgba(59, 130, 246, 0.35); color: #fff; }}
+  ::selection {{ background: var(--accent); color: var(--accent-fg); }}
   body {{
     margin: 0;
     min-height: 100dvh;
@@ -521,7 +528,7 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     border-radius: 999px;
     border: none;
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
     text-decoration: none;
     font-size: 0.78rem;
     font-weight: 600;
@@ -534,7 +541,7 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     color: var(--text);
   }}
   .dl-all-btn:hover {{ background: var(--accent-hover); }}
-  .dl-zip-btn:hover {{ background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }}
+  .dl-zip-btn:hover {{ background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-fg); }}
   .dl-all-btn:active {{ transform: scale(0.97); }}
   .dl-all-btn:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
   .sec-title {{
@@ -598,7 +605,7 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     border-radius: 10px;
     border: none;
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-fg);
     text-decoration: none;
     font-size: 0.82rem;
     font-weight: 600;
@@ -636,7 +643,7 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
     width: 100%;
     padding: 22px 16px;
     border-radius: 16px;
-    border: 1.5px dashed rgba(96, 165, 250, 0.45);
+    border: 1.5px dashed var(--drop-border);
     background: var(--surface);
     color: var(--text);
     cursor: pointer;
@@ -645,9 +652,9 @@ fn render_mobile_page(token: &str, entries: &[SharedEntry], lang: &str) -> Strin
   }}
   .dropzone:hover, .dropzone.is-drag {{
     border-color: var(--accent);
-    background: rgba(59, 130, 246, 0.09);
+    background: var(--drop-hover-bg);
   }}
-  .drop-icon {{ color: #60a5fa; margin-bottom: 2px; }}
+  .drop-icon {{ color: var(--accent); margin-bottom: 2px; }}
   .drop-title {{ font-size: 0.92rem; font-weight: 600; }}
   .drop-hint {{ font-size: 0.76rem; color: var(--muted); }}
   input[type=file] {{ position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }}
@@ -1238,9 +1245,35 @@ pub fn lan_drop_start(
     items: Vec<LanDropFileInput>,
     lang: Option<String>,
 ) -> Result<LanDropSessionInfo, String> {
+    start_session(app, items, lang, false)
+}
+
+pub(crate) fn start_for_tunnel(
+    app: AppHandle,
+    items: Vec<LanDropFileInput>,
+    lang: Option<String>,
+) -> Result<LanDropSessionInfo, String> {
+    start_session(app, items, lang, true)
+}
+
+fn start_session(
+    app: AppHandle,
+    items: Vec<LanDropFileInput>,
+    lang: Option<String>,
+    allow_localhost_fallback: bool,
+) -> Result<LanDropSessionInfo, String> {
     stop_inner();
 
-    let ip = detect_lan_ipv4()?;
+    let ip = match detect_lan_ipv4() {
+        Ok(addr) => addr,
+        Err(err) => {
+            if allow_localhost_fallback {
+                Ipv4Addr::LOCALHOST
+            } else {
+                return Err(err);
+            }
+        }
+    };
     let listener = TcpListener::bind("0.0.0.0:0")
         .map_err(|e| format!("Failed to bind LAN Drop server: {e}"))?;
     listener

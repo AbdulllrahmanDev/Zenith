@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { AnimatePresence, motion } from "framer-motion";
+import { subscribeTauriSettingsSync, useSettingString } from "../settings/settingsStore";
 import {
 	AlertCircle,
 	Archive,
@@ -754,6 +755,38 @@ export function ConverterDonut({
 
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
+
+	const flipKeySetting = useSettingString("zenith-converter-flip-key", "trigger");
+	const triggerKeySetting = useSettingString("zenith-converter-trigger-key", "ctrl");
+
+	useEffect(() => subscribeTauriSettingsSync(), []);
+
+	const flipKeyLabel = useMemo(() => {
+		const effective =
+			flipKeySetting === "trigger"
+				? triggerKeySetting === "right-drag"
+					? "tab"
+					: triggerKeySetting
+				: flipKeySetting;
+		switch (effective) {
+			case "tab":
+				return "Tab";
+			case "space":
+				return "Space";
+			case "ctrl":
+				return "Ctrl";
+			case "alt":
+				return "Alt";
+			case "shift":
+				return "Shift";
+			case "right-click":
+				return c.donut.flipRightClickShort;
+			case "off":
+				return null;
+			default:
+				return "Ctrl";
+		}
+	}, [c.donut.flipRightClickShort, flipKeySetting, triggerKeySetting]);
 	const browserDragEnabledRef = useRef(browserDragEnabled);
 	browserDragEnabledRef.current = browserDragEnabled;
 	const suppressedRef = useRef(suppressed);
@@ -1966,6 +1999,15 @@ export function ConverterDonut({
 			}
 		);
 
+		const unFlip = listen("converter-flip", () => {
+			if (!stateRef.current.wheelSession) return;
+			if (stateRef.current.wheelSession.sides.secondary.length === 0) return;
+			const now = performance.now();
+			if (now - lastWheelFlipRef.current < WHEEL_FLIP_DEBOUNCE_MS) return;
+			lastWheelFlipRef.current = now;
+			flipSide();
+		});
+
 		return () => {
 			if (checkingTimerRef.current !== null) {
 				window.clearTimeout(checkingTimerRef.current);
@@ -1979,8 +2021,9 @@ export function ConverterDonut({
 			unProgress.then((fn) => fn());
 			unCoreProgress.then((fn) => fn());
 			unEngineProgress.then((fn) => fn());
+			unFlip.then((fn) => fn());
 		};
-	}, [aimAtPoint, clearCheckingState, clearWheelNotice, commitSlice, dismissWheelOrInstall, refreshThemeSnap, releaseOverlayLock]);
+	}, [aimAtPoint, clearCheckingState, clearWheelNotice, commitSlice, dismissWheelOrInstall, flipSide, refreshThemeSnap, releaseOverlayLock]);
 
 	// Pointer, Wheel, and Keyboard handlers while Donut, Preflight Check, or Install Prompt is open.
 	useEffect(() => {
@@ -2454,7 +2497,9 @@ export function ConverterDonut({
 									>
 										<ArrowLeftRight size={11} />
 										<span>{c.donut.sideIndicator(currentSideNum, totalSides)}</span>
-										<span className="zn-conv-flip-kbd">{c.donut.flipHint}</span>
+										<span className="zn-conv-flip-kbd">
+											{flipKeyLabel ? `${c.donut.flipHint} · ${flipKeyLabel}` : c.donut.flipHint}
+										</span>
 									</button>
 								)}
 

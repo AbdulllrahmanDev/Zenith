@@ -68,12 +68,29 @@ Edit `settings.json` with any text editor while Zenith is running. Changes are a
 | Key                         | Type                              | Default  | Description                                                                                              |
 | --------------------------- | --------------------------------- | -------- | -------------------------------------------------------------------------------------------------------- |
 | `zenith-calendar-enabled`    | `"true"` / `"false"`              | `"true"` | Enable calendar/timer mode in the notch.                                                                 |
+| `zenith-clipboard-enabled`   | `"true"` / `"false"`              | `"true"` | Enable Smart Clipboard History monitoring and the Clipboard notch panel.                                 |
+| `zenith-clipboard-max-items` | `"20"` / `"40"` / `"80"` / `"100"` | `"40"`  | Maximum number of unpinned items retained in Smart Clipboard History (clamped `10`–`200`).               |
+| `zenith-clipboard-save-images` | `"true"` / `"false"`            | `"true"` | Capture copied images and screenshots in Smart Clipboard History.                                        |
+| `zenith-clipboard-ignore-passwords` | `"true"` / `"false"`       | `"true"` | Automatically ignore password manager entries, tokens, and secret-like strings.                          |
+| `zenith-clipboard-clear-on-exit` | `"true"` / `"false"`          | `"false"` | Clear unpinned clipboard history items when exiting or restarting Zenith (pinned items are preserved).   |
 | `zenith-music-mode-enabled`  | `"true"` / `"false"`              | `"true"` | Enable interactive music media widget.                                                                   |
 | `zenith-music-compact-notch` | `"true"` / `"false"`              | `"true"` | Show compact music display (visualizer + artwork) in collapsed notch.                                    |
 | `zenith-notch-remember-panel` | `"true"` / `"false"` | `"true"` | Click opens the last-used panel when on; when off, click opens `zenith-notch-default-panel`. |
 | `zenith-notch-default-panel` | `"calendar"` / `"command-center"` / `"prayer"` / `"tasks"` / `"ai-chat"` | `"calendar"` | Fixed panel opened on click when panel memory is off. If the chosen panel is disabled, Command Center opens instead. |
 | `zenith-notch-last-panel`    | `"calendar"` / `"command-center"` / `"prayer"` / `"tasks"` / `"ai-chat"` | (unset)  | Last panel the notch was left on, saved by Zenith while panel memory is on. |
 | `zenith-notch-click-to-open` | `"true"` / `"false"` | (legacy) | Old setting read only when `zenith-notch-remember-panel` is absent; `"false"` now selects fixed-panel behavior. |
+
+### Online Sharing
+
+| Key                             | Type                                  | Default     | Description                                                                                      |
+| ------------------------------- | ------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------ |
+| `zenith-share-provider`         | `"tunnel"` / `"temp"` / `"custom"`    | `"tunnel"`  | Online share backend: Cloudflare Quick Tunnel (`tunnel`), temporary upload (`temp`), or `custom`. |
+| `zenith-share-auto-copy`        | `"true"` / `"false"`                  | `"true"`    | Automatically copy the generated online share URL to the clipboard.                              |
+| `zenith-share-temp-expiry`      | `"1h"` / `"12h"` / `"24h"` / `"72h"`  | `"24h"`     | Expiration duration for temporary uploads (`temp` provider).                                     |
+| `zenith-share-custom-url`       | string                                | `""`        | Target HTTP/HTTPS multipart upload endpoint when `zenith-share-provider` is `"custom"`.          |
+| `zenith-share-custom-field`     | string                                | `"file"`    | Multipart form field name used for the uploaded file/text in `"custom"` mode.                    |
+| `zenith-share-custom-json-path` | string                                | `""`        | Dot-separated JSON path (e.g. `data.url`) to extract the share URL from a custom JSON response.  |
+| `zenith-share-custom-headers`   | string                                | `""`        | Optional HTTP headers (`Key: Value` per line or JSON object) sent with `"custom"` uploads.       |
 
 ### Prayer Times
 
@@ -158,6 +175,7 @@ Edit `settings.json` with any text editor while Zenith is running. Changes are a
 | ---------------------------------- | ------------------------------------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | `zenith-converter-enabled`         | `"true"` / `"false"`                       | `"true"`           | Enable or disable the drag-and-drop File Converter trigger.                                                                   |
 | `zenith-converter-trigger-key`     | `"ctrl"` / `"alt"` / `"shift"` / `"right-drag"` | `"ctrl"`      | Modifier key or drag gesture held while dragging files to open the converter donut.                                           |
+| `zenith-converter-flip-key`        | `"trigger"` / `"tab"` / `"space"` / `"ctrl"` / `"alt"` / `"shift"` / `"right-click"` / `"off"` | `"trigger"` | Alternative key or click to flip between converter donut format pages in addition to the mouse wheel. |
 | `zenith-converter-browser-drag`    | `"true"` / `"false"`                       | `"true"`           | Allow dragging images or file links directly out of web browsers (Chrome, Edge, Firefox) into the converter donut.            |
 | `zenith-converter-output-mode`     | `"next-to-source"` / `"folder"`            | `"next-to-source"` | Default destination for converted files: **next-to-source** = save alongside input file; **folder** = save to custom folder.  |
 | `zenith-converter-output-folder`   | string                                     | `""`               | Custom output directory path used when `zenith-converter-output-mode` is `"folder"`.                                          |

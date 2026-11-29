@@ -1532,8 +1532,10 @@ img {
 .shelf-header-bar {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
-	margin-bottom: 6px;
+	justify-content: center;
+	gap: 8px;
+	width: 100%;
+	margin-bottom: 8px;
 	flex-shrink: 0;
 }
 
@@ -1567,22 +1569,64 @@ img {
 .shelf-landrop-trigger {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
-	padding: 5px 10px;
+	gap: 6px;
+	height: 28px;
+	padding: 0 12px;
 	border-radius: 999px;
-	border: 1px solid rgba(255, 255, 255, 0.14);
-	background: rgba(255, 255, 255, 0.08);
-	color: #e2e8f0;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	background: rgba(255, 255, 255, 0.065);
+	color: rgba(241, 245, 249, 0.92);
 	font-size: 11px;
 	font-weight: 600;
+	white-space: nowrap;
 	cursor: pointer;
-	transition: background 0.15s ease, border-color 0.15s ease;
+	transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
 
-.shelf-landrop-trigger:hover {
-	background: rgba(59, 130, 246, 0.22);
-	border-color: rgba(96, 165, 250, 0.45);
+.shelf-landrop-trigger:hover:not(:disabled) {
+	background: rgba(255, 255, 255, 0.13);
+	border-color: rgba(255, 255, 255, 0.24);
 	color: #fff;
+}
+
+.shelf-landrop-trigger:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.shelf-landrop-trigger:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.shelf-landrop-trigger.is-pill-expand {
+	min-width: 28px;
+	height: 28px;
+	padding: 0 8px;
+	gap: 0;
+	overflow: hidden;
+	transition: padding 220ms cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.shelf-trigger-label {
+	display: inline-block;
+	max-width: 0;
+	opacity: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	margin-inline-start: 0;
+	transition: max-width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-inline-start 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shelf-landrop-trigger.is-pill-expand:hover:not(:disabled),
+.shelf-landrop-trigger.is-pill-expand.is-expanded {
+	padding: 0 11px;
+}
+
+.shelf-landrop-trigger.is-pill-expand:hover:not(:disabled) .shelf-trigger-label,
+.shelf-landrop-trigger.is-pill-expand.is-expanded .shelf-trigger-label {
+	max-width: 140px;
+	opacity: 1;
+	margin-inline-start: 6px;
 }
 
 .shelf-landrop-trigger.is-floating {
@@ -1598,9 +1642,10 @@ img {
 	min-height: 0;
 	display: flex;
 	align-items: center;
-	gap: 18px;
+	gap: 16px;
 	width: 100%;
-	padding: 12px 14px;
+	padding: 14px 16px;
+	overflow: hidden;
 	border-radius: 16px;
 	background: rgba(255, 255, 255, 0.045);
 	border: 1px solid rgba(255, 255, 255, 0.09);
@@ -1608,26 +1653,27 @@ img {
 
 .shelf-landrop-qr-wrap {
 	flex-shrink: 0;
-	padding: 4px;
+	padding: 6px;
 	border-radius: 14px;
 	background: #ffffff;
-	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 .shelf-landrop-qr {
 	display: block;
-	width: 144px;
-	height: 144px;
+	width: 128px;
+	height: 128px;
 }
 
 .shelf-landrop-info {
 	flex: 1;
 	min-width: 0;
-	height: 144px;
+	min-height: 128px;
+	height: auto;
 	display: flex;
 	flex-direction: column;
 	justify-content: space-between;
-	gap: 8px;
+	gap: 9px;
 }
 
 .shelf-landrop-head {
@@ -1644,6 +1690,7 @@ img {
 	font-size: 14px;
 	font-weight: 700;
 	color: #fff;
+	white-space: nowrap;
 }
 
 .shelf-landrop-dot {
@@ -1654,27 +1701,32 @@ img {
 }
 
 .shelf-landrop-ttl {
-	font-size: 11px;
+	flex-shrink: 0;
+	font-size: 10.5px;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 	color: #ffffff;
 	background: #2563eb;
-	padding: 3px 10px;
+	padding: 3px 9px;
 	border-radius: 999px;
 }
 
 .shelf-landrop-sub {
-	font-size: 12px;
-	color: #cbd5e1;
+	font-size: 11.5px;
+	line-height: 1.35;
+	color: rgba(226, 232, 240, 0.8);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .shelf-landrop-url {
 	display: block;
 	width: 100%;
-	text-align: center;
-	padding: 5px 9px;
+	text-align: start;
+	padding: 6px 10px;
 	border-radius: 8px;
-	border: 1px solid rgba(255, 255, 255, 0.08);
+	border: 1px solid rgba(255, 255, 255, 0.11);
 	background: rgba(255, 255, 255, 0.06);
 	font-size: 11px;
 	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1700,22 +1752,21 @@ img {
 .shelf-landrop-btn {
 	position: relative;
 	flex: 1;
+	height: 32px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	padding: 7px 10px;
+	padding: 0 12px;
+	overflow: hidden;
 	border-radius: 10px;
 	border: none;
 	background: transparent;
 	color: #f1f5f9;
 	font-size: 11.5px;
 	font-weight: 600;
+	white-space: nowrap;
 	cursor: pointer;
-	transition: background 150ms ease, color 150ms ease;
-}
-
-.shelf-landrop-btn-label {
-	transition: opacity 150ms ease, transform 150ms ease;
+	transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
 .shelf-landrop-btn-icon {
@@ -1724,20 +1775,28 @@ img {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	opacity: 0;
-	transform: scale(0.75);
+	opacity: 1;
 	pointer-events: none;
-	transition: opacity 150ms ease, transform 150ms ease;
+	transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.shelf-landrop-btn:hover .shelf-landrop-btn-label {
+.shelf-landrop-btn-label {
+	position: absolute;
+	inset: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	opacity: 0;
-	transform: scale(0.9);
+	pointer-events: none;
+	transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .shelf-landrop-btn:hover .shelf-landrop-btn-icon {
+	opacity: 0;
+}
+
+.shelf-landrop-btn:hover .shelf-landrop-btn-label {
 	opacity: 1;
-	transform: scale(1);
 }
 
 .shelf-landrop-btn.is-primary {
@@ -1750,14 +1809,15 @@ img {
 }
 
 .shelf-landrop-btn.is-stop {
-	background: transparent;
-	border: none;
-	color: rgba(255, 255, 255, 0.78);
+	background: rgba(255, 255, 255, 0.07);
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	color: rgba(255, 255, 255, 0.85);
 }
 
 .shelf-landrop-btn.is-stop:hover {
-	background: transparent;
-	color: #ef4444;
+	background: rgba(239, 68, 68, 0.18);
+	border-color: rgba(239, 68, 68, 0.35);
+	color: #fca5a5;
 }
 
 .shelf-items-grid {

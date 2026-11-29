@@ -3,12 +3,14 @@
 mod ai_chat;
 mod battery;
 mod bluetooth;
+mod clipboard;
 mod commands;
 mod converter;
 mod diagnostics;
 mod dock_extras;
 mod lan_drop;
 mod notifications;
+mod online_share;
 mod services;
 mod shelf;
 mod shelf_preview;
@@ -43,6 +45,7 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         crate::translator::shutdown();
         crate::voice::shutdown();
         crate::lan_drop::shutdown();
+        crate::online_share::shutdown();
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
@@ -375,7 +378,16 @@ fn main() {
             notifications::clear_all_windows_notifications,
             notifications::activate_windows_notification,
             notifications::set_windows_notifications_mode,
-            notifications::trigger_test_windows_notification
+            notifications::trigger_test_windows_notification,
+            clipboard::clipboard_get_history,
+            clipboard::clipboard_toggle_pin,
+            clipboard::clipboard_delete_item,
+            clipboard::clipboard_clear_history,
+            clipboard::clipboard_paste_item,
+            clipboard::clipboard_translate_item,
+            online_share::online_share_items,
+            online_share::online_share_stop_tunnel,
+            online_share::online_share_check_cloudflared
         ])
         .setup(move |app| {
             crate::converter::set_main_thread_id(std::thread::current().id());
@@ -386,6 +398,7 @@ fn main() {
             crate::utils::init_settings_cache(app.handle());
             crate::commands::sync_autostart_on_startup(app.handle());
             crate::notifications::setup_notifications(app.handle().clone());
+            crate::clipboard::setup_clipboard_monitor(app.handle().clone());
             crate::converter::sync_trigger_config_from_settings(app.handle());
             crate::converter::sync_explorer_menu_from_settings(app.handle());
             crate::converter::start_enabled_watches(app.handle());
@@ -435,6 +448,8 @@ fn main() {
                                 crate::translator::shutdown();
                                 crate::voice::shutdown();
                                 crate::lan_drop::shutdown();
+                                crate::online_share::shutdown();
+                                crate::clipboard::shutdown(&ah);
                                 crate::commands::release_appbars(&ah);
                                 set_taskbar_visibility(true, true);
                                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
@@ -453,6 +468,8 @@ fn main() {
                                 crate::translator::shutdown();
                                 crate::voice::shutdown();
                                 crate::lan_drop::shutdown();
+                                crate::online_share::shutdown();
+                                crate::clipboard::shutdown(&ah);
                                 crate::commands::release_appbars(&ah);
                                 if let Some(w) = ah.get_webview_window("settings") {
                                     let _ = w.destroy();

@@ -197,6 +197,16 @@ unsafe extern "system" fn keyboard_hook_proc(
                     crate::converter::request_close_converter_overlay_once(app);
                 }
             }
+            if crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed) {
+                if let Some(app) = KEYBOARD_HOOK_APP_HANDLE
+                    .get()
+                    .or_else(|| MOUSE_HOOK_APP_HANDLE.get())
+                {
+                    if crate::converter::handle_converter_flip_key(vk_code.0, is_down, is_up, app) {
+                        return windows::Win32::Foundation::LRESULT(1);
+                    }
+                }
+            }
             if vk_code == VK_LWIN || vk_code == VK_RWIN {
                 if is_down {
                     WIN_KEY_DOWN.store(true, Ordering::Relaxed);
@@ -4129,6 +4139,50 @@ unsafe extern "system" fn mouse_hook_proc(
                         let _ = app_clone.emit("mouse-trigger-recorded", recorded);
                     });
                 }
+                return windows::Win32::Foundation::LRESULT(1);
+            }
+        }
+    }
+
+    // 1b. Converter Donut wheel & optional right-click flip while overlay is open
+    // (intercepted at hook level so OLE DoDragDrop never swallows WM_MOUSEWHEEL).
+    if !SHUTTING_DOWN.load(Ordering::Relaxed)
+        && crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed)
+    {
+        const WM_MOUSEWHEEL_MSG: u32 = 0x020A;
+        const WM_RBUTTONDOWN_MSG: u32 = 0x0204;
+        const WM_RBUTTONUP_MSG: u32 = 0x0205;
+
+        if message == WM_MOUSEWHEEL_MSG {
+            let delta = ((data.mouseData >> 16) & 0xFFFF) as i16;
+            if delta != 0 {
+                if let Some(app) = MOUSE_HOOK_APP_HANDLE
+                    .get()
+                    .or_else(|| WINDOW_CHANGE_APP_HANDLE.get())
+                {
+                    crate::converter::emit_converter_flip_throttled(app);
+                }
+                return windows::Win32::Foundation::LRESULT(1);
+            }
+        }
+
+        let cfg = crate::converter::get_converter_drag_config();
+        if cfg.flip_key == crate::converter::ConverterFlipKey::RightClick
+            && cfg.trigger_key != crate::converter::ConverterTriggerKey::RightDrag
+        {
+            if message == WM_RBUTTONDOWN_MSG {
+                crate::converter::CONVERTER_FLIP_RIGHT_SWALLOWED.store(true, Ordering::Release);
+                if let Some(app) = MOUSE_HOOK_APP_HANDLE
+                    .get()
+                    .or_else(|| WINDOW_CHANGE_APP_HANDLE.get())
+                {
+                    crate::converter::emit_converter_flip_throttled(app);
+                }
+                return windows::Win32::Foundation::LRESULT(1);
+            }
+            if message == WM_RBUTTONUP_MSG
+                && crate::converter::CONVERTER_FLIP_RIGHT_SWALLOWED.swap(false, Ordering::AcqRel)
+            {
                 return windows::Win32::Foundation::LRESULT(1);
             }
         }

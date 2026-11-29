@@ -578,6 +578,57 @@ pub fn trigger_any_to_ar(app: AppHandle) {
     });
 }
 
+pub fn translate_text_direct(app: AppHandle, text: String) {
+    if text.trim().is_empty() {
+        return;
+    }
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let _reset = BusyGuard;
+        let cfg = TranslatorConfig::from_app(&app);
+        let cursor = get_cursor_pos();
+
+        show_spinner_near_cursor(&app, "جاري التحليل");
+        let res = translate_quick(&app, &cfg, &text).await;
+        hide_spinner(&app);
+
+        let title = quick_mode_title(&cfg.output_mode).to_string();
+
+        match res {
+            Ok(out) => show_card(
+                &app,
+                &cfg,
+                cursor,
+                CardPayload {
+                    title,
+                    mode: cfg.output_mode.clone(),
+                    source: text,
+                    text: out,
+                    error: false,
+                    font_size: cfg.font_size,
+                    timeout_sec: cfg.card_timeout_sec,
+                },
+            ),
+            Err(err) => show_card(
+                &app,
+                &cfg,
+                cursor,
+                CardPayload {
+                    title: "تعذر التنفيذ".to_string(),
+                    mode: cfg.output_mode.clone(),
+                    source: text,
+                    text: err,
+                    error: true,
+                    font_size: cfg.font_size,
+                    timeout_sec: cfg.card_timeout_sec,
+                },
+            ),
+        }
+    });
+}
+
 pub fn trigger_screen_overlay(app: AppHandle, mode_override: Option<String>) {
     if mode_override.as_deref() == Some("region") {
         start_region_selection(app);

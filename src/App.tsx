@@ -46,6 +46,7 @@ import { BluetoothPanel } from "./components/BluetoothPanel";
 import { PrayerTimesPanel } from "./components/PrayerTimesPanel";
 import { TasksNotchPanel } from "./components/TasksNotchPanel";
 import { AiChatNotchPanel } from "./components/AiChatNotchPanel";
+import { ClipboardNotchPanel } from "./components/ClipboardNotchPanel";
 import { VoiceNotchBar } from "./components/VoiceNotchBar";
 import { AthanNotchBanner } from "./components/AthanNotchBanner";
 import type { TasksNotchConfig, TasksSubTab } from "./types/tasks";
@@ -65,6 +66,8 @@ import {
 	Type,
 	X,
 	QrCode,
+	Wifi,
+	Globe,
 	Check,
 	CheckCircle2,
 	AlertCircle,
@@ -86,8 +89,15 @@ import {
  *   Dragging files onto the notch also opens the shelf. Wheel/swipe switches
  *   between tool panels, including when a live activity occupies the pill.
  */
-type NotchPanel = "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat";
-const NOTCH_PANELS: readonly NotchPanel[] = ["calendar", "command-center", "prayer", "tasks", "ai-chat"];
+type NotchPanel = "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat" | "clipboard";
+const NOTCH_PANELS: readonly NotchPanel[] = [
+	"calendar",
+	"command-center",
+	"prayer",
+	"tasks",
+	"ai-chat",
+	"clipboard"
+];
 const asNotchPanel = (value: unknown): NotchPanel | null =>
 	NOTCH_PANELS.includes(value as NotchPanel) ? (value as NotchPanel) : null;
 
@@ -467,6 +477,7 @@ type NotchPanelMode =
 	| "prayer"
 	| "tasks"
 	| "ai-chat"
+	| "clipboard"
 	| "translator"
 	| "converter"
 	| "voice"
@@ -1155,6 +1166,11 @@ function App() {
 	aiChatEnabledRef.current = aiChatConfig.enabled;
 	const [pendingAiDropPaths, setPendingAiDropPaths] = useState<string[]>([]);
 	const consumePendingAiDrop = useCallback(() => setPendingAiDropPaths([]), []);
+	const [pendingAiText, setPendingAiText] = useState<string | null>(null);
+	const consumePendingAiText = useCallback(() => setPendingAiText(null), []);
+	const [settingsClipboardEnabled, setSettingsClipboardEnabled] = useState(
+		() => localStorage.getItem("zenith-clipboard-enabled") !== "false"
+	);
 
 	const [notificationsEnabled, setNotificationsEnabled] = useState(
 		() => localStorage.getItem("zenith-notifications-enabled") !== "false"
@@ -1314,6 +1330,7 @@ function App() {
 				);
 				setDefaultPanel(asNotchPanel(getVal("zenith-notch-default-panel")) ?? "calendar");
 				setShelfPersist(getVal("zenith-shelf-persist", "false") === "true");
+				setSettingsClipboardEnabled(getVal("zenith-clipboard-enabled", "true") !== "false");
 				setSettingsMusicCompactNotch(getVal("zenith-music-compact-notch", "true") !== "false");
 				setLastPanel(asNotchPanel(getVal("zenith-notch-last-panel")));
 				setAiChatConfig({
@@ -1577,6 +1594,8 @@ function App() {
 				setTasksConfig((prev) => ({ ...prev, syncIntervalSec: Number(v) || 120 })),
 			"zenith-ai-chat-enabled": (v) =>
 				setAiChatConfig((prev) => ({ ...prev, enabled: v !== false && v !== "false" })),
+			"zenith-clipboard-enabled": (v) =>
+				setSettingsClipboardEnabled(v !== false && v !== "false"),
 			"zenith-ai-chat-provider": (v) =>
 				setAiChatConfig((prev) => ({
 					...prev,
@@ -1846,6 +1865,87 @@ function App() {
 	const [lanDropError, setLanDropError] = useState<string | null>(null);
 	const [lanDropCopied, setLanDropCopied] = useState(false);
 	const [lanDropLoading, setLanDropLoading] = useState(false);
+
+	type OnlineShareResult = {
+		url: string;
+		provider: string;
+		is_live_tunnel: boolean;
+		local_url: string | null;
+		expires_label: string;
+	};
+	const [onlineShareResult, setOnlineShareResult] = useState<OnlineShareResult | null>(null);
+	const [onlineShareLoading, setOnlineShareLoading] = useState(false);
+	const [onlineShareStatus, setOnlineShareStatus] = useState<string | null>(null);
+	const [onlineShareError, setOnlineShareError] = useState<string | null>(null);
+	const [onlineShareCopied, setOnlineShareCopied] = useState(false);
+
+	const onlineShareSvg = useMemo(
+		() => (onlineShareResult ? qrToSvgPaths(onlineShareResult.url, 4) : null),
+		[onlineShareResult]
+	);
+
+	const stopOnlineShare = useCallback(async () => {
+		const wasTunnel = onlineShareResult?.is_live_tunnel;
+		setOnlineShareResult(null);
+		setOnlineShareStatus(null);
+		setOnlineShareError(null);
+		setOnlineShareCopied(false);
+		if (wasTunnel) {
+			await invoke("online_share_stop_tunnel").catch(() => {});
+		}
+	}, [onlineShareResult]);
+
+	const startOnlineShare = useCallback(async () => {
+		if (onlineShareLoading || shelfItemsRef.current.length === 0) return;
+		setOnlineShareLoading(true);
+		setOnlineShareError(null);
+		setOnlineShareStatus(t.notchUi.shelfOnlineSharePreparing);
+		try {
+			const payload = shelfItemsRef.current.map((item) => ({
+				path: item.type === "file" ? (item.path ?? null) : null,
+				name: item.name,
+				text: item.type === "text" ? (item.text ?? "") : null
+			}));
+			const res = await invoke<OnlineShareResult>("online_share_items", {
+				input: {
+					items: payload,
+					lang
+				}
+			});
+			setOnlineShareResult(res);
+			setOnlineShareStatus(null);
+			const autoCopy = localStorage.getItem("zenith-share-auto-copy") !== "false";
+			if (autoCopy) {
+				void writeText(res.url);
+				setOnlineShareCopied(true);
+				window.setTimeout(() => setOnlineShareCopied(false), 1800);
+			}
+		} catch (e) {
+			const msg = typeof e === "string" ? e : t.notchUi.shelfOnlineShareError;
+			setOnlineShareError(msg);
+			setOnlineShareStatus(null);
+		} finally {
+			setOnlineShareLoading(false);
+		}
+	}, [onlineShareLoading, lang, t.notchUi.shelfOnlineSharePreparing, t.notchUi.shelfOnlineShareError]);
+
+	useEffect(() => {
+		if (windowLabel !== "main") return;
+		const unsub = listen<{ stage: string; message: string }>("online-share-status", (e) => {
+			if (e.payload?.stage === "ready") {
+				setOnlineShareStatus(null);
+			} else if (e.payload?.stage === "downloading_tool") {
+				setOnlineShareStatus(t.notchUi.shelfOnlineShareDownloadingTool);
+			} else if (e.payload?.stage === "starting_tunnel") {
+				setOnlineShareStatus(t.notchUi.shelfOnlineShareStartingTunnel);
+			} else if (e.payload?.stage === "uploading") {
+				setOnlineShareStatus(t.notchUi.shelfOnlineShareUploading);
+			}
+		});
+		return () => {
+			void unsub.then((f) => f());
+		};
+	}, [windowLabel, t.notchUi]);
 
 	const lanDropSvg = useMemo(
 		() => (lanDropSession ? qrToSvgPaths(lanDropSession.url, 4) : null),
@@ -2547,6 +2647,8 @@ function App() {
 			target.closest(".ai-chat-history-list") ||
 			target.closest(".ai-chat-staged-row") ||
 			target.closest(".ai-chat-input") ||
+			target.closest(".clipboard-list") ||
+			target.closest(".clipboard-search-input") ||
 			target.closest(".translator-notch-content") ||
 			target.closest(".converter-notch-content") ||
 			target.closest(".notification-notch-body") ||
@@ -2570,6 +2672,7 @@ function App() {
 		if (panel === "prayer") return settingsPrayerEnabled;
 		if (panel === "tasks") return tasksConfig.enabled;
 		if (panel === "ai-chat") return aiChatConfig.enabled;
+		if (panel === "clipboard") return settingsClipboardEnabled;
 		return true;
 	}
 
@@ -2796,7 +2899,7 @@ function App() {
 	const collapsedMode = musicActivity && !timerActive ? "music" : "status";
 	const showMusicBubble = musicActivity && timerActive && !isOpen && isVisible && !isHidden && !showAthanBanner && !showNotificationBanner;
 	const showShelfBubble =
-		(shelfItems.length > 0 || Boolean(lanDropSession)) &&
+		(shelfItems.length > 0 || Boolean(lanDropSession) || Boolean(onlineShareResult)) &&
 		!isOpen &&
 		isVisible &&
 		!isHidden &&
@@ -3670,7 +3773,8 @@ function App() {
 		if (notchPanelMode === "prayer" && isOpen) return 480;
 		if (notchPanelMode === "tasks" && isOpen) return 480;
 		if (notchPanelMode === "ai-chat" && isOpen) return 480;
-		if (notchPanelMode === "shelf") return lanDropSession ? 460 : 380;
+		if (notchPanelMode === "clipboard" && isOpen) return 480;
+		if (notchPanelMode === "shelf") return lanDropSession || onlineShareResult ? 480 : 380;
 		if (notchPanelMode === "command-center" && isOpen) return 350;
 		if (notchPanelMode === "notifications") return 370;
 		if (notchPanelMode === "wifi" || notchPanelMode === "bluetooth") return 350;
@@ -3727,11 +3831,12 @@ function App() {
 		if (notchPanelMode === "prayer") return isOpen ? 273 : 36;
 		if (notchPanelMode === "tasks") return isOpen ? 284 : 36;
 		if (notchPanelMode === "ai-chat") return isOpen ? 310 : 36;
+		if (notchPanelMode === "clipboard") return isOpen ? 300 : 36;
 		// Shelf expands on mode alone (no hover needed: there is no cursor
 		// hover during an OS drag) and is sized to exactly one row of tiles,
 		// plus room for the scrollbar once the tiles overflow it.
 		if (notchPanelMode === "shelf") {
-			if (lanDropSession) return 244;
+			if (lanDropSession || onlineShareResult) return 236;
 			if (shelfItems.length === 0) return 148;
 			return shelfOverflowing ? 214 : 200;
 		}
@@ -3788,6 +3893,7 @@ function App() {
 		notchPanelMode === "prayer" ||
 		notchPanelMode === "tasks" ||
 		notchPanelMode === "ai-chat" ||
+		notchPanelMode === "clipboard" ||
 		notchPanelMode === "translator" ||
 		(showAthanBanner && isOpen)
 			? 26
@@ -3885,7 +3991,9 @@ function App() {
 					openNotch("shelf");
 				}}
 			>
-				{lanDropSession && <span className="shelf-bubble-live-dot" aria-hidden="true" />}
+				{(lanDropSession || onlineShareResult?.is_live_tunnel) && (
+					<span className="shelf-bubble-live-dot" aria-hidden="true" />
+				)}
 				{shelfItems.length > 0 ? (
 					<>
 						<Inbox size={notchFloating ? 13 : 12} strokeWidth={2.4} />
@@ -5413,6 +5521,8 @@ function App() {
 												config={aiChatConfig}
 												pendingDropPaths={pendingAiDropPaths}
 												onConsumePendingDrop={consumePendingAiDrop}
+												pendingText={pendingAiText}
+												onConsumePendingText={consumePendingAiText}
 												isDragHovering={isDragHovering}
 												onPinChange={setNotchPinned}
 											/>
@@ -5420,11 +5530,42 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								{/* Smart Clipboard History Panel */}
+								<AnimatePresence>
+									{settingsClipboardEnabled &&
+										notchPanelMode === "clipboard" &&
+										!showAthanBanner && (
+											<motion.div
+												key="clipboard-view"
+												className="clipboard-panel-wrapper"
+												onClick={(e) => e.stopPropagation()}
+												initial={{ opacity: 0 }}
+												animate={{ opacity: 1 }}
+												exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+												transition={{ type: "spring", stiffness: 400, damping: 30 }}
+											>
+												<ClipboardNotchPanel
+													onPinChange={setNotchPinned}
+													onSendToAiText={(text) => {
+														setPendingAiText(text);
+														setIsOpen(true);
+														setNotchPanelMode("ai-chat");
+													}}
+													onSendToAiImage={(path) => {
+														setPendingAiDropPaths([path]);
+														setIsOpen(true);
+														setNotchPanelMode("ai-chat");
+													}}
+												/>
+											</motion.div>
+										)}
+								</AnimatePresence>
+
 								{/* Shelf Panel */}
 								<AnimatePresence>
 									{!showAthanBanner && notchPanelMode === "shelf" && (
 										<motion.div
-											className={`shelf-content${lanDropSession ? " is-landrop" : ""}`}
+											className={`shelf-content${lanDropSession || onlineShareResult ? " is-landrop" : ""}`}
 											dir={dir}
 											onClick={(e) => e.stopPropagation()}
 											onWheel={handleShelfWheel}
@@ -5434,10 +5575,104 @@ function App() {
 											transition={{ type: "spring", stiffness: 400, damping: 30 }}
 										>
 											{shelfNotice && <div className="shelf-notice">{shelfNotice}</div>}
+											{onlineShareStatus && !onlineShareResult && (
+												<div className="shelf-notice">{onlineShareStatus}</div>
+											)}
+											{onlineShareError && !onlineShareResult && (
+												<div className="shelf-notice">{onlineShareError}</div>
+											)}
 											{lanDropError && !lanDropSession && (
 												<div className="shelf-notice">{lanDropError}</div>
 											)}
-											{lanDropSession && lanDropSvg ? (
+											{onlineShareResult && onlineShareSvg ? (
+												<div className="shelf-landrop-card">
+													<div className="shelf-landrop-qr-wrap">
+														<svg
+															className="shelf-landrop-qr"
+															viewBox={`0 0 ${onlineShareSvg.viewBoxSize} ${onlineShareSvg.viewBoxSize}`}
+															shapeRendering="crispEdges"
+														>
+															<rect
+																width={onlineShareSvg.viewBoxSize}
+																height={onlineShareSvg.viewBoxSize}
+																fill="#ffffff"
+															/>
+															<path d={onlineShareSvg.path} fill="#090b10" />
+														</svg>
+													</div>
+													<div className="shelf-landrop-info">
+														<div className="shelf-landrop-head">
+															<span className="shelf-landrop-title">
+																<span className="shelf-landrop-dot" />
+																{nu.shelfOnlineShareTitle}
+															</span>
+															<span className="shelf-landrop-ttl">
+																{onlineShareResult.expires_label === "live"
+																	? nu.shelfOnlineShareLive
+																	: onlineShareResult.expires_label}
+															</span>
+														</div>
+														<div className="shelf-landrop-sub">
+															{onlineShareResult.provider === "tunnel"
+																? nu.shelfOnlineShareTunnelDesc
+																: onlineShareResult.provider === "temp"
+																	? nu.shelfOnlineShareTempDesc
+																	: nu.shelfOnlineShareCustomDesc}
+														</div>
+														<button
+															type="button"
+															className="shelf-landrop-url"
+															title={onlineShareResult.url}
+															onClick={(e) => {
+																e.stopPropagation();
+																void writeText(onlineShareResult.url);
+																setOnlineShareCopied(true);
+																window.setTimeout(() => setOnlineShareCopied(false), 1500);
+															}}
+														>
+															{onlineShareResult.url}
+														</button>
+														<div className="shelf-landrop-actions">
+															<button
+																type="button"
+																className="shelf-landrop-btn is-primary"
+																onClick={(e) => {
+																	e.stopPropagation();
+																	void writeText(onlineShareResult.url);
+																	setOnlineShareCopied(true);
+																	window.setTimeout(() => setOnlineShareCopied(false), 1500);
+																}}
+															>
+																<span className="shelf-landrop-btn-label">
+																	{onlineShareCopied
+																		? nu.shelfLanDropCopied
+																		: nu.shelfLanDropCopyUrl}
+																</span>
+																<span className="shelf-landrop-btn-icon" aria-hidden="true">
+																	{onlineShareCopied ? <Check size={14} /> : <Copy size={14} />}
+																</span>
+															</button>
+															<button
+																type="button"
+																className="shelf-landrop-btn is-stop"
+																onClick={(e) => {
+																	e.stopPropagation();
+																	void stopOnlineShare();
+																}}
+															>
+																<span className="shelf-landrop-btn-label">
+																	{onlineShareResult.is_live_tunnel
+																		? nu.shelfLanDropStop
+																		: nu.shelfOnlineShareClose}
+																</span>
+																<span className="shelf-landrop-btn-icon" aria-hidden="true">
+																	<X size={15} />
+																</span>
+															</button>
+														</div>
+													</div>
+												</div>
+											) : lanDropSession && lanDropSvg ? (
 												<div className="shelf-landrop-card">
 													<div className="shelf-landrop-qr-wrap">
 														<svg
@@ -5531,7 +5766,7 @@ function App() {
 															void startLanDrop();
 														}}
 													>
-														<QrCode size={13} />
+														<Wifi size={13} />
 														<span>{nu.shelfLanDropBtn}</span>
 													</button>
 												</div>
@@ -5540,16 +5775,33 @@ function App() {
 													<div className="shelf-header-bar">
 														<button
 															type="button"
-															className="shelf-landrop-trigger"
-															disabled={lanDropLoading}
+															className={`shelf-landrop-trigger is-pill-expand${lanDropLoading ? " is-expanded" : ""}`}
+															disabled={lanDropLoading || onlineShareLoading}
 															title={nu.shelfLanDropBtn}
 															onClick={(e) => {
 																e.stopPropagation();
 																void startLanDrop();
 															}}
 														>
-															<QrCode size={13} />
-															<span>{nu.shelfLanDropBtn}</span>
+															<Wifi size={14} />
+															<span className="shelf-trigger-label">{nu.shelfLanDropBtn}</span>
+														</button>
+														<button
+															type="button"
+															className={`shelf-landrop-trigger is-pill-expand${onlineShareLoading ? " is-expanded" : ""}`}
+															disabled={onlineShareLoading || lanDropLoading}
+															title={nu.shelfOnlineShareBtn}
+															onClick={(e) => {
+																e.stopPropagation();
+																void startOnlineShare();
+															}}
+														>
+															<Globe size={14} />
+															<span className="shelf-trigger-label">
+																{onlineShareLoading
+																	? nu.shelfOnlineShareWorking
+																	: nu.shelfOnlineShareBtn}
+															</span>
 														</button>
 													</div>
 													<div

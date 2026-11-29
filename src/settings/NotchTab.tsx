@@ -25,7 +25,15 @@ import {
 	BellOff,
 	EyeOff,
 	VolumeX,
-	Check
+	Check,
+	Copy,
+	Clock,
+	Link2,
+	Clipboard,
+	Image,
+	ShieldCheck,
+	Trash2,
+	Layers
 } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -55,6 +63,16 @@ interface NotchTabProps {
 	displays: DisplayInfo[];
 	calendarEnabled: boolean;
 	toggleCalendar: () => void;
+	clipboardEnabled: boolean;
+	toggleClipboardEnabled: () => void;
+	clipboardMaxItems: string;
+	handleClipboardMaxItemsChange: (val: string) => void;
+	clipboardSaveImages: boolean;
+	toggleClipboardSaveImages: () => void;
+	clipboardIgnorePasswords: boolean;
+	toggleClipboardIgnorePasswords: () => void;
+	clipboardClearOnExit: boolean;
+	toggleClipboardClearOnExit: () => void;
 	notchRememberPanel: boolean;
 	toggleNotchRememberPanel: () => void;
 	notchDefaultPanel: "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat";
@@ -116,6 +134,20 @@ interface NotchTabProps {
 	toggleNotificationsSilent: () => void;
 	notificationsNotchEnabled: boolean;
 	toggleNotificationsNotch: () => void;
+	shareProvider: string;
+	handleShareProviderChange: (val: string) => void;
+	shareTempExpiry: string;
+	handleShareTempExpiryChange: (val: string) => void;
+	shareCustomUrl: string;
+	handleShareCustomUrlChange: (val: string) => void;
+	shareCustomField: string;
+	handleShareCustomFieldChange: (val: string) => void;
+	shareCustomHeaders: string;
+	handleShareCustomHeadersChange: (val: string) => void;
+	shareCustomJsonPath: string;
+	handleShareCustomJsonPathChange: (val: string) => void;
+	shareAutoCopy: boolean;
+	toggleShareAutoCopy: () => void;
 }
 
 export function NotchTab({
@@ -133,6 +165,16 @@ export function NotchTab({
 	displays,
 	calendarEnabled,
 	toggleCalendar,
+	clipboardEnabled,
+	toggleClipboardEnabled,
+	clipboardMaxItems,
+	handleClipboardMaxItemsChange,
+	clipboardSaveImages,
+	toggleClipboardSaveImages,
+	clipboardIgnorePasswords,
+	toggleClipboardIgnorePasswords,
+	clipboardClearOnExit,
+	toggleClipboardClearOnExit,
 	notchRememberPanel,
 	toggleNotchRememberPanel,
 	notchDefaultPanel,
@@ -188,11 +230,26 @@ export function NotchTab({
 	notificationsSilent,
 	toggleNotificationsSilent,
 	notificationsNotchEnabled,
-	toggleNotificationsNotch
+	toggleNotificationsNotch,
+	shareProvider,
+	handleShareProviderChange,
+	shareTempExpiry,
+	handleShareTempExpiryChange,
+	shareCustomUrl,
+	handleShareCustomUrlChange,
+	shareCustomField,
+	handleShareCustomFieldChange,
+	shareCustomHeaders,
+	handleShareCustomHeadersChange,
+	shareCustomJsonPath,
+	handleShareCustomJsonPathChange,
+	shareAutoCopy,
+	toggleShareAutoCopy
 }: NotchTabProps) {
 	const { t, lang } = useI18n();
 	const n = t.notch;
 	const [testNotificationSent, setTestNotificationSent] = useState(false);
+	const [clipboardCleared, setClipboardCleared] = useState(false);
 	const [testingAthan, setTestingAthan] = useState(false);
 	const testingAthanRef = useRef(false);
 	testingAthanRef.current = testingAthan;
@@ -1028,6 +1085,203 @@ export function NotchTab({
 								))}
 							</div>
 						)}
+					</div>
+				)}
+			</div>
+
+			<div className="setting-group-label">{n.clipboardGroup}</div>
+			<div className="setting-group">
+				<SettingRow
+					icon={Clipboard}
+					label={n.clipboardHistory}
+					desc={n.clipboardHistoryDesc}
+					divider={clipboardEnabled}
+				>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={clipboardEnabled} onChange={toggleClipboardEnabled} />
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+
+				{clipboardEnabled && (
+					<>
+						<SettingRow
+							icon={Layers}
+							label={n.clipboardMaxItems}
+							desc={n.clipboardMaxItemsDesc}
+						>
+							<ZenithSelect
+								value={clipboardMaxItems}
+								onChange={(e) => handleClipboardMaxItemsChange(e.target.value)}
+							>
+								<option value="20">20</option>
+								<option value="40">40</option>
+								<option value="80">80</option>
+								<option value="100">100</option>
+							</ZenithSelect>
+						</SettingRow>
+
+						<SettingRow
+							icon={Image}
+							label={n.clipboardSaveImages}
+							desc={n.clipboardSaveImagesDesc}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={clipboardSaveImages}
+									onChange={toggleClipboardSaveImages}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							icon={ShieldCheck}
+							label={n.clipboardIgnorePasswords}
+							desc={n.clipboardIgnorePasswordsDesc}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={clipboardIgnorePasswords}
+									onChange={toggleClipboardIgnorePasswords}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							icon={Clock}
+							label={n.clipboardClearOnExit}
+							desc={n.clipboardClearOnExitDesc}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={clipboardClearOnExit}
+									onChange={toggleClipboardClearOnExit}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							icon={Trash2}
+							label={n.clipboardClearNow}
+							desc={n.clipboardClearNowDesc}
+							action
+							divider={false}
+						>
+							<button
+								type="button"
+								className="settings-btn-detect"
+								onClick={() => {
+									void invoke("clipboard_clear_history").then(() => {
+										setClipboardCleared(true);
+										window.setTimeout(() => setClipboardCleared(false), 1800);
+									});
+								}}
+							>
+								{clipboardCleared ? <Check size={13} /> : <Trash2 size={13} />}
+								<span>{clipboardCleared ? n.clipboardCleared : n.clipboardClearNowBtn}</span>
+							</button>
+						</SettingRow>
+					</>
+				)}
+			</div>
+
+			<div className="setting-group-label">{n.onlineShareGroup}</div>
+			<div className="setting-group">
+				<SettingRow
+					icon={Globe}
+					label={n.onlineShareProvider}
+					desc={
+						shareProvider === "tunnel"
+							? n.onlineShareTunnelDesc
+							: shareProvider === "temp"
+								? n.onlineShareTempDesc
+								: n.onlineShareCustomDesc
+					}
+				>
+					<ZenithSelect
+						value={shareProvider}
+						onChange={(e) => handleShareProviderChange(e.target.value)}
+					>
+						<option value="tunnel">{n.onlineShareProviderTunnel}</option>
+						<option value="temp">{n.onlineShareProviderTemp}</option>
+						<option value="custom">{n.onlineShareProviderCustom}</option>
+					</ZenithSelect>
+				</SettingRow>
+
+				<SettingRow
+					icon={Copy}
+					label={n.onlineShareAutoCopy}
+					desc={n.onlineShareAutoCopyDesc}
+					divider={shareProvider !== "tunnel"}
+				>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={shareAutoCopy} onChange={toggleShareAutoCopy} />
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+
+				{shareProvider === "temp" && (
+					<SettingRow
+						icon={Clock}
+						label={n.onlineShareTempExpiry}
+						desc={n.onlineShareTempExpiryDesc}
+						divider={false}
+					>
+						<ZenithSelect
+							value={shareTempExpiry}
+							onChange={(e) => handleShareTempExpiryChange(e.target.value)}
+						>
+							<option value="1h">1h</option>
+							<option value="12h">12h</option>
+							<option value="24h">24h</option>
+							<option value="72h">72h</option>
+						</ZenithSelect>
+					</SettingRow>
+				)}
+
+				{shareProvider === "custom" && (
+					<div className="manual-city-input" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+						<div className="city-input-row">
+							<Link2 size={12} style={{ opacity: 0.6, flexShrink: 0 }} />
+							<input
+								type="text"
+								placeholder={n.onlineShareCustomUrlPlaceholder}
+								value={shareCustomUrl}
+								onChange={(e) => handleShareCustomUrlChange(e.target.value)}
+							/>
+						</div>
+						<div style={{ display: "flex", gap: 8 }}>
+							<div className="city-input-row" style={{ flex: 1 }}>
+								<input
+									type="text"
+									placeholder={n.onlineShareCustomFieldPlaceholder}
+									value={shareCustomField}
+									onChange={(e) => handleShareCustomFieldChange(e.target.value)}
+								/>
+							</div>
+							<div className="city-input-row" style={{ flex: 1 }}>
+								<input
+									type="text"
+									placeholder={n.onlineShareCustomJsonPathPlaceholder}
+									value={shareCustomJsonPath}
+									onChange={(e) => handleShareCustomJsonPathChange(e.target.value)}
+								/>
+							</div>
+						</div>
+						<div className="city-input-row">
+							<input
+								type="text"
+								placeholder={n.onlineShareCustomHeadersPlaceholder}
+								value={shareCustomHeaders}
+								onChange={(e) => handleShareCustomHeadersChange(e.target.value)}
+							/>
+						</div>
 					</div>
 				)}
 			</div>

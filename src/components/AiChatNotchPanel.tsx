@@ -36,6 +36,8 @@ interface AiChatNotchPanelProps {
 	config: AiChatNotchConfig;
 	pendingDropPaths: string[];
 	onConsumePendingDrop: () => void;
+	pendingText?: string | null;
+	onConsumePendingText?: () => void;
 	isDragHovering: boolean;
 	onPinChange: (pinned: boolean) => void;
 }
@@ -51,6 +53,8 @@ export function AiChatNotchPanel({
 	config,
 	pendingDropPaths,
 	onConsumePendingDrop,
+	pendingText,
+	onConsumePendingText,
 	isDragHovering,
 	onPinChange
 }: AiChatNotchPanelProps) {
@@ -174,6 +178,13 @@ export function AiChatNotchPanel({
 		onConsumePendingDrop();
 		void attachPaths(paths);
 	}, [pendingDropPaths, onConsumePendingDrop, attachPaths]);
+
+	useEffect(() => {
+		if (!pendingText) return;
+		setInput(pendingText);
+		onConsumePendingText?.();
+		requestAnimationFrame(() => inputRef.current?.focus());
+	}, [pendingText, onConsumePendingText]);
 
 	const handleInputFocus = () => {
 		if (focusedRef.current) return;

@@ -1957,3 +1957,77 @@ cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  Filee-2.5.0-wi
             ]
         );
     }
+
+    #[test]
+    fn converter_flip_key_parse_and_vk_resolution() {
+        assert_eq!(ConverterFlipKey::parse("trigger"), ConverterFlipKey::Trigger);
+        assert_eq!(ConverterFlipKey::parse("TAB"), ConverterFlipKey::Tab);
+        assert_eq!(ConverterFlipKey::parse("space"), ConverterFlipKey::Space);
+        assert_eq!(ConverterFlipKey::parse("ctrl"), ConverterFlipKey::Ctrl);
+        assert_eq!(ConverterFlipKey::parse("alt"), ConverterFlipKey::Alt);
+        assert_eq!(ConverterFlipKey::parse("shift"), ConverterFlipKey::Shift);
+        assert_eq!(ConverterFlipKey::parse("right-click"), ConverterFlipKey::RightClick);
+        assert_eq!(ConverterFlipKey::parse("off"), ConverterFlipKey::Off);
+        assert_eq!(ConverterFlipKey::parse("unknown"), ConverterFlipKey::Trigger);
+
+        assert_eq!(
+            resolve_effective_flip_vk(ConverterFlipKey::Trigger, ConverterTriggerKey::Ctrl),
+            Some(0x11)
+        );
+        assert_eq!(
+            resolve_effective_flip_vk(ConverterFlipKey::Trigger, ConverterTriggerKey::Alt),
+            Some(0x12)
+        );
+        assert_eq!(
+            resolve_effective_flip_vk(ConverterFlipKey::Trigger, ConverterTriggerKey::Shift),
+            Some(0x10)
+        );
+        assert_eq!(
+            resolve_effective_flip_vk(ConverterFlipKey::Trigger, ConverterTriggerKey::RightDrag),
+            Some(0x09)
+        );
+        assert_eq!(
+            resolve_effective_flip_vk(ConverterFlipKey::RightClick, ConverterTriggerKey::Ctrl),
+            None
+        );
+        assert_eq!(
+            resolve_effective_flip_vk(ConverterFlipKey::Off, ConverterTriggerKey::Ctrl),
+            None
+        );
+
+        assert!(vk_matches_flip_target(0xA2, 0x11));
+        assert!(vk_matches_flip_target(0xA3, 0x11));
+        assert!(!vk_matches_flip_target(0xA4, 0x11));
+        assert!(vk_matches_flip_target(0xA4, 0x12));
+        assert!(vk_matches_flip_target(0xA0, 0x10));
+        assert!(vk_matches_flip_target(0x09, 0x09));
+    }
+
+    #[test]
+    fn converter_flip_key_state_machine_requires_release_then_flips_without_repeat() {
+        // Case 1: Opened while trigger key (e.g. Ctrl) is still held down -> wait for release first.
+        let mut wait_release = true;
+        let mut held = true;
+
+        // OS key-repeat while still holding initial Ctrl -> must not flip.
+        assert!(!step_converter_flip_key(&mut wait_release, &mut held, true, false));
+        // User releases Ctrl -> clears wait_release, does not flip yet.
+        assert!(!step_converter_flip_key(&mut wait_release, &mut held, false, true));
+        assert!(!wait_release);
+        assert!(!held);
+
+        // User taps Ctrl -> flips once!
+        assert!(step_converter_flip_key(&mut wait_release, &mut held, true, false));
+        // Auto-repeat while holding -> ignored.
+        assert!(!step_converter_flip_key(&mut wait_release, &mut held, true, false));
+        // Release -> resets held.
+        assert!(!step_converter_flip_key(&mut wait_release, &mut held, false, true));
+        // Second tap -> flips again!
+        assert!(step_converter_flip_key(&mut wait_release, &mut held, true, false));
+
+        // Case 2: Opened without key held -> first press flips immediately.
+        let mut wait2 = false;
+        let mut held2 = false;
+        assert!(step_converter_flip_key(&mut wait2, &mut held2, true, false));
+        assert!(!step_converter_flip_key(&mut wait2, &mut held2, true, false));
+    }

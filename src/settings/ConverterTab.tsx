@@ -82,6 +82,15 @@ import type {
 import "./ConverterTab.css";
 
 export type ConverterTriggerKey = "ctrl" | "alt" | "shift" | "right-drag";
+export type ConverterFlipKey =
+	| "trigger"
+	| "tab"
+	| "space"
+	| "ctrl"
+	| "alt"
+	| "shift"
+	| "right-click"
+	| "off";
 export type ConverterOutputMode = "next-to-source" | "folder";
 export type ConverterSubTab = "general" | "donut" | "packs" | "history";
 
@@ -90,6 +99,8 @@ export interface ConverterTabProps {
 	toggleConverterEnabled: () => void;
 	converterTriggerKey: ConverterTriggerKey;
 	handleConverterTriggerKeyChange: (v: ConverterTriggerKey) => void;
+	converterFlipKey: ConverterFlipKey;
+	handleConverterFlipKeyChange: (v: ConverterFlipKey) => void;
 	converterBrowserDrag: boolean;
 	toggleConverterBrowserDrag: () => void;
 	converterOutputMode: ConverterOutputMode;
@@ -285,6 +296,8 @@ export function ConverterTab({
 	toggleConverterEnabled,
 	converterTriggerKey,
 	handleConverterTriggerKeyChange,
+	converterFlipKey,
+	handleConverterFlipKeyChange,
 	converterBrowserDrag,
 	toggleConverterBrowserDrag,
 	converterOutputMode,
@@ -3484,6 +3497,29 @@ export function ConverterTab({
 								<option value="alt">{c.triggerAlt}</option>
 								<option value="shift">{c.triggerShift}</option>
 								<option value="right-drag">{c.triggerRightDrag}</option>
+							</ZenithSelect>
+						</SettingRow>
+
+						<SettingRow
+							icon={Keyboard}
+							label={c.flipKey}
+							desc={c.flipKeyDesc}
+						>
+							<ZenithSelect
+								className="settings-select"
+								value={converterFlipKey}
+								onChange={(e) =>
+									handleConverterFlipKeyChange(e.target.value as ConverterFlipKey)
+								}
+							>
+								<option value="trigger">{c.flipTrigger}</option>
+								<option value="tab">{c.flipTab}</option>
+								<option value="space">{c.flipSpace}</option>
+								<option value="ctrl">{c.flipCtrl}</option>
+								<option value="alt">{c.flipAlt}</option>
+								<option value="shift">{c.flipShift}</option>
+								<option value="right-click">{c.flipRightClick}</option>
+								<option value="off">{c.flipOff}</option>
 							</ZenithSelect>
 						</SettingRow>
 

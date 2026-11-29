@@ -1,6 +1,7 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::ThreadId;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 
 #[allow(unused_imports)]
@@ -54,9 +55,63 @@ impl ConverterTriggerKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConverterFlipKey {
+    Trigger,
+    Tab,
+    Space,
+    Ctrl,
+    Alt,
+    Shift,
+    RightClick,
+    Off,
+}
+
+impl ConverterFlipKey {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "tab" => Self::Tab,
+            "space" => Self::Space,
+            "ctrl" | "control" => Self::Ctrl,
+            "alt" => Self::Alt,
+            "shift" => Self::Shift,
+            "right-click" | "right_click" | "rightclick" => Self::RightClick,
+            "off" | "none" | "disabled" => Self::Off,
+            _ => Self::Trigger,
+        }
+    }
+
+    fn to_u8(self) -> u8 {
+        match self {
+            Self::Trigger => 0,
+            Self::Tab => 1,
+            Self::Space => 2,
+            Self::Ctrl => 3,
+            Self::Alt => 4,
+            Self::Shift => 5,
+            Self::RightClick => 6,
+            Self::Off => 7,
+        }
+    }
+
+    fn from_u8(val: u8) -> Self {
+        match val {
+            1 => Self::Tab,
+            2 => Self::Space,
+            3 => Self::Ctrl,
+            4 => Self::Alt,
+            5 => Self::Shift,
+            6 => Self::RightClick,
+            7 => Self::Off,
+            _ => Self::Trigger,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConverterDragConfig {
     pub enabled: bool,
     pub trigger_key: ConverterTriggerKey,
+    pub flip_key: ConverterFlipKey,
     pub browser_drag: bool,
 }
 
@@ -65,6 +120,7 @@ impl Default for ConverterDragConfig {
         Self {
             enabled: true,
             trigger_key: ConverterTriggerKey::Ctrl,
+            flip_key: ConverterFlipKey::Trigger,
             browser_drag: true,
         }
     }
@@ -72,6 +128,7 @@ impl Default for ConverterDragConfig {
 
 pub(super) static CONVERTER_CFG_ENABLED: AtomicBool = AtomicBool::new(true);
 pub(super) static CONVERTER_CFG_TRIGGER_KEY: AtomicU8 = AtomicU8::new(0);
+pub(super) static CONVERTER_CFG_FLIP_KEY: AtomicU8 = AtomicU8::new(0);
 pub(super) static CONVERTER_CFG_BROWSER_DRAG: AtomicBool = AtomicBool::new(true);
 
 pub static CONVERTER_OVERLAY_OPEN: AtomicBool = AtomicBool::new(false);
@@ -79,6 +136,11 @@ pub static CONVERTER_OLE_DRAG_ENTERED: AtomicBool = AtomicBool::new(false);
 pub static CONVERTER_OLE_DROP_DONE: AtomicBool = AtomicBool::new(false);
 pub static CONVERTER_DRAG_IS_BROWSER: AtomicBool = AtomicBool::new(false);
 pub static CONVERTER_DRAG_SESSION_ID: AtomicU64 = AtomicU64::new(0);
+pub static CONVERTER_FLIP_RIGHT_SWALLOWED: AtomicBool = AtomicBool::new(false);
+pub(super) static CONVERTER_FLIP_WAIT_RELEASE: AtomicBool = AtomicBool::new(false);
+pub(super) static CONVERTER_FLIP_HELD: AtomicBool = AtomicBool::new(false);
+pub(super) static CONVERTER_LAST_FLIP_MS: AtomicI64 = AtomicI64::new(0);
+pub(super) static CONVERTER_FLIP_EPOCH: OnceLock<Instant> = OnceLock::new();
 pub(super) static CONVERTER_CLOSE_DISPATCHED_SESSION: AtomicU64 = AtomicU64::new(0);
 pub(super) static CONVERTER_SESSION_LOCK: Mutex<()> = Mutex::new(());
 pub(super) static MAIN_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
@@ -93,6 +155,7 @@ pub fn get_converter_drag_config() -> ConverterDragConfig {
         trigger_key: ConverterTriggerKey::from_u8(
             CONVERTER_CFG_TRIGGER_KEY.load(Ordering::Relaxed),
         ),
+        flip_key: ConverterFlipKey::from_u8(CONVERTER_CFG_FLIP_KEY.load(Ordering::Relaxed)),
         browser_drag: CONVERTER_CFG_BROWSER_DRAG.load(Ordering::Relaxed),
     }
 }
@@ -100,6 +163,7 @@ pub fn get_converter_drag_config() -> ConverterDragConfig {
 pub fn set_converter_drag_config(cfg: ConverterDragConfig) {
     CONVERTER_CFG_ENABLED.store(cfg.enabled, Ordering::Relaxed);
     CONVERTER_CFG_TRIGGER_KEY.store(cfg.trigger_key.to_u8(), Ordering::Relaxed);
+    CONVERTER_CFG_FLIP_KEY.store(cfg.flip_key.to_u8(), Ordering::Relaxed);
     CONVERTER_CFG_BROWSER_DRAG.store(cfg.browser_drag, Ordering::Relaxed);
 }
 
@@ -109,6 +173,8 @@ pub fn sync_trigger_config_from_settings(app: &AppHandle) {
         != Some("false");
     let trigger_raw = crate::utils::get_setting_str(app, "zenith-converter-trigger-key")
         .unwrap_or_else(|| "ctrl".to_string());
+    let flip_raw = crate::utils::get_setting_str(app, "zenith-converter-flip-key")
+        .unwrap_or_else(|| "trigger".to_string());
     let browser_drag = crate::utils::get_setting_str(app, "zenith-converter-browser-drag")
         .as_deref()
         != Some("false");
@@ -116,8 +182,122 @@ pub fn sync_trigger_config_from_settings(app: &AppHandle) {
     set_converter_drag_config(ConverterDragConfig {
         enabled,
         trigger_key: ConverterTriggerKey::parse(&trigger_raw),
+        flip_key: ConverterFlipKey::parse(&flip_raw),
         browser_drag,
     });
+}
+
+pub fn resolve_effective_flip_vk(
+    flip_key: ConverterFlipKey,
+    trigger_key: ConverterTriggerKey,
+) -> Option<u16> {
+    match flip_key {
+        ConverterFlipKey::Trigger => match trigger_key {
+            ConverterTriggerKey::Ctrl => Some(0x11),
+            ConverterTriggerKey::Alt => Some(0x12),
+            ConverterTriggerKey::Shift => Some(0x10),
+            ConverterTriggerKey::RightDrag => Some(0x09),
+        },
+        ConverterFlipKey::Tab => Some(0x09),
+        ConverterFlipKey::Space => Some(0x20),
+        ConverterFlipKey::Ctrl => Some(0x11),
+        ConverterFlipKey::Alt => Some(0x12),
+        ConverterFlipKey::Shift => Some(0x10),
+        ConverterFlipKey::RightClick | ConverterFlipKey::Off => None,
+    }
+}
+
+pub fn vk_matches_flip_target(vk: u16, target_vk: u16) -> bool {
+    match target_vk {
+        0x11 => matches!(vk, 0x11 | 0xA2 | 0xA3),
+        0x12 => matches!(vk, 0x12 | 0xA4 | 0xA5),
+        0x10 => matches!(vk, 0x10 | 0xA0 | 0xA1),
+        _ => vk == target_vk,
+    }
+}
+
+pub fn step_converter_flip_key(
+    wait_release: &mut bool,
+    held: &mut bool,
+    is_down: bool,
+    is_up: bool,
+) -> bool {
+    if is_up {
+        *wait_release = false;
+        *held = false;
+        return false;
+    }
+    if is_down {
+        if *wait_release || *held {
+            return false;
+        }
+        *held = true;
+        return true;
+    }
+    false
+}
+
+pub fn reset_converter_flip_key_state() {
+    let cfg = get_converter_drag_config();
+    let is_down = resolve_effective_flip_vk(cfg.flip_key, cfg.trigger_key).is_some_and(|vk| unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        let down = |k: u16| (GetAsyncKeyState(k as i32) as u16 & 0x8000) != 0;
+        match vk {
+            0x11 => down(0x11) || down(0xA2) || down(0xA3),
+            0x12 => down(0x12) || down(0xA4) || down(0xA5),
+            0x10 => down(0x10) || down(0xA0) || down(0xA1),
+            other => down(other),
+        }
+    });
+    CONVERTER_FLIP_WAIT_RELEASE.store(is_down, Ordering::Release);
+    CONVERTER_FLIP_HELD.store(is_down, Ordering::Release);
+    CONVERTER_FLIP_RIGHT_SWALLOWED.store(false, Ordering::Release);
+}
+
+pub fn emit_converter_flip_throttled(app: &AppHandle) -> bool {
+    let epoch = CONVERTER_FLIP_EPOCH.get_or_init(Instant::now);
+    let now_ms = epoch.elapsed().as_millis() as i64;
+    let prev_ms = CONVERTER_LAST_FLIP_MS.load(Ordering::Relaxed);
+    if now_ms - prev_ms < 140 {
+        return false;
+    }
+    if CONVERTER_LAST_FLIP_MS
+        .compare_exchange(prev_ms, now_ms, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return false;
+    }
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        let _ = app_clone.emit("converter-flip", ());
+    });
+    true
+}
+
+pub fn handle_converter_flip_key(vk: u16, is_down: bool, is_up: bool, app: &AppHandle) -> bool {
+    if !CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed) {
+        return false;
+    }
+    let cfg = get_converter_drag_config();
+    let Some(target_vk) = resolve_effective_flip_vk(cfg.flip_key, cfg.trigger_key) else {
+        return false;
+    };
+    if !vk_matches_flip_target(vk, target_vk) {
+        return false;
+    }
+
+    let mut wait_release = CONVERTER_FLIP_WAIT_RELEASE.load(Ordering::Acquire);
+    let mut held = CONVERTER_FLIP_HELD.load(Ordering::Acquire);
+    let should_flip = step_converter_flip_key(&mut wait_release, &mut held, is_down, is_up);
+    CONVERTER_FLIP_WAIT_RELEASE.store(wait_release, Ordering::Release);
+    CONVERTER_FLIP_HELD.store(held, Ordering::Release);
+
+    if should_flip {
+        emit_converter_flip_throttled(app);
+    }
+
+    // Consume Tab / Space so they don't reach background apps; never swallow modifiers.
+    matches!(target_vk, 0x09 | 0x20)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +339,7 @@ pub fn prepare_converter_overlay_open() -> u64 {
     CONVERTER_OLE_DROP_DONE.store(false, Ordering::SeqCst);
     CONVERTER_CLOSE_DISPATCHED_SESSION.store(0, Ordering::SeqCst);
     CONVERTER_OVERLAY_OPEN.store(true, Ordering::SeqCst);
+    reset_converter_flip_key_state();
     session_id
 }
 
@@ -322,7 +503,9 @@ pub fn converter_set_overlay_open(app: AppHandle, open: bool) {
     {
         let _guard = CONVERTER_SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         CONVERTER_OVERLAY_OPEN.store(open, Ordering::SeqCst);
-        if !open {
+        if open {
+            reset_converter_flip_key_state();
+        } else {
             CONVERTER_OLE_DRAG_ENTERED.store(false, Ordering::SeqCst);
         }
     }

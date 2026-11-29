@@ -344,6 +344,16 @@ function SettingsApp() {
 							displays={settings.displays}
 							calendarEnabled={settings.calendarEnabled}
 							toggleCalendar={settings.toggleCalendar}
+							clipboardEnabled={settings.clipboardEnabled}
+							toggleClipboardEnabled={settings.toggleClipboardEnabled}
+							clipboardMaxItems={settings.clipboardMaxItems}
+							handleClipboardMaxItemsChange={settings.handleClipboardMaxItemsChange}
+							clipboardSaveImages={settings.clipboardSaveImages}
+							toggleClipboardSaveImages={settings.toggleClipboardSaveImages}
+							clipboardIgnorePasswords={settings.clipboardIgnorePasswords}
+							toggleClipboardIgnorePasswords={settings.toggleClipboardIgnorePasswords}
+							clipboardClearOnExit={settings.clipboardClearOnExit}
+							toggleClipboardClearOnExit={settings.toggleClipboardClearOnExit}
 							prayerEnabled={settings.prayerEnabled}
 							togglePrayer={settings.togglePrayer}
 							prayerLocationMode={settings.prayerLocationMode}
@@ -400,6 +410,20 @@ function SettingsApp() {
 							toggleNotificationsSilent={settings.toggleNotificationsSilent}
 							notificationsNotchEnabled={settings.notificationsNotchEnabled}
 							toggleNotificationsNotch={settings.toggleNotificationsNotch}
+							shareProvider={settings.shareProvider}
+							handleShareProviderChange={settings.handleShareProviderChange}
+							shareTempExpiry={settings.shareTempExpiry}
+							handleShareTempExpiryChange={settings.handleShareTempExpiryChange}
+							shareCustomUrl={settings.shareCustomUrl}
+							handleShareCustomUrlChange={settings.handleShareCustomUrlChange}
+							shareCustomField={settings.shareCustomField}
+							handleShareCustomFieldChange={settings.handleShareCustomFieldChange}
+							shareCustomHeaders={settings.shareCustomHeaders}
+							handleShareCustomHeadersChange={settings.handleShareCustomHeadersChange}
+							shareCustomJsonPath={settings.shareCustomJsonPath}
+							handleShareCustomJsonPathChange={settings.handleShareCustomJsonPathChange}
+							shareAutoCopy={settings.shareAutoCopy}
+							toggleShareAutoCopy={settings.toggleShareAutoCopy}
 						/>
 					)}
 					{activeTab === "tasks" && (
@@ -570,6 +594,8 @@ function SettingsApp() {
 							toggleConverterEnabled={settings.toggleConverterEnabled}
 							converterTriggerKey={settings.converterTriggerKey}
 							handleConverterTriggerKeyChange={settings.handleConverterTriggerKeyChange}
+							converterFlipKey={settings.converterFlipKey}
+							handleConverterFlipKeyChange={settings.handleConverterFlipKeyChange}
 							converterBrowserDrag={settings.converterBrowserDrag}
 							toggleConverterBrowserDrag={settings.toggleConverterBrowserDrag}
 							converterOutputMode={settings.converterOutputMode}
