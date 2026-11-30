@@ -276,13 +276,30 @@ export function initTheme() {
 		})
 		.catch(console.error);
 
-	// Helper: read all theme values from localStorage and apply
-	const applyThemeFromStorage = () => {
-		const mode = localStorage.getItem("zenith-theme-mode") || "dark";
-		const color = localStorage.getItem("zenith-theme-color") || "#007aff";
-		const opacity = parseFloat(localStorage.getItem("zenith-theme-opacity") || "0.80");
-		const saturation = parseFloat(localStorage.getItem("zenith-theme-saturation") || "0.50");
-		const brightness = parseFloat(localStorage.getItem("zenith-theme-brightness") || "0.15");
+	// Helper: read all theme values from localStorage with optional incoming payload override
+	const applyThemeWithOverride = (changedKey?: string, changedValue?: unknown) => {
+		if (changedKey && changedValue !== null && changedValue !== undefined) {
+			try {
+				localStorage.setItem(changedKey, String(changedValue));
+			} catch {}
+		}
+		const resolveStr = (k: string, fallback: string) =>
+			changedKey === k && changedValue !== null && changedValue !== undefined
+				? String(changedValue)
+				: localStorage.getItem(k) || fallback;
+		const resolveNum = (k: string, fallback: string) => {
+			const raw =
+				changedKey === k && changedValue !== null && changedValue !== undefined
+					? String(changedValue)
+					: localStorage.getItem(k) || fallback;
+			const parsed = parseFloat(raw);
+			return Number.isFinite(parsed) ? parsed : parseFloat(fallback);
+		};
+		const mode = resolveStr("zenith-theme-mode", "dark");
+		const color = resolveStr("zenith-theme-color", "#007aff");
+		const opacity = resolveNum("zenith-theme-opacity", "0.80");
+		const saturation = resolveNum("zenith-theme-saturation", "0.50");
+		const brightness = resolveNum("zenith-theme-brightness", "0.15");
 		applyTheme(mode, color, opacity, saturation, brightness);
 	};
 
@@ -295,11 +312,10 @@ export function initTheme() {
 	];
 
 	// Listen to setting changes broadcasted from settings window
-	// (localStorage sync is handled by saveAndLocal in Settings.tsx; we just apply the theme)
 	const settingsPromise = listen<{ key: string; value: any }>("settings-changed", (event) => {
-		const { key } = event.payload;
+		const { key, value } = event.payload;
 		if (zenithThemeKeys.includes(key)) {
-			applyThemeFromStorage();
+			applyThemeWithOverride(key, value);
 		}
 	});
 
@@ -315,13 +331,12 @@ export function initTheme() {
 	});
 
 	// Listen to external edits (e.g. settings.json edited outside the app)
-	// localStorage sync is handled by useSettingsSync hook; we just apply the theme
 	const externalPromise = listen<{ key: string; value: any }>(
 		"settings-external-changed",
 		(event) => {
-			const { key } = event.payload;
+			const { key, value } = event.payload;
 			if (zenithThemeKeys.includes(key)) {
-				applyThemeFromStorage();
+				applyThemeWithOverride(key, value);
 			}
 		}
 	);

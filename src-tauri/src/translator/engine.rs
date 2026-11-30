@@ -11,7 +11,7 @@ use super::ocr::{pick_nearest_ocr_lines, OcrBlock, RawOcrLine};
 
 const GEMINI_DEFAULT_MODEL: &str = "gemini-flash-lite-latest";
 const GROQ_TEXT_MODEL: &str = "openai/gpt-oss-120b";
-const GROQ_VISION_MODEL: &str = "openai/gpt-oss-120b";
+const GROQ_VISION_MODEL: &str = "meta-llama/llama-4-scout-17b-16e-instruct";
 const OPENAI_MODEL: &str = "gpt-4o-mini";
 const ANTHROPIC_DEFAULT_MODEL: &str = "claude-3-5-haiku-latest";
 
@@ -548,10 +548,8 @@ fn gemini_candidate_urls(api_key: &str) -> Vec<String> {
         format!(
             "https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_DEFAULT_MODEL}:generateContent"
         ),
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent".to_string(),
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent".to_string(),
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent".to_string(),
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent".to_string(),
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent".to_string(),
     ];
     if api_key.trim().starts_with("AQ.") {
@@ -975,11 +973,24 @@ pub async fn translate_ocr_batch(
 
     // Fallback: translate item-by-item if model didn't return exact JSON array
     let mut out = Vec::with_capacity(blocks.len());
+    let mut succeeded = 0usize;
+    let mut last_err: Option<String> = None;
     for b in blocks {
-        let single = translate_quick(app, cfg, &b.text)
-            .await
-            .unwrap_or_else(|_| b.text.clone());
-        out.push(single);
+        match translate_quick(app, cfg, &b.text).await {
+            Ok(single) => {
+                succeeded += 1;
+                out.push(single);
+            }
+            Err(err) => {
+                last_err = Some(err);
+                out.push(b.text.clone());
+            }
+        }
+    }
+    if succeeded == 0 && !blocks.is_empty() {
+        if let Some(err) = last_err {
+            return Err(err);
+        }
     }
     Ok(out)
 }
@@ -1737,7 +1748,7 @@ mod tests {
         assert!(aq_urls.last().unwrap().starts_with("https://aiplatform.googleapis.com/"));
 
         let aiza_urls = gemini_candidate_urls("AIzaTestKey");
-        assert_eq!(aiza_urls.len(), 6);
+        assert_eq!(aiza_urls.len(), 4);
         assert!(aiza_urls.iter().all(|u| u.starts_with("https://generativelanguage.googleapis.com/")));
     }
 }

@@ -87,23 +87,6 @@ async function resolveLocationFresh(
 			});
 
 			if (gpsResult) {
-				// Enrich coordinates with reverse geocoding if possible
-				try {
-					const revRes = await fetch(
-						`https://geocoding-api.open-meteo.com/v1/search?name=${gpsResult.latitude.toFixed(2)},${gpsResult.longitude.toFixed(2)}&count=1&format=json`,
-						{ signal: AbortSignal.timeout(2000) }
-					);
-					if (revRes.ok) {
-						const revData = await revRes.json();
-						const top = revData.results?.[0];
-						if (top) {
-							gpsResult.city = top.name;
-							gpsResult.country = top.country;
-							gpsResult.region = top.admin1;
-							gpsResult.label = [top.name, top.country].filter(Boolean).join(" · ");
-						}
-					}
-				} catch {}
 				cacheLocation(gpsResult);
 				return gpsResult;
 			}
@@ -147,7 +130,7 @@ async function resolveLocationFresh(
 	try {
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 		if (tz && tz.includes("/")) {
-			const cityCandidate = tz.split("/")[1]?.replace(/_/g, " ");
+			const cityCandidate = tz.split("/").pop()?.replace(/_/g, " ");
 			if (cityCandidate) {
 				const geocoded = await geocodeCity(cityCandidate);
 				if (geocoded) {

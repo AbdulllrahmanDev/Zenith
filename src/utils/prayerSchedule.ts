@@ -222,8 +222,6 @@ export function cacheKeyFor(parts: CacheKeyParts): string {
 		!isNaN(parts.longitude)
 	) {
 		place = `coords:${parts.latitude.toFixed(3)},${parts.longitude.toFixed(3)}`;
-	} else if (parts.city.trim()) {
-		place = `city:${parts.city.trim().toLowerCase()},${parts.country.trim().toLowerCase()}`;
 	} else {
 		place = "auto";
 	}
@@ -336,8 +334,8 @@ export function parseTimingsResponse(
 				day: h.day || "",
 				weekdayAr: h.weekday?.ar || "",
 				monthAr: h.month?.ar || "",
-				weekdayEn: h.weekday?.en || "",
-				monthEn: h.month?.en || "",
+				...(h.weekday?.en ? { weekdayEn: h.weekday.en } : {}),
+				...(h.month?.en ? { monthEn: h.month.en } : {}),
 				year: h.year || ""
 			}
 		: null;

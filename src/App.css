@@ -245,6 +245,15 @@ img {
 	font-variant-numeric: tabular-nums;
 }
 
+.shelf-bubble-live-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: #30d158;
+	box-shadow: 0 0 6px rgba(48, 209, 88, 0.75);
+	flex-shrink: 0;
+}
+
 /* Anchors the notch pill and its side activity bubbles together so moving the
    pill left/center/right keeps bubbles aligned without screen-edge clipping. */
 .notch-anchor {
@@ -1496,7 +1505,7 @@ img {
 	height: calc(100% - 36px);
 	box-sizing: border-box;
 	z-index: 2;
-	padding: 12px 14px;
+	padding: 8px 14px 10px;
 	display: flex;
 	flex-direction: column;
 	color: var(--zenith-text, white);
@@ -1507,12 +1516,26 @@ img {
 .shelf-empty {
 	flex: 1;
 	display: flex;
+	flex-direction: column;
 	align-items: center;
 	justify-content: center;
+	gap: 10px;
+	padding: 12px;
 	font-size: 12px;
-	opacity: 0.55;
 	border: 1px dashed rgba(255, 255, 255, 0.25);
 	border-radius: 12px;
+}
+
+.shelf-empty > span {
+	opacity: 0.6;
+}
+
+.shelf-header-bar {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	margin-bottom: 6px;
+	flex-shrink: 0;
 }
 
 .shelf-notice {
@@ -1540,6 +1563,174 @@ img {
 		opacity: 1;
 		transform: translateX(-50%) translateY(0);
 	}
+}
+
+.shelf-landrop-trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 10px;
+	border-radius: 999px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	background: rgba(255, 255, 255, 0.08);
+	color: #e2e8f0;
+	font-size: 11px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.shelf-landrop-trigger:hover {
+	background: rgba(59, 130, 246, 0.22);
+	border-color: rgba(96, 165, 250, 0.45);
+	color: #fff;
+}
+
+.shelf-landrop-trigger.is-floating {
+	position: absolute;
+	top: 8px;
+	inset-inline-end: 10px;
+	z-index: 6;
+}
+
+.shelf-landrop-card {
+	box-sizing: border-box;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	gap: 18px;
+	width: 100%;
+	padding: 12px 14px;
+	border-radius: 16px;
+	background: rgba(255, 255, 255, 0.045);
+	border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.shelf-landrop-qr-wrap {
+	flex-shrink: 0;
+	padding: 4px;
+	border-radius: 14px;
+	background: #ffffff;
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.shelf-landrop-qr {
+	display: block;
+	width: 144px;
+	height: 144px;
+}
+
+.shelf-landrop-info {
+	flex: 1;
+	min-width: 0;
+	height: 144px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.shelf-landrop-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.shelf-landrop-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 14px;
+	font-weight: 700;
+	color: #fff;
+}
+
+.shelf-landrop-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: #22c55e;
+	box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+}
+
+.shelf-landrop-ttl {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: #93c5fd;
+	background: rgba(59, 130, 246, 0.16);
+	padding: 3px 9px;
+	border-radius: 999px;
+}
+
+.shelf-landrop-sub {
+	font-size: 12px;
+	color: #cbd5e1;
+}
+
+.shelf-landrop-url {
+	display: block;
+	width: 100%;
+	text-align: center;
+	padding: 5px 9px;
+	border-radius: 8px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	background: rgba(255, 255, 255, 0.06);
+	font-size: 11px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	color: #cbd5e1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	direction: ltr;
+	cursor: pointer;
+}
+
+.shelf-landrop-url:hover {
+	background: rgba(255, 255, 255, 0.12);
+	color: #fff;
+}
+
+.shelf-landrop-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.shelf-landrop-btn {
+	flex: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	padding: 7px 10px;
+	border-radius: 10px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	background: rgba(255, 255, 255, 0.08);
+	color: #f1f5f9;
+	font-size: 11.5px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.shelf-landrop-btn.is-primary {
+	background: rgba(59, 130, 246, 0.22);
+	border-color: rgba(96, 165, 250, 0.45);
+	color: #e0f2fe;
+}
+
+.shelf-landrop-btn.is-primary:hover {
+	background: rgba(59, 130, 246, 0.34);
+}
+
+.shelf-landrop-btn:hover {
+	background: rgba(255, 255, 255, 0.15);
+}
+
+.shelf-landrop-btn.is-stop:hover {
+	background: rgba(239, 68, 68, 0.25);
+	border-color: rgba(248, 113, 113, 0.5);
 }
 
 .shelf-items-grid {
@@ -1585,10 +1776,12 @@ img {
 
 .shelf-tile {
 	position: relative;
+	box-sizing: border-box;
+	height: 100%;
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
-	padding: 6px;
+	gap: 3px;
+	padding: 5px;
 	border-radius: 12px;
 	background: rgba(255, 255, 255, 0.06);
 	cursor: pointer;
@@ -1603,7 +1796,8 @@ img {
 
 .shelf-tile-preview {
 	position: relative;
-	height: 84px;
+	flex: 1;
+	min-height: 0;
 	border-radius: 8px;
 	background: rgba(255, 255, 255, 0.05);
 	display: flex;
@@ -1675,7 +1869,10 @@ img {
 }
 
 .shelf-tile-name {
-	font-size: 11px;
+	font-size: 10px;
+	line-height: 1.25;
+	flex-shrink: 0;
+	padding-bottom: 1px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1702,6 +1899,59 @@ img {
 }
 
 .shelf-tile:hover .shelf-tile-remove {
+	opacity: 1;
+}
+
+.shelf-tile.is-received {
+	box-shadow: inset 0 0 0 1px rgba(48, 209, 88, 0.35);
+	background: rgba(48, 209, 88, 0.08);
+}
+
+.shelf-tile.is-received:hover {
+	background: rgba(48, 209, 88, 0.14);
+}
+
+.shelf-tile-received-badge {
+	position: absolute;
+	top: 4px;
+	left: 4px;
+	z-index: 2;
+	padding: 1px 5px;
+	border-radius: 999px;
+	background: rgba(16, 185, 129, 0.9);
+	color: #ffffff;
+	font-size: 9px;
+	font-weight: 700;
+	line-height: 1.35;
+	pointer-events: none;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.shelf-tile-reveal {
+	position: absolute;
+	top: 4px;
+	right: 26px;
+	z-index: 3;
+	width: 18px;
+	height: 18px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	border-radius: 50%;
+	background: rgba(16, 185, 129, 0.85);
+	color: #fff;
+	opacity: 0;
+	cursor: pointer;
+	padding: 0;
+	transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.shelf-tile-reveal:hover {
+	background: rgba(16, 185, 129, 1);
+}
+
+.shelf-tile:hover .shelf-tile-reveal {
 	opacity: 1;
 }
 
@@ -2228,33 +2478,482 @@ img {
 	background: rgba(0, 0, 0, 0.07);
 }
 
-.converter-notch-progress {
-	height: 1.5px;
+/* Windows Notification Banner in Notch */
+.notification-notch-content {
+	position: absolute;
+	top: 36px;
+	left: 0;
 	width: 100%;
-	background: rgba(255, 255, 255, 0.06);
+	height: calc(100% - 36px);
+	box-sizing: border-box;
+	z-index: 3;
+	padding: 6px 14px 10px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 5px;
+	overflow: hidden;
+	border-bottom-left-radius: inherit;
+	border-bottom-right-radius: inherit;
+	color: var(--zenith-text, #f5f5f7);
+	cursor: pointer;
+	background: radial-gradient(
+		110% 80% at 50% 108%,
+		rgba(56, 189, 248, 0.07) 0%,
+		rgba(255, 255, 255, 0.015) 48%,
+		transparent 78%
+	);
+}
+
+.light-mode .notification-notch-content {
+	background: radial-gradient(
+		110% 80% at 50% 108%,
+		rgba(14, 165, 233, 0.06) 0%,
+		transparent 78%
+	);
+}
+
+.notification-notch-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.notification-notch-app {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.notification-notch-badge {
+	width: 20px;
+	height: 20px;
+	border-radius: 6px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(56, 189, 248, 0.16);
+	border: 1px solid rgba(56, 189, 248, 0.28);
+	color: #7dd3fc;
+}
+
+.light-mode .notification-notch-badge {
+	background: rgba(14, 165, 233, 0.12);
+	border-color: rgba(14, 165, 233, 0.24);
+	color: #0369a1;
+}
+
+.notification-notch-app-name {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.78));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notification-notch-attribution {
+	font-size: 10px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.08));
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.65));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 120px;
+}
+
+.notification-notch-header-right {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+.notification-notch-time {
+	font-size: 10px;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.55));
+	font-variant-numeric: tabular-nums;
+}
+
+.notification-notch-close {
+	appearance: none;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.65));
+	width: 22px;
+	height: 22px;
+	border-radius: 999px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		color 0.15s ease;
+}
+
+.notification-notch-close:hover {
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.12));
+	color: var(--zenith-text, #ffffff);
+}
+
+.notification-notch-main {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-height: 0;
+	flex: 1;
+}
+
+.notification-notch-title {
+	font-size: 12.5px;
+	font-weight: 700;
+	line-height: 1.28;
+	color: var(--zenith-text, #ffffff);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notification-notch-body {
+	font-size: 11.5px;
+	line-height: 1.35;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.78));
+	overflow-y: auto;
+	max-height: 52px;
+	white-space: pre-wrap;
+	word-break: break-word;
+	padding-inline-end: 2px;
+}
+
+.notification-notch-body::-webkit-scrollbar {
+	width: 3px;
+}
+
+.notification-notch-body::-webkit-scrollbar-thumb {
+	background: var(--zenith-scrollbar-thumb, rgba(255, 255, 255, 0.16));
+	border-radius: 2px;
+}
+
+.notification-notch-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+	flex-wrap: wrap;
+}
+
+.notification-notch-action-btn {
+	appearance: none;
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.14));
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.08));
+	color: var(--zenith-text, #ffffff);
+	border-radius: 999px;
+	height: 22px;
+	padding: 0 10px;
+	font: inherit;
+	font-size: 10.5px;
+	font-weight: 600;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		transform 0.12s ease;
+}
+
+.notification-notch-action-btn:hover {
+	background: var(--zenith-border, rgba(255, 255, 255, 0.16));
+}
+
+.notification-notch-action-btn.primary {
+	background: var(--zenith-text, #ffffff);
+	border-color: var(--zenith-text, #ffffff);
+	color: var(--zenith-bg-solid, #111113);
+}
+
+.notification-notch-action-btn.primary:hover {
+	opacity: 0.9;
+}
+
+.notification-notch-progress {
+	height: 2px;
+	width: 100%;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.08);
 	overflow: hidden;
 	flex-shrink: 0;
 }
 
-.light-mode .converter-notch-progress {
+.light-mode .notification-notch-progress {
 	background: rgba(0, 0, 0, 0.08);
 }
 
-.converter-notch-progress-fill {
+.notification-notch-progress-fill {
+	width: 100%;
 	height: 100%;
-	background: var(--zenith-text, #ffffff);
-	opacity: 0.45;
-	transition: width 0.1s linear;
+	background: #38bdf8;
+	opacity: 0.78;
+	transform-origin: left center;
+	animation-name: notch-toast-countdown;
+	animation-timing-function: linear;
+	animation-fill-mode: forwards;
 }
 
-.zenith-notch.is-converter-completed .converter-notch-progress-fill {
-	background: #4ade80;
-	opacity: 0.72;
+@keyframes notch-toast-countdown {
+	from {
+		transform: scaleX(1);
+	}
+	to {
+		transform: scaleX(0);
+	}
 }
 
-.zenith-notch.is-converter-failed .converter-notch-progress-fill {
-	background: #f87171;
-	opacity: 0.72;
+[dir="rtl"] .notification-notch-progress-fill {
+	transform-origin: right center;
+}
+
+.light-mode .notification-notch-progress-fill {
+	background: #0284c7;
+}
+
+/* Windows Notifications Inbox inside NotificationPanel */
+.notif-controls-card {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 5px 7px;
+	border-radius: 10px;
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.04));
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	flex-shrink: 0;
+}
+
+.notif-control-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.notif-control-copy {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.notif-control-label {
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 1.2;
+}
+
+.notif-control-sub {
+	font-size: 9px;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.58));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notif-inbox-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding: 0 2px;
+	flex-shrink: 0;
+}
+
+.notif-inbox-heading {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.65));
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.notif-inbox-count {
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.1));
+	color: var(--zenith-text, #ffffff);
+	font-size: 9.5px;
+	font-variant-numeric: tabular-nums;
+}
+
+.notif-clear-btn {
+	appearance: none;
+	border: none;
+	background: transparent;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.65));
+	font: inherit;
+	font-size: 10px;
+	font-weight: 600;
+	padding: 2px 6px;
+	border-radius: 6px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	cursor: pointer;
+}
+
+.notif-clear-btn:hover {
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.08));
+	color: var(--zenith-text, #ffffff);
+}
+
+.notif-inbox-empty {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 10.5px;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.5));
+	text-align: center;
+	padding: 8px;
+}
+
+.notif-inbox-list {
+	list-style: none;
+	margin: 0;
+	padding: 0 2px 0 0;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+
+.notif-inbox-list::-webkit-scrollbar {
+	width: 4px;
+}
+
+.notif-inbox-list::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.notif-inbox-list::-webkit-scrollbar-thumb {
+	background: var(--zenith-scrollbar-thumb, rgba(255, 255, 255, 0.12));
+	border-radius: 2px;
+}
+
+.notif-inbox-card {
+	padding: 6px 8px;
+	border-radius: 9px;
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.045));
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	cursor: pointer;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	transition: background 0.15s ease;
+}
+
+.notif-inbox-card:hover {
+	background: var(--zenith-border, rgba(255, 255, 255, 0.09));
+}
+
+.notif-inbox-meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.notif-inbox-app {
+	flex: 1;
+	min-width: 0;
+	font-size: 9.5px;
+	font-weight: 600;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.65));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notif-inbox-time {
+	font-size: 9px;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.5));
+	font-variant-numeric: tabular-nums;
+	flex-shrink: 0;
+}
+
+.notif-inbox-dismiss {
+	appearance: none;
+	border: none;
+	background: transparent;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.55));
+	width: 18px;
+	height: 18px;
+	border-radius: 999px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.notif-inbox-dismiss:hover {
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.12));
+	color: var(--zenith-text, #ffffff);
+}
+
+.notif-inbox-title {
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.25;
+	color: var(--zenith-text, #ffffff);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.notif-inbox-body {
+	font-size: 10px;
+	line-height: 1.3;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.7));
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	word-break: break-word;
+}
+
+.notif-inbox-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 3px;
+	flex-wrap: wrap;
+}
+
+.notif-inbox-action-btn {
+	appearance: none;
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.12));
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.07));
+	color: var(--zenith-text, #ffffff);
+	border-radius: 999px;
+	height: 19px;
+	padding: 0 8px;
+	font: inherit;
+	font-size: 9.5px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.notif-inbox-action-btn:hover {
+	background: var(--zenith-border, rgba(255, 255, 255, 0.16));
 }
 
 /* Pills Grid */

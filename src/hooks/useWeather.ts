@@ -107,7 +107,7 @@ async function fetchWeatherForCoords(
 
 	const data = await response.json();
 
-	if (!data?.current?.temperature_2m) {
+	if (typeof data?.current?.temperature_2m !== "number") {
 		throw new Error("Invalid weather API response shape");
 	}
 
@@ -260,21 +260,26 @@ export function useWeather(enabled: boolean) {
 			.catch(() => {});
 	}, []);
 
-	// Listen for temp unit changes
+	// Listen for temp unit & city changes
 	useEffect(() => {
-		const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (event) => {
-			const { key, value } = event.payload;
-			if (key === "temp-unit") {
-				setTempUnit(value ? "fahrenheit" : "celsius");
+		const normalizeUnit = (val: unknown): "fahrenheit" | "celsius" => {
+			if (typeof val === "boolean") return val ? "fahrenheit" : "celsius";
+			return String(val) === "fahrenheit" ? "fahrenheit" : "celsius";
+		};
+		const handleEvent = (key: string, value: unknown) => {
+			if (key === "zenith-temp-unit" || key === "temp-unit") {
+				setTempUnit(normalizeUnit(value));
+			} else if (key === "zenith-weather-city" || key === "weather-city") {
+				setCityName(String(value || ""));
 			}
+		};
+		const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (event) => {
+			handleEvent(event.payload.key, event.payload.value);
 		});
 		const unlistenExternal = listen<{ key: string; value: unknown }>(
 			"settings-external-changed",
 			(event) => {
-				const { key, value } = event.payload;
-				if (key === "zenith-temp-unit") {
-					setTempUnit(String(value));
-				}
+				handleEvent(event.payload.key, event.payload.value);
 			}
 		);
 		return () => {
@@ -299,19 +304,6 @@ export function useWeather(enabled: boolean) {
 			unlisten.then((fn) => fn());
 		};
 	}, [enabled, doFetch]);
-
-	// Listen for city name changes from Settings
-	useEffect(() => {
-		const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (event) => {
-			const { key, value } = event.payload;
-			if (key === "weather-city") {
-				setCityName(String(value || ""));
-			}
-		});
-		return () => {
-			unlisten.then((fn) => fn());
-		};
-	}, []);
 
 	// Initial fetch + 30-min interval
 	useEffect(() => {

@@ -1107,20 +1107,11 @@ pub async fn get_app_icon(
     if aumid_opt.is_some() || packaged_exe {
         let path_owned = path.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let _ = unsafe {
-                windows::Win32::System::Com::CoInitializeEx(
-                    None,
-                    windows::Win32::System::Com::COINIT_MULTITHREADED,
-                )
-            };
-            let icon = match aumid_opt {
+            let _com = crate::utils::ComGuard::new_mta();
+            match aumid_opt {
                 Some(aumid) => icon_from_aumid(&aumid),
                 None => packaged_exe_icon(&path_owned),
-            };
-            unsafe {
-                windows::Win32::System::Com::CoUninitialize();
             }
-            icon
         })
         .await
         .unwrap_or(None);
@@ -1138,22 +1129,18 @@ pub async fn get_app_icon(
     if let Some(h) = hwnd {
         let path_owned = path.clone();
         let result = tauri::async_runtime::spawn_blocking(move || unsafe {
-            use windows::Win32::System::Com::{
-                CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
-            };
             use windows::Win32::UI::WindowsAndMessaging::{
-                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, ICON_BIG, SMTO_ABORTIFHUNG,
-                WM_GETICON,
+                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, GCLP_HICONSM, ICON_BIG,
+                SMTO_ABORTIFHUNG, WM_GETICON,
             };
 
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = crate::utils::ComGuard::new_mta();
 
             // Browser-hosted PWAs (Store apps, installed web apps) only expose the
             // browser icon on the window itself; resolve the app identity from the
             // window's AppUserModelID (or the process command line as fallback).
             if is_browser_host_process(&path_owned) {
                 if let Some(icon) = pwa_icon_for_window(HWND(h as *mut _), &path_owned) {
-                    CoUninitialize();
                     return Some(icon);
                 }
             }
@@ -1167,7 +1154,7 @@ pub async fn get_app_icon(
             if h_icon.is_invalid() {
                 h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
                     h_hwnd,
-                    windows::Win32::UI::WindowsAndMessaging::GCL_HICON,
+                    GCLP_HICONSM,
                 )
                     as *mut _);
             }
@@ -1188,14 +1175,11 @@ pub async fn get_app_icon(
                 }
             }
 
-            let res = if !h_icon.is_invalid() {
+            if !h_icon.is_invalid() {
                 icon_to_base64(h_icon)
             } else {
                 None
-            };
-
-            CoUninitialize();
-            res
+            }
         })
         .await
         .unwrap_or(None);
@@ -1213,11 +1197,10 @@ pub async fn get_app_icon(
     let path_clone = path.clone();
     let ck_clone = cache_key.clone();
     let file_icon = tauri::async_runtime::spawn_blocking(move || unsafe {
-        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
         use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
         use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _com = crate::utils::ComGuard::new_mta();
         let result = {
             let ((actual_path, args), is_lnk) = if path_clone.to_lowercase().ends_with(".lnk") {
                 (
@@ -1276,7 +1259,6 @@ pub async fn get_app_icon(
             }
             icon_data
         };
-        CoUninitialize();
         result
     })
     .await
@@ -1347,7 +1329,9 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
     vec![
         AppInfo {
             name: "File Explorer".into(),
-            path: "C:\\Windows\\explorer.exe".into(),
+            path: std::env::var("SystemRoot")
+                .map(|root| format!("{root}\\explorer.exe"))
+                .unwrap_or_else(|_| "explorer.exe".into()),
             icon: None,
             is_running: false,
             hwnd: None,

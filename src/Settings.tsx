@@ -3,8 +3,7 @@ import { createRoot } from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, Monitor, Layers, MousePointer, Languages, Info, Megaphone, CheckSquare, Compass, ArrowRightLeft, ChevronDown } from "lucide-react";
+import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, Monitor, Layers, MousePointer, Languages, Info, CheckSquare, Compass, ArrowRightLeft, ChevronDown } from "lucide-react";
 import { ZenithAiIcon } from "./icons/ZenithAiIcon";
 import {
 	useSettings,
@@ -21,7 +20,6 @@ import {
 	AboutTab
 } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
-import { useAnnouncement } from "./hooks/useAnnouncement";
 import { LanguageProvider, useI18n } from "./i18n";
 import { initTheme } from "./theme";
 import "./Settings.css";
@@ -58,7 +56,6 @@ function SettingsApp() {
 	const [mouseGroupOpen, setMouseGroupOpen] = useState(false);
 	const [isMaximized, setIsMaximized] = useState(false);
 	const settings = useSettings();
-	const { announcement, dismissed, dismiss } = useAnnouncement();
 	const { dir, t } = useI18n();
 	const isMouseTabActive = activeTab === "mouse-compass" || activeTab === "mouse-converter";
 
@@ -289,28 +286,6 @@ function SettingsApp() {
 							<span>{t.settingsWindow.saveError}</span>
 							<button onClick={settings.dismissSaveError} aria-label={t.settingsWindow.dismissSaveError}>
 								<X size={14} strokeWidth={2} />
-							</button>
-						</div>
-					)}
-					{announcement && !dismissed && (
-						<div className={`announcement-banner severity-${announcement.severity}`}>
-							<Megaphone size={14} className="announcement-banner-icon" />
-							<div className="announcement-banner-text">
-								<span className="announcement-banner-title">{announcement.title}</span>
-								{announcement.body && (
-									<span className="announcement-banner-body">{announcement.body}</span>
-								)}
-							</div>
-							{announcement.url && (
-								<button
-									className="announcement-banner-link"
-									onClick={() => openUrl(announcement.url!)}
-								>
-									{t.common.learnMore}
-								</button>
-							)}
-							<button className="announcement-banner-close" onClick={dismiss} title={t.common.dismiss}>
-								<X size={12} strokeWidth={2.2} />
 							</button>
 						</div>
 					)}

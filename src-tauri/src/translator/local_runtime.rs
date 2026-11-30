@@ -38,6 +38,7 @@ struct ServerState {
 }
 
 static SERVER_PROC: OnceLock<Mutex<Option<ServerState>>> = OnceLock::new();
+static SERVER_START_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static DOWNLOAD_STATE: OnceLock<Mutex<LocalDownloadStatus>> = OnceLock::new();
 static CANCEL_DOWNLOAD: AtomicBool = AtomicBool::new(false);
 static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -509,14 +510,28 @@ fn extract_runtime_zip(zip_path: &Path, out_dir: &Path) -> Result<(), String> {
 
 pub fn delete_local_model(app: &AppHandle) -> Result<(), String> {
     stop_local_server();
-    let zenith_model = translator_models_dir(app).join(LOCAL_MODEL_FILENAME);
-    if zenith_model.exists() {
-        std::fs::remove_file(&zenith_model)
-            .map_err(|e| format!("Failed to delete model: {e}"))?;
+    let mut candidates = vec![translator_models_dir(app)];
+    if let Ok(base) = app.path().app_config_dir() {
+        candidates.push(base.join("ai").join("models"));
+        candidates.push(base.join("models"));
     }
-    let part = translator_models_dir(app).join(format!("{LOCAL_MODEL_FILENAME}.part"));
-    if part.exists() {
-        let _ = std::fs::remove_file(&part);
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        candidates.push(
+            PathBuf::from(appdata)
+                .join("AntigravityTranslator")
+                .join("models"),
+        );
+    }
+    for dir in candidates {
+        let model = dir.join(LOCAL_MODEL_FILENAME);
+        if model.exists() {
+            std::fs::remove_file(&model)
+                .map_err(|e| format!("Failed to delete model: {e}"))?;
+        }
+        let part = dir.join(format!("{LOCAL_MODEL_FILENAME}.part"));
+        if part.exists() {
+            let _ = std::fs::remove_file(&part);
+        }
     }
     update_and_emit(app, |s| {
         s.downloading = false;
@@ -553,6 +568,10 @@ fn find_free_port() -> Result<u16, String> {
 }
 
 pub async fn ensure_server_running(app: &AppHandle) -> Result<u16, String> {
+    let _start_guard = SERVER_START_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
     start_idle_watcher_once(app);
     touch_activity();
     if !is_runtime_ready(app) {

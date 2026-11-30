@@ -162,6 +162,7 @@ export function AiChatNotchPanel({
 			}
 		} catch (e) {
 			console.error("Failed to prepare attachments:", e);
+			setSendError(String(e));
 		} finally {
 			setPreparingCount((n) => Math.max(0, n - paths.length));
 		}

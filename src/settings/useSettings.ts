@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, emit } from "@tauri-apps/api/event";
-import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { getVersion } from "@tauri-apps/api/app";
 import type { UpdateCheckResult } from "../updater";
 import { useSettingsSync } from "../hooks/useSettingsSync";
@@ -916,20 +915,32 @@ export function useSettings() {
 		invoke<DisplayInfo[]>("get_available_displays")
 			.then((disps) => {
 				setDisplays(disps);
-				if (disps.length <= 1) {
+				if (disps.length === 1) {
 					if (localStorage.getItem("zenith-notch-display") !== "primary") {
 						setNotchDisplay("primary");
-						saveSetting("zenith-notch-display", "primary");
+						try {
+							localStorage.setItem("zenith-notch-display", "primary");
+						} catch {}
+						invoke<void>("save_setting", {
+							key: "zenith-notch-display",
+							value: "primary"
+						}).catch(() => {});
 					}
 					if (localStorage.getItem("zenith-dock-display") !== "primary") {
 						setDockDisplay("primary");
-						saveSetting("zenith-dock-display", "primary");
+						try {
+							localStorage.setItem("zenith-dock-display", "primary");
+						} catch {}
+						invoke<void>("save_setting", {
+							key: "zenith-dock-display",
+							value: "primary"
+						}).catch(() => {});
 					}
 				}
 			})
 			.catch(() => {});
 
-		isEnabled()
+		invoke<boolean>("get_autostart_enabled")
 			.then(setAutostart)
 			.catch(() => {});
 
@@ -955,7 +966,7 @@ export function useSettings() {
 				return;
 			}
 			const parsed = typeof v === "number" ? v : parseInt(String(v), 10);
-			const clamped = Number.isFinite(parsed) ? Math.min(5000, Math.max(500, Math.round(parsed))) : 2000;
+			const clamped = Number.isFinite(parsed) ? Math.min(5000, Math.max(0, Math.round(parsed))) : 2000;
 			setNotchWorkLastDelayMs(clamped);
 			setNotchWorkDelay(String(clamped));
 		},
@@ -978,19 +989,20 @@ export function useSettings() {
 		"zenith-weather-enabled": setWeatherEnabled,
 		"zenith-calendar-enabled": setCalendarEnabled,
 		"zenith-prayer-enabled": setPrayerEnabled,
-		"zenith-prayer-city": setPrayerCity,
-		"zenith-prayer-country": setPrayerCountry,
+		"zenith-prayer-city": (v: unknown) => setPrayerCity(String(v ?? "")),
+		"zenith-prayer-country": (v: unknown) => setPrayerCountry(String(v ?? "")),
 		"zenith-prayer-location-mode": (v: unknown) => setPrayerLocationMode(v === "manual" ? "manual" : "auto"),
-		"zenith-prayer-method": setPrayerMethod,
-		"zenith-prayer-time-offset": setPrayerTimeOffset,
-		"zenith-prayer-alert-type": setPrayerAlertType,
+		"zenith-prayer-method": (v: unknown) => setPrayerMethod(String(v ?? "5")),
+		"zenith-prayer-time-offset": (v: unknown) => setPrayerTimeOffset(String(v ?? "0")),
+		"zenith-prayer-alert-type": (v: unknown) =>
+			setPrayerAlertType(String(v ?? "sound_notification")),
 		"zenith-prayer-pre-alert": setPrayerPreAlert,
 		"zenith-prayer-notch-popup": setPrayerNotchPopup,
-		"zenith-prayer-lat": setPrayerLat,
-		"zenith-prayer-lon": setPrayerLon,
-		"zenith-notifications-enabled": setNotificationsEnabled,
-		"zenith-notifications-silent": setNotificationsSilent,
-		"zenith-notifications-notch-enabled": setNotificationsNotchEnabled,
+		"zenith-prayer-lat": (v: unknown) => setPrayerLat(String(v ?? "")),
+		"zenith-prayer-lon": (v: unknown) => setPrayerLon(String(v ?? "")),
+		"zenith-notifications-enabled": (v: unknown) => setNotificationsEnabled(v !== false && v !== "false"),
+		"zenith-notifications-silent": (v: unknown) => setNotificationsSilent(v === true || v === "true"),
+		"zenith-notifications-notch-enabled": (v: unknown) => setNotificationsNotchEnabled(v !== false && v !== "false"),
 		"zenith-timer-sound-enabled": setTimerSoundEnabled,
 		"zenith-music-mode-enabled": setMusicModeEnabled,
 		"zenith-notch-remember-panel": setNotchRememberPanel,
@@ -1005,6 +1017,7 @@ export function useSettings() {
 		"zenith-media-compact-glow-enabled": setMediaCompactGlowEnabled,
 		"zenith-media-layout": setMediaLayout,
 		"zenith-scale": setScale,
+		"zenith-autostart": (v: unknown) => setAutostart(Boolean(v)),
 		"zenith-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
 		"zenith-auto-update": setAutoUpdate,
 		"zenith-theme-mode": setThemeMode,
@@ -1074,10 +1087,12 @@ export function useSettings() {
 					: "inherit"
 			),
 		"zenith-ai-chat-system-prompt": (v: unknown) => setAiChatSystemPrompt(String(v ?? "")),
-		"zenith-local-ai-idle-timeout": (v: unknown) =>
+		"zenith-local-ai-idle-timeout": (v: unknown) => {
+			const raw = String(v ?? "0");
 			setLocalAiIdleTimeout(
-				v === "60" || v === "300" || v === "600" || v === "900" ? v : "0"
-			),
+				raw === "60" || raw === "300" || raw === "600" || raw === "900" ? raw : "0"
+			);
+		},
 		"zenith-voice-enabled": (v: unknown) => setVoiceEnabled(v !== false && v !== "false"),
 		"zenith-voice-engine": (v: unknown) => setVoiceEngine(v === "groq" ? "groq" : "local"),
 		"zenith-voice-model": (v: unknown) =>
@@ -1260,23 +1275,21 @@ export function useSettings() {
 
 	// ── Autostart ──
 	const toggleAutostart = async () => {
+		const next = !autostart;
+		if (next && import.meta.env.DEV) {
+			console.warn("Autostart cannot be enabled from dev mode (would register debug binary).");
+			setAutostart(false);
+			return;
+		}
 		try {
-			const currentlyEnabled = await isEnabled();
-			if (currentlyEnabled) {
-				await disable();
-				setAutostart(false);
-			} else {
-				if (import.meta.env.DEV) {
-					console.warn(
-						"Autostart cannot be enabled from dev mode (would register debug binary)."
-					);
-					setAutostart(false);
-					return;
-				}
-				await enable();
-				setAutostart(true);
-			}
-		} catch (err) {}
+			const actual = await invoke<boolean>("set_autostart_enabled", { enabled: next });
+			setAutostart(actual);
+		} catch (err) {
+			console.error("Failed to toggle autostart:", err);
+			invoke<boolean>("get_autostart_enabled")
+				.then(setAutostart)
+				.catch(() => {});
+		}
 	};
 
 	// ── Simple boolean toggles ──
@@ -1646,7 +1659,6 @@ export function useSettings() {
 	const toggleDock = () => {
 		const next = !dockEnabled;
 		setDockEnabled(next);
-		saveSetting("zenith-dock-enabled", String(next));
 		saveSetting("zenith-dock-enabled", String(next));
 	};
 
@@ -2196,7 +2208,7 @@ export function useSettings() {
 
 			const keep = new Set(["zenith-first-run", "zenith-app-version"]);
 			for (const key of Object.keys(localStorage)) {
-				if ((key.startsWith("zenith-") || key.startsWith("zenith-")) && !keep.has(key)) {
+				if ((key.startsWith("zenith-") || key.startsWith("bloom-")) && !keep.has(key)) {
 					localStorage.removeItem(key);
 				}
 			}

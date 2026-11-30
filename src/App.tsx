@@ -32,10 +32,10 @@ import { CompactMediaPlayer } from "./CompactMediaPlayer";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
-import { useAnnouncement } from "./hooks/useAnnouncement";
 import { useVoiceNotch } from "./hooks/useVoiceNotch";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { NotchNotificationBanner } from "./notch/components/NotchNotificationBanner";
+import { useWindowsNotifications } from "./notch/hooks/useWindowsNotifications";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import type { WidgetConfig } from "./components/StatusWidgetConfig";
@@ -52,6 +52,7 @@ import type { TasksNotchConfig, TasksSubTab } from "./types/tasks";
 import type { AiChatNotchConfig, AiChatProviderChoice } from "./types/aiChat";
 import { NotificationPanel } from "./components/NotificationPanel";
 import { usePrayerTimes, formatPrayerTime } from "./hooks/usePrayerTimes";
+import { qrToSvgPaths } from "./utils/qrCode";
 import {
 	Cpu,
 	MemoryStick,
@@ -61,9 +62,9 @@ import {
 	Play,
 	Pause,
 	RotateCcw,
-	Megaphone,
 	Type,
 	X,
+	QrCode,
 	Check,
 	CheckCircle2,
 	AlertCircle,
@@ -456,6 +457,7 @@ interface ShelfItem {
 	path?: string;
 	text?: string;
 	timestamp: number;
+	source?: "local" | "lan-drop";
 }
 
 type NotchPanelMode =
@@ -465,7 +467,6 @@ type NotchPanelMode =
 	| "prayer"
 	| "tasks"
 	| "ai-chat"
-	| "announcement"
 	| "translator"
 	| "converter"
 	| "voice"
@@ -720,7 +721,7 @@ function App() {
 	}, []);
 
 	// Only the main notch schedules alerts and plays the athan; the other notches follow it.
-	const prayerTimes = usePrayerTimes({ owner: windowLabel === "main" || windowLabel === "" });
+	const prayerTimes = usePrayerTimes({ owner: windowLabel === "main" });
 	const showAthanBanner = prayerTimes.athanBannerVisible;
 
 	// Update state
@@ -769,17 +770,6 @@ function App() {
 		};
 	}, [windowLabel, notchMode, triggerEventPeek]);
 
-	// Remote announcement shown as a persistent notch card until dismissed.
-	const {
-		announcement,
-		dismissed: announcementDismissed,
-		dismiss: dismissAnnouncement
-	} = useAnnouncement();
-	const announcementShownRef = useRef<string | null>(null);
-	const announcementOpen = !!announcement && !announcementDismissed;
-	const announcementOpenRef = useRef(false);
-	announcementOpenRef.current = announcementOpen;
-
 	const [notchTranslation, setNotchTranslation] = useState<NotchTranslationState | null>(null);
 	const [notchTranslationCopied, setNotchTranslationCopied] = useState(false);
 	const [notchTranslationRemainingPct, setNotchTranslationRemainingPct] = useState(100);
@@ -788,7 +778,6 @@ function App() {
 	notchTranslationOpenRef.current = notchTranslationOpen;
 
 	const [notchConverterToast, setNotchConverterToast] = useState<NotchConverterToastState | null>(null);
-	const [notchConverterRemainingPct, setNotchConverterRemainingPct] = useState(100);
 	const notchConverterOpen = notchConverterToast !== null;
 	const notchConverterOpenRef = useRef(false);
 	notchConverterOpenRef.current = notchConverterOpen;
@@ -796,6 +785,7 @@ function App() {
 
 	const addShelfTextRef = useRef<(text: string) => void>(() => {});
 	const { voiceState, setVoiceState, voiceLevel, voiceOpen, voiceOpenRef } = useVoiceNotch({
+		windowLabel,
 		getRestingMode: () => restingModeRef.current,
 		addShelfTextRef,
 		onExpand: () => setIsExpanded(true),
@@ -814,7 +804,9 @@ function App() {
 		if (raw === "auto-hide") return "smart";
 		return raw;
 	});
-	const [dndActive, setDndActive] = useState(false);
+	const [notificationBannerOpen, setNotificationBannerOpen] = useState(false);
+	const notificationBannerOpenRef = useRef(false);
+	notificationBannerOpenRef.current = notificationBannerOpen;
 	const [dockEnabled, setDockEnabled] = useState(
 		() => localStorage.getItem("zenith-dock-enabled") === "true"
 	);
@@ -901,12 +893,14 @@ function App() {
 		eventPeek ||
 		notchTranslationOpen ||
 		notchConverterOpen ||
+		notificationBannerOpen ||
 		voiceOpen;
 	const isHidden =
 		!startupAnimating &&
 		!showAthanBanner &&
 		!notchTranslationOpen &&
 		!notchConverterOpen &&
+		!notificationBannerOpen &&
 		!voiceOpen &&
 		(notchMode === "smart" || notchMode === "work") &&
 		isOverlapped &&
@@ -1173,24 +1167,30 @@ function App() {
 	);
 
 	const toggleNotificationsSetting = () => {
-		const next = !notificationsEnabled;
-		setNotificationsEnabled(next);
-		localStorage.setItem("zenith-notifications-enabled", String(next));
-		invoke("save_setting", { key: "zenith-notifications-enabled", value: String(next) }).catch(console.error);
+		setNotificationsEnabled((prev) => {
+			const next = !prev;
+			localStorage.setItem("zenith-notifications-enabled", String(next));
+			invoke("save_setting", { key: "zenith-notifications-enabled", value: String(next) }).catch(console.error);
+			return next;
+		});
 	};
 
 	const toggleNotificationsSilentSetting = () => {
-		const next = !notificationsSilent;
-		setNotificationsSilent(next);
-		localStorage.setItem("zenith-notifications-silent", String(next));
-		invoke("save_setting", { key: "zenith-notifications-silent", value: String(next) }).catch(console.error);
+		setNotificationsSilent((prev) => {
+			const next = !prev;
+			localStorage.setItem("zenith-notifications-silent", String(next));
+			invoke("save_setting", { key: "zenith-notifications-silent", value: String(next) }).catch(console.error);
+			return next;
+		});
 	};
 
 	const toggleNotificationsNotchSetting = () => {
-		const next = !notificationsNotchEnabled;
-		setNotificationsNotchEnabled(next);
-		localStorage.setItem("zenith-notifications-notch-enabled", String(next));
-		invoke("save_setting", { key: "zenith-notifications-notch-enabled", value: String(next) }).catch(console.error);
+		setNotificationsNotchEnabled((prev) => {
+			const next = !prev;
+			localStorage.setItem("zenith-notifications-notch-enabled", String(next));
+			invoke("save_setting", { key: "zenith-notifications-notch-enabled", value: String(next) }).catch(console.error);
+			return next;
+		});
 	};
 
 	const [settingsTimerSoundEnabled, setSettingsTimerSoundEnabled] = useState(
@@ -1279,6 +1279,9 @@ function App() {
 				setSettingsWeatherEnabled(getVal("zenith-weather-enabled", "true") !== "false");
 				setSettingsCalendarEnabled(getVal("zenith-calendar-enabled", "true") !== "false");
 				setSettingsPrayerEnabled(getVal("zenith-prayer-enabled", "true") !== "false");
+				setNotificationsEnabled(getVal("zenith-notifications-enabled", "true") !== "false");
+				setNotificationsSilent(getVal("zenith-notifications-silent", "false") === "true");
+				setNotificationsNotchEnabled(getVal("zenith-notifications-notch-enabled", "true") !== "false");
 				setTasksConfig({
 					enabled: getVal("zenith-tasks-enabled", "true") !== "false",
 					defaultTab:
@@ -1342,6 +1345,7 @@ function App() {
 				);
 				setSettingsCornersEnabled(getVal("zenith-corners-enabled", "false") === "true");
 				setNotchFloating(getVal("zenith-notch-floating", "true") !== "false");
+				setMediaLayout(getVal("zenith-media-layout", "classic") === "compact" ? "compact" : "classic");
 				setTimeFormat24h(getVal("zenith-time-format-24h") === "true");
 
 				const thresholdStr = getVal("zenith-low-battery-threshold", "20");
@@ -1372,11 +1376,13 @@ function App() {
 					const firstRun = localStorage.getItem("zenith-first-run") === null;
 					if (firstRun) {
 						if (!import.meta.env.DEV) {
-							import("@tauri-apps/plugin-autostart").then(({ enable, isEnabled }) => {
-								isEnabled().then((enabled) => {
-									if (!enabled) enable().catch(() => {});
-								});
-							});
+							invoke<boolean>("get_autostart_enabled")
+								.then((enabled) => {
+									if (!enabled) {
+										return invoke("set_autostart_enabled", { enabled: true });
+									}
+								})
+								.catch(() => {});
 						}
 						localStorage.setItem("zenith-first-run", "done");
 					}
@@ -1455,7 +1461,6 @@ function App() {
 				setIsEdgeHovered(payload.hovered);
 				if (payload.hovered) {
 					releaseDeferredRef.current = false;
-					setIsHovered(true);
 				}
 			} else {
 				if (payload && isWorkNeverOverlappedRef.current) {
@@ -1465,7 +1470,6 @@ function App() {
 				setIsEdgeHovered(payload);
 				if (payload) {
 					releaseDeferredRef.current = false;
-					setIsHovered(true);
 				}
 			}
 		});
@@ -1495,9 +1499,9 @@ function App() {
 			"zenith-weather-enabled": setSettingsWeatherEnabled,
 			"zenith-calendar-enabled": setSettingsCalendarEnabled,
 			"zenith-prayer-enabled": setSettingsPrayerEnabled,
-			"zenith-notifications-enabled": (v: unknown) => setNotificationsEnabled(v !== "false"),
-			"zenith-notifications-silent": (v: unknown) => setNotificationsSilent(v === "true"),
-			"zenith-notifications-notch-enabled": (v: unknown) => setNotificationsNotchEnabled(v !== "false"),
+			"zenith-notifications-enabled": (v: unknown) => setNotificationsEnabled(v !== false && v !== "false"),
+			"zenith-notifications-silent": (v: unknown) => setNotificationsSilent(v === true || v === "true"),
+			"zenith-notifications-notch-enabled": (v: unknown) => setNotificationsNotchEnabled(v !== false && v !== "false"),
 			"zenith-timer-sound-enabled": setSettingsTimerSoundEnabled,
 			"zenith-music-mode-enabled": setSettingsMusicModeEnabled,
 			"zenith-notch-remember-panel": setRememberPanelEnabled,
@@ -1526,7 +1530,7 @@ function App() {
 				}
 				const parsed = typeof v === "number" ? v : parseInt(String(v), 10);
 				setNotchWorkDelay(
-					Number.isFinite(parsed) ? String(Math.min(10000, Math.max(500, Math.round(parsed)))) : "2000"
+					Number.isFinite(parsed) ? String(Math.min(10000, Math.max(0, Math.round(parsed)))) : "0"
 				);
 			},
 			"zenith-notch-position": (v: unknown) =>
@@ -1696,8 +1700,27 @@ function App() {
 		};
 	}, [windowLabel, systemSettingsReady, waitForStartupSplash, dockEnabled, dockMode, notchMode]);
 
-	// Notch panel mode state: 'music', 'calendar', 'command-center', 'announcement', 'shelf', or 'status'
+	// Notch panel mode state: 'music', 'calendar', 'command-center', 'shelf', or 'status'
 	const [notchPanelMode, setNotchPanelMode] = useState<NotchPanelMode>("status");
+
+	const canShowNotificationBanner =
+		!showAthanBanner && !isOpen && (notchPanelMode === "status" || notchPanelMode === "music");
+	const winNotifications = useWindowsNotifications({
+		windowLabel,
+		notificationsEnabled,
+		notificationsNotchEnabled,
+		notificationsSilent,
+		isHovered,
+		isNotchHovered,
+		isVisible,
+		canShowBanner: canShowNotificationBanner,
+		triggerEventPeek
+	});
+	const showNotificationBanner = Boolean(winNotifications.activeBanner) && canShowNotificationBanner;
+
+	useEffect(() => {
+		setNotificationBannerOpen(showNotificationBanner);
+	}, [showNotificationBanner]);
 
 	// Shelf: files and selected text stashed in the notch via drag-and-drop.
 	// Files are stored as plain paths (references, never copies). Session-scoped
@@ -1806,6 +1829,89 @@ function App() {
 			.then(setShelfDragIcon)
 			.catch(() => {});
 	}, []);
+
+	// LAN Drop QR sharing state
+	type LanDropSession = {
+		url: string;
+		ip: string;
+		port: number;
+		token: string;
+		file_count: number;
+		expires_in_secs: number;
+	};
+	const [lanDropSession, setLanDropSession] = useState<LanDropSession | null>(null);
+	const [lanDropRemaining, setLanDropRemaining] = useState(0);
+	const [lanDropError, setLanDropError] = useState<string | null>(null);
+	const [lanDropCopied, setLanDropCopied] = useState(false);
+	const [lanDropLoading, setLanDropLoading] = useState(false);
+
+	const lanDropSvg = useMemo(
+		() => (lanDropSession ? qrToSvgPaths(lanDropSession.url, 4) : null),
+		[lanDropSession]
+	);
+
+	const stopLanDrop = useCallback(async () => {
+		setLanDropSession(null);
+		setLanDropRemaining(0);
+		setLanDropError(null);
+		await invoke("lan_drop_stop").catch(() => {});
+	}, []);
+
+	const startLanDrop = useCallback(async () => {
+		if (lanDropLoading) return;
+		setLanDropLoading(true);
+		setLanDropError(null);
+		try {
+			const payload = shelfItemsRef.current.map((item) => ({
+				path: item.type === "file" ? (item.path ?? null) : null,
+				name: item.name,
+				text: item.type === "text" ? (item.text ?? "") : null
+			}));
+			const info = await invoke<LanDropSession>("lan_drop_start", {
+				items: payload,
+				lang
+			});
+			setLanDropSession(info);
+			setLanDropRemaining(info.expires_in_secs);
+		} catch (e) {
+			const msg = typeof e === "string" ? e : t.notchUi.shelfLanDropError;
+			setLanDropError(msg);
+		} finally {
+			setLanDropLoading(false);
+		}
+	}, [lanDropLoading, lang, t.notchUi.shelfLanDropError]);
+
+	useEffect(() => {
+		if (!lanDropSession) return;
+		const timer = window.setInterval(() => {
+			setLanDropRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
+		}, 1000);
+		return () => window.clearInterval(timer);
+	}, [lanDropSession]);
+
+	useEffect(() => {
+		if (windowLabel !== "main") return;
+		const unsubs = [
+			listen<{ path: string; name: string; size: number }>("lan-drop-received", (e) => {
+				if (e.payload?.path) {
+					addShelfItems([e.payload.path], "lan-drop");
+					showShelfNotice(t.notchUi.shelfLanDropReceived(e.payload.name));
+				}
+			}),
+			listen<{ name: string }>("lan-drop-downloaded", (e) => {
+				if (e.payload?.name) {
+					showShelfNotice(t.notchUi.shelfLanDropDownloaded(e.payload.name));
+				}
+			}),
+			listen("lan-drop-closed", () => {
+				setLanDropSession(null);
+				setLanDropRemaining(0);
+			})
+		];
+		return () => {
+			unsubs.forEach((p) => p.then((f) => f()));
+		};
+	}, [windowLabel, t.notchUi]);
 
 	// Picking a file back up is a drag-out gesture: press, move past a small
 	// threshold, and the OS takes over the drag. A press without movement is a
@@ -1938,11 +2044,20 @@ function App() {
 	const rememberPanelRef = useRef<(panel: NotchPanel) => void>(() => {});
 	const notchPinnedRef = useRef(false);
 	const releaseDeferredRef = useRef(false);
+	const clockHoverTimerRef = useRef<number | null>(null);
+	const cancelClockHover = useCallback(() => {
+		if (clockHoverTimerRef.current !== null) {
+			window.clearTimeout(clockHoverTimerRef.current);
+			clockHoverTimerRef.current = null;
+		}
+	}, []);
+	useEffect(() => cancelClockHover, [cancelClockHover]);
 
 	// Shared hover-release, called on DOM hover end and when the backend
 	// reports the pointer left the (now click-through) notch window. Closes an
 	// open notch, remembering its panel, and returns to the resting mode.
 	const releaseNotchHover = () => {
+		cancelClockHover();
 		// A view being typed into (a Wi-Fi password) keeps the notch open; the
 		// release happens once it lets go, if the pointer is still away.
 		if (notchPinnedRef.current) {
@@ -1966,6 +2081,9 @@ function App() {
 			return;
 		}
 		if (notchPanelModeRef.current === "voice" && voiceOpenRef.current) {
+			return;
+		}
+		if (notificationBannerOpenRef.current) {
 			return;
 		}
 		setNotchPanelMode((prev) =>
@@ -2037,7 +2155,7 @@ function App() {
 		}, 2600);
 	};
 
-	const addShelfItems = (paths: string[]) => {
+	const addShelfItems = (paths: string[], source: "local" | "lan-drop" = "local") => {
 		if (paths.length === 0) return;
 		const prev = shelfItemsRef.current;
 		const existing = new Set(prev.filter((i) => i.path).map((i) => i.path));
@@ -2050,7 +2168,8 @@ function App() {
 				type: "file",
 				name: p.split("\\").pop()?.split("/").pop() || p,
 				path: p,
-				timestamp: Date.now()
+				timestamp: Date.now(),
+				source
 			});
 		}
 		if (fresh.length === 0) return;
@@ -2145,7 +2264,6 @@ function App() {
 			const prev = notchPanelModeRef.current;
 			const hasPaths = (event.payload.paths?.length ?? 0) > 0;
 			if (hasPaths && shouldRouteDropToAi()) {
-				if (prev === "announcement") return;
 				if (!isOpenRef.current || prev !== "ai-chat") {
 					aiDragPrevModeRef.current = prev;
 					aiDragPrevOpenRef.current = isOpenRef.current;
@@ -2155,7 +2273,7 @@ function App() {
 				}
 				return;
 			}
-			if (prev === "announcement" || prev === "shelf") return;
+			if (prev === "shelf") return;
 			shelfPrevModeRef.current = prev;
 			shelfPrevOpenRef.current = isOpenRef.current;
 			shelfDragActiveRef.current = true;
@@ -2191,10 +2309,8 @@ function App() {
 				paths.length > 0 &&
 				(wasAiDrag || shouldRouteDropToAi())
 			) {
-				if (notchPanelModeRef.current !== "announcement") {
-					setIsOpen(true);
-					setNotchPanelMode("ai-chat");
-				}
+				setIsOpen(true);
+				setNotchPanelMode("ai-chat");
 				setPendingAiDropPaths(paths);
 				return;
 			}
@@ -2202,10 +2318,8 @@ function App() {
 			if (paths.length === 0 && !text) return;
 			if (paths.length > 0) addShelfItems(paths);
 			if (text) addShelfText(text);
-			if (notchPanelModeRef.current !== "announcement") {
-				setIsOpen(true);
-				setNotchPanelMode("shelf");
-			}
+			setIsOpen(true);
+			setNotchPanelMode("shelf");
 			collapseShelfSoon();
 		};
 
@@ -2230,22 +2344,6 @@ function App() {
 			unlisteners.forEach((fn) => fn());
 		};
 	}, []);
-
-	// Open the notch on an unseen announcement; stays open until dismissed.
-	useEffect(() => {
-		if (!announcement || announcementDismissed) return;
-		if (announcementShownRef.current === announcement.id) return;
-		announcementShownRef.current = announcement.id;
-		setNotchPanelMode("announcement");
-		if (notchMode === "peek") triggerEventPeek(6000);
-	}, [announcement, announcementDismissed, notchMode, triggerEventPeek]);
-
-	// Leave the announcement view once it is dismissed (or gone).
-	useEffect(() => {
-		if (notchPanelMode === "announcement" && (!announcement || announcementDismissed)) {
-			setNotchPanelMode(mediaInfo.has_media && isPlaying ? "music" : "status");
-		}
-	}, [notchPanelMode, announcement, announcementDismissed, mediaInfo.has_media, isPlaying]);
 
 	const dismissNotchTranslation = useCallback(() => {
 		setNotchTranslation(null);
@@ -2333,7 +2431,6 @@ function App() {
 
 	const dismissNotchConverterToast = useCallback(() => {
 		setNotchConverterToast(null);
-		setNotchConverterRemainingPct(100);
 		setIsOpen(false);
 		setNotchPanelMode(restingModeRef.current);
 	}, []);
@@ -2383,7 +2480,6 @@ function App() {
 				outputs: Array.isArray(p.outputs) ? p.outputs : [],
 				error: typeof p.error === "string" && p.error.trim() ? p.error.trim() : undefined
 			});
-			setNotchConverterRemainingPct(100);
 			setIsOpen(true);
 			setNotchPanelMode("converter");
 			if (notchMode === "peek" || notchMode === "smart") {
@@ -2407,23 +2503,11 @@ function App() {
 		if (!notchConverterToast || isHovered || isNotchHovered) {
 			return;
 		}
-		const totalMs = 5000;
-		const tickMs = 100;
-		let elapsed = ((100 - notchConverterRemainingPct) / 100) * totalMs;
+		const timer = window.setTimeout(() => {
+			dismissNotchConverterToast();
+		}, 5000);
 
-		const timer = window.setInterval(() => {
-			elapsed += tickMs;
-			const pct = Math.max(0, 100 - (elapsed / totalMs) * 100);
-			setNotchConverterRemainingPct(pct);
-			if (elapsed >= totalMs) {
-				window.clearInterval(timer);
-				dismissNotchConverterToast();
-			}
-		}, tickMs);
-
-		return () => window.clearInterval(timer);
-		// Re-run only when hover toggles or a new toast arrives.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		return () => window.clearTimeout(timer);
 	}, [notchConverterToast?.id, isHovered, isNotchHovered, dismissNotchConverterToast]);
 
 	// Dismiss converter toast if fullscreen activates or another panel replaces "converter".
@@ -2456,7 +2540,9 @@ function App() {
 			target.closest(".ai-chat-staged-row") ||
 			target.closest(".ai-chat-input") ||
 			target.closest(".translator-notch-content") ||
-			target.closest(".converter-notch-content")
+			target.closest(".converter-notch-content") ||
+			target.closest(".notification-notch-body") ||
+			target.closest(".notif-inbox-list")
 		) {
 			return;
 		}
@@ -2483,7 +2569,7 @@ function App() {
 	// Music and shelf remain entry points through their activity affordances.
 	const cycleNotchPanelMode = (direction: 1 | -1) => {
 		if (
-			notchPanelMode === "announcement" ||
+			notificationBannerOpenRef.current ||
 			notchPanelMode === "translator" ||
 			notchPanelMode === "converter" ||
 			notchPanelMode === "voice"
@@ -2592,10 +2678,13 @@ function App() {
 	};
 
 	useEffect(() => {
-		if (isEditingTimer) {
-			timerInputRef.current?.focus();
-			timerInputRef.current?.select();
-		}
+		if (!isEditingTimer) return;
+		invoke("set_notch_keyboard_focus", { focused: true }).catch(() => {});
+		timerInputRef.current?.focus();
+		timerInputRef.current?.select();
+		return () => {
+			invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
+		};
 	}, [isEditingTimer]);
 
 	const timerEditValid = timerDigitsToSeconds(timerEditDigits) !== null;
@@ -2697,9 +2786,14 @@ function App() {
 		mediaInfo.has_media &&
 		musicActivityVisible;
 	const collapsedMode = musicActivity && !timerActive ? "music" : "status";
-	const showMusicBubble = musicActivity && timerActive && !isOpen && isVisible && !isHidden && !showAthanBanner;
+	const showMusicBubble = musicActivity && timerActive && !isOpen && isVisible && !isHidden && !showAthanBanner && !showNotificationBanner;
 	const showShelfBubble =
-		shelfItems.length > 0 && !isOpen && isVisible && !isHidden && notchPanelMode !== "announcement" && !showAthanBanner;
+		(shelfItems.length > 0 || Boolean(lanDropSession)) &&
+		!isOpen &&
+		isVisible &&
+		!isHidden &&
+		!showAthanBanner &&
+		!showNotificationBanner;
 	restingModeRef.current = collapsedMode;
 	notchPanelModeRef.current = notchPanelMode;
 
@@ -2726,7 +2820,7 @@ function App() {
 	// Expands the notch into a panel, or into an activity's own view.
 	const openNotch = (view: NotchPanel | "music" | "shelf") => {
 		if (
-			notchPanelMode === "announcement" ||
+			notificationBannerOpenRef.current ||
 			notchPanelMode === "translator" ||
 			notchPanelMode === "converter" ||
 			notchPanelMode === "voice"
@@ -2820,7 +2914,7 @@ function App() {
 	useEffect(() => {
 		if (
 			isOpen ||
-			announcementOpenRef.current ||
+			notificationBannerOpenRef.current ||
 			notchTranslationOpenRef.current ||
 			notchConverterOpenRef.current ||
 			voiceOpenRef.current
@@ -3549,6 +3643,7 @@ function App() {
 			return notchTranslation.text.length > 260 ? 480 : 420;
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) return 360;
+		if (showNotificationBanner && winNotifications.activeBanner) return 420;
 		if (notchPanelMode === "voice" && voiceState) {
 			if (voiceState.status === "recording") return 156;
 			if (voiceState.status === "error") return 280;
@@ -3563,14 +3658,14 @@ function App() {
 			}
 			return 88;
 		}
-		if (notchPanelMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (isCalendarMode) return 480;
 		if (notchPanelMode === "prayer" && isOpen) return 480;
 		if (notchPanelMode === "tasks" && isOpen) return 480;
 		if (notchPanelMode === "ai-chat" && isOpen) return 480;
-		if (notchPanelMode === "shelf") return 380;
+		if (notchPanelMode === "shelf") return lanDropSession ? 460 : 380;
 		if (notchPanelMode === "command-center" && isOpen) return 350;
-		if (notchPanelMode === "wifi" || notchPanelMode === "bluetooth" || notchPanelMode === "notifications") return 350;
+		if (notchPanelMode === "notifications") return 370;
+		if (notchPanelMode === "wifi" || notchPanelMode === "bluetooth") return 350;
 		if (showMusicOnStatusHover) {
 			return 170 + (settingsVisualizerEnabled ? 30 : 0);
 		}
@@ -3607,12 +3702,17 @@ function App() {
 		if (notchPanelMode === "converter" && notchConverterToast) {
 			return notchConverterToast.status === "failed" && notchConverterToast.error ? 114 : 102;
 		}
+		if (showNotificationBanner && winNotifications.activeBanner) {
+			const bodyText = winNotifications.activeBanner.body.trim();
+			const bodyLines = bodyText
+				? Math.min(3, Math.max(bodyText.split("\n").length, Math.ceil(bodyText.length / 46)))
+				: 0;
+			const actionsH = winNotifications.activeBanner.actions.length > 0 ? 34 : 0;
+			const bodyH = bodyLines * 17;
+			return Math.min(196, Math.max(106, 36 + 52 + bodyH + actionsH));
+		}
 		if (notchPanelMode === "voice" && voiceState) {
 			return 38;
-		}
-		// Announcement card: body is line-clamped, so a fixed size fits both cases.
-		if (notchPanelMode === "announcement" && announcement && !announcementDismissed) {
-			return announcement.url ? 168 : 148;
 		}
 		// Sized to the calendar's week-row count plus the timer's fixed content.
 		if (notchPanelMode === "calendar") return calendarMonthRows >= 6 ? 305 : 273;
@@ -3623,12 +3723,13 @@ function App() {
 		// hover during an OS drag) and is sized to exactly one row of tiles,
 		// plus room for the scrollbar once the tiles overflow it.
 		if (notchPanelMode === "shelf") {
-			if (shelfItems.length === 0) return 130;
-			return shelfOverflowing ? 190 : 176;
+			if (lanDropSession) return 244;
+			if (shelfItems.length === 0) return 148;
+			return shelfOverflowing ? 214 : 200;
 		}
 		if (notchPanelMode === "command-center") return isOpen ? 230 : 36;
 		if (notchPanelMode === "wifi" || notchPanelMode === "bluetooth") return 300;
-		if (notchPanelMode === "notifications") return 240;
+		if (notchPanelMode === "notifications") return 310;
 		if (notchPanelMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
@@ -3682,7 +3783,7 @@ function App() {
 		notchPanelMode === "translator" ||
 		(showAthanBanner && isOpen)
 			? 26
-			: notchPanelMode === "converter" || notchPanelMode === "voice"
+			: notchPanelMode === "converter" || notchPanelMode === "voice" || showNotificationBanner
 				? 22
 				: 18;
 	targetBoxRef.current = {
@@ -3729,7 +3830,9 @@ function App() {
 		mediaInfo.has_media,
 		shelfItems.length,
 		showAthanBanner,
-		announcementOpen,
+		showNotificationBanner,
+		winNotifications.activeBanner?.id,
+		winNotifications.activeBanner?.actions.length,
 		notchTranslation?.id,
 		notchTranslation?.status,
 		notchTranslation?.text,
@@ -3743,7 +3846,7 @@ function App() {
 				key="shelf-bubble"
 				ref={shelfBubbleRef}
 				type="button"
-				className={`activity-bubble shelf-bubble ${isHovered ? "expanded" : ""} ${notchFloating ? "is-floating" : ""}`}
+				className={`activity-bubble shelf-bubble ${isHovered ? "expanded" : ""} ${notchFloating ? "is-floating" : ""} ${lanDropSession ? "is-landrop-live" : ""}`}
 				aria-label={nu.shelfBubbleAria(shelfItems.length)}
 				style={clustered ? undefined : { right: "100%", marginRight: 8 }}
 				initial={
@@ -3764,14 +3867,25 @@ function App() {
 					opacity: { duration: 0.15 }
 				}}
 				onAnimationComplete={() => reportNotchRect.current()}
+				onMouseEnter={() => {
+					cancelClockHover();
+					setIsHovered(false);
+				}}
 				onClick={(e) => {
 					e.stopPropagation();
 					setIsHovered(true);
 					openNotch("shelf");
 				}}
 			>
-				<Inbox size={notchFloating ? 13 : 12} strokeWidth={2.4} />
-				<span>{shelfItems.length}</span>
+				{lanDropSession && <span className="shelf-bubble-live-dot" aria-hidden="true" />}
+				{shelfItems.length > 0 ? (
+					<>
+						<Inbox size={notchFloating ? 13 : 12} strokeWidth={2.4} />
+						<span>{shelfItems.length}</span>
+					</>
+				) : (
+					<QrCode size={notchFloating ? 13 : 12} strokeWidth={2.2} />
+				)}
 			</motion.button>
 		) : null;
 
@@ -3802,6 +3916,10 @@ function App() {
 					opacity: { duration: 0.15 }
 				}}
 				onAnimationComplete={() => reportNotchRect.current()}
+				onMouseEnter={() => {
+					cancelClockHover();
+					setIsHovered(false);
+				}}
 				onClick={(e) => {
 					e.stopPropagation();
 					setIsHovered(true);
@@ -3855,7 +3973,7 @@ function App() {
 				>
 				<motion.div
 					ref={notchRef}
-					className={`zenith-notch ${isHovered ? "expanded" : ""} ${isImpacted ? "is-impacted" : ""} ${isDragHovering ? "drag-hover" : ""} ${notchPanelMode === "translator" && notchTranslation ? "is-translator" : ""} ${notchPanelMode === "converter" && notchConverterToast ? `is-converter is-converter-${notchConverterToast.status}` : ""}`}
+					className={`zenith-notch ${isHovered ? "expanded" : ""} ${isImpacted ? "is-impacted" : ""} ${isDragHovering ? "drag-hover" : ""} ${notchPanelMode === "translator" && notchTranslation ? "is-translator" : ""} ${notchPanelMode === "converter" && notchConverterToast ? `is-converter is-converter-${notchConverterToast.status}` : ""} ${showNotificationBanner ? "is-notification-banner" : ""}`}
 					onMouseEnter={() => {
 						if (notchMode === "work" && isHidden) return;
 						setIsNotchHovered(true);
@@ -3898,11 +4016,17 @@ function App() {
 					}}
 					onHoverStart={() => {
 						releaseDeferredRef.current = false;
-						setIsHovered(true);
+						if (isOpenRef.current || notchPanelModeRef.current !== "status") {
+							setIsHovered(true);
+						}
 						// Hovering the shelf cancels its post-drop auto-close.
 						if (notchPanelMode === "shelf") clearShelfCollapse();
 					}}
 					onHoverEnd={() => {
+						cancelClockHover();
+						if (!isOpenRef.current && notchPanelModeRef.current === "status") {
+							setIsHovered(false);
+						}
 						if (!isEdgeHoveredRef.current) releaseNotchHover();
 					}}
 					style={{ originY: 0 }}
@@ -4378,7 +4502,20 @@ function App() {
 																		</motion.button>
 																	)}
 																</AnimatePresence>
-																<div className="time-flip-container" onClick={toggleCalendarMode}>
+																<div
+																	className="time-flip-container"
+																	onClick={toggleCalendarMode}
+																	onMouseEnter={() => {
+																		releaseDeferredRef.current = false;
+																		cancelClockHover();
+																		if (isHovered) return;
+																		clockHoverTimerRef.current = window.setTimeout(() => {
+																			clockHoverTimerRef.current = null;
+																			setIsHovered(true);
+																		}, 220);
+																	}}
+																	onMouseLeave={cancelClockHover}
+																>
 																	<AnimatePresence initial={false}>
 																		{timerSeconds > 0 || isTimerFinished ? (
 																			<motion.span
@@ -4586,8 +4723,25 @@ function App() {
 												onToggleSilent={toggleNotificationsSilentSetting}
 												notificationsNotchEnabled={notificationsNotchEnabled}
 												onToggleNotchDelivery={toggleNotificationsNotchSetting}
+												notifications={winNotifications.notifications}
+												onDismissNotification={winNotifications.dismissNotification}
+												onClearAllNotifications={winNotifications.clearAllNotifications}
+												onActivateNotification={winNotifications.activateNotification}
 											/>
 										</motion.div>
+									)}
+								</AnimatePresence>
+
+								<AnimatePresence>
+									{showNotificationBanner && winNotifications.activeBanner && (
+										<NotchNotificationBanner
+											key={`notif-slot-${winNotifications.activeBanner.id}`}
+											item={winNotifications.activeBanner}
+											durationMs={winNotifications.bannerDurationMs}
+											isPaused={isHovered || isNotchHovered}
+											onDismiss={winNotifications.dismissBanner}
+											onActivate={winNotifications.activateNotification}
+										/>
 									)}
 								</AnimatePresence>
 
@@ -4729,12 +4883,12 @@ function App() {
 											{/* Circular Actions Row */}
 											<div className="cc-circular-actions-row">
 												<button
-													className={`cc-circular-btn ${dndActive ? "active" : ""}`}
+													className={`cc-circular-btn ${notificationsSilent ? "active" : ""}`}
 													onClick={(e) => {
 														e.stopPropagation();
-														setDndActive((prev) => !prev);
+														toggleNotificationsSilentSetting();
 													}}
-													title={nu.focusDnd(dndActive)}
+													title={nu.focusDnd(notificationsSilent)}
 												>
 													<MoonIcon />
 												</button>
@@ -4851,50 +5005,6 @@ function App() {
 													<span className="cc-classic-percentage">{currentBrightness}%</span>
 												</div>
 											</div>
-										</motion.div>
-									)}
-								</AnimatePresence>
-
-								{/* Announcement Card */}
-								<AnimatePresence>
-									{!showAthanBanner && notchPanelMode === "announcement" && announcement && !announcementDismissed && (
-										<motion.div
-											className={`announcement-content severity-${announcement.severity}`}
-											dir={dir}
-											onClick={(e) => e.stopPropagation()}
-											initial={{ opacity: 0 }}
-											animate={{ opacity: 1 }}
-											exit={{
-												opacity: 0,
-												filter: "blur(4px)",
-												transition: { duration: 0.1 }
-											}}
-											transition={{ type: "spring", stiffness: 400, damping: 30 }}
-										>
-											<div className="announcement-header">
-												<div className="announcement-heading">
-													<Megaphone size={14} className="announcement-icon" />
-													<span className="announcement-title">{announcement.title}</span>
-												</div>
-												<button
-													className="announcement-close"
-													onClick={dismissAnnouncement}
-													title={t.common.dismiss}
-												>
-													<X size={13} strokeWidth={2.2} />
-												</button>
-											</div>
-											{announcement.body && (
-												<p className="announcement-body">{announcement.body}</p>
-											)}
-											{announcement.url && (
-												<button
-													className="announcement-link"
-													onClick={() => openUrl(announcement.url!)}
-												>
-													{t.common.learnMore}
-												</button>
-											)}
 										</motion.div>
 									)}
 								</AnimatePresence>
@@ -5124,12 +5234,6 @@ function App() {
 													</button>
 												</div>
 											</div>
-											<div className="converter-notch-progress">
-												<div
-													className="converter-notch-progress-fill"
-													style={{ width: `${notchConverterRemainingPct}%` }}
-												/>
-											</div>
 										</motion.div>
 									)}
 								</AnimatePresence>
@@ -5312,7 +5416,7 @@ function App() {
 								<AnimatePresence>
 									{!showAthanBanner && notchPanelMode === "shelf" && (
 										<motion.div
-											className="shelf-content"
+											className={`shelf-content${lanDropSession ? " is-landrop" : ""}`}
 											dir={dir}
 											onClick={(e) => e.stopPropagation()}
 											onWheel={handleShelfWheel}
@@ -5322,15 +5426,121 @@ function App() {
 											transition={{ type: "spring", stiffness: 400, damping: 30 }}
 										>
 											{shelfNotice && <div className="shelf-notice">{shelfNotice}</div>}
-											{shelfItems.length === 0 ? (
+											{lanDropError && !lanDropSession && (
+												<div className="shelf-notice">{lanDropError}</div>
+											)}
+											{lanDropSession && lanDropSvg ? (
+												<div className="shelf-landrop-card">
+													<div className="shelf-landrop-qr-wrap">
+														<svg
+															className="shelf-landrop-qr"
+															viewBox={`0 0 ${lanDropSvg.viewBoxSize} ${lanDropSvg.viewBoxSize}`}
+															shapeRendering="crispEdges"
+														>
+															<rect
+																width={lanDropSvg.viewBoxSize}
+																height={lanDropSvg.viewBoxSize}
+																fill="#ffffff"
+															/>
+															<path d={lanDropSvg.path} fill="#090b10" />
+														</svg>
+													</div>
+													<div className="shelf-landrop-info">
+														<div className="shelf-landrop-head">
+															<span className="shelf-landrop-title">
+																<span className="shelf-landrop-dot" />
+																{nu.shelfLanDropTitle}
+															</span>
+															<span className="shelf-landrop-ttl">
+																{Math.floor(lanDropRemaining / 60)}:
+																{String(lanDropRemaining % 60).padStart(2, "0")}
+															</span>
+														</div>
+														<div className="shelf-landrop-sub">
+															{nu.shelfLanDropSubtitle(lanDropSession.file_count)}
+														</div>
+														<button
+															type="button"
+															className="shelf-landrop-url"
+															title={lanDropSession.url}
+															onClick={(e) => {
+																e.stopPropagation();
+																void writeText(lanDropSession.url);
+																setLanDropCopied(true);
+																window.setTimeout(() => setLanDropCopied(false), 1500);
+															}}
+														>
+															{lanDropSession.ip}:{lanDropSession.port}
+														</button>
+														<div className="shelf-landrop-actions">
+															<button
+																type="button"
+																className="shelf-landrop-btn is-primary"
+																onClick={(e) => {
+																	e.stopPropagation();
+																	void writeText(lanDropSession.url);
+																	setLanDropCopied(true);
+																	window.setTimeout(() => setLanDropCopied(false), 1500);
+																}}
+															>
+																{lanDropCopied ? <Check size={13} /> : <Copy size={13} />}
+																<span>
+																	{lanDropCopied
+																		? nu.shelfLanDropCopied
+																		: nu.shelfLanDropCopyUrl}
+																</span>
+															</button>
+															<button
+																type="button"
+																className="shelf-landrop-btn is-stop"
+																onClick={(e) => {
+																	e.stopPropagation();
+																	void stopLanDrop();
+																}}
+															>
+																<X size={13} />
+																<span>{nu.shelfLanDropStop}</span>
+															</button>
+														</div>
+													</div>
+												</div>
+											) : shelfItems.length === 0 ? (
 												<div className="shelf-empty">
 													<span>{nu.shelfEmpty}</span>
+													<button
+														type="button"
+														className="shelf-landrop-trigger"
+														disabled={lanDropLoading}
+														onClick={(e) => {
+															e.stopPropagation();
+															void startLanDrop();
+														}}
+													>
+														<QrCode size={13} />
+														<span>{nu.shelfLanDropBtn}</span>
+													</button>
 												</div>
 											) : (
-												<div
-													className={`shelf-items-grid ${shelfOverflowing ? "overflowing" : ""}`}
-													ref={shelfGridRef}
-												>
+												<>
+													<div className="shelf-header-bar">
+														<button
+															type="button"
+															className="shelf-landrop-trigger"
+															disabled={lanDropLoading}
+															title={nu.shelfLanDropBtn}
+															onClick={(e) => {
+																e.stopPropagation();
+																void startLanDrop();
+															}}
+														>
+															<QrCode size={13} />
+															<span>{nu.shelfLanDropBtn}</span>
+														</button>
+													</div>
+													<div
+														className={`shelf-items-grid ${shelfOverflowing ? "overflowing" : ""}`}
+														ref={shelfGridRef}
+													>
 													<AnimatePresence mode="popLayout" onExitComplete={measureShelfOverflow}>
 														{shelfItems.map((item) => {
 															const preview = item.path ? shelfThumbs[item.path] : undefined;
@@ -5356,7 +5566,7 @@ function App() {
 																		damping: 38,
 																		mass: 0.7
 																	}}
-																	className={`shelf-tile ${item.type === "text" || (!thumb && preview?.text) ? "is-text" : ""}`}
+																	className={`shelf-tile ${item.type === "text" || (!thumb && preview?.text) ? "is-text" : ""} ${item.source === "lan-drop" ? "is-received" : ""}`}
 																	title={
 																		item.type === "text" ? item.text?.slice(0, 1000) : item.path
 																	}
@@ -5365,6 +5575,9 @@ function App() {
 																	onClick={(e) => handleShelfTileClick(e, item)}
 																>
 																	<div className="shelf-tile-preview">
+																		{item.source === "lan-drop" && (
+																			<span className="shelf-tile-received-badge">{nu.shelfLanDropReceivedBadge}</span>
+																		)}
 																		{item.type === "text" ? (
 																			<div className="shelf-tile-text">
 																				<Type
@@ -5407,6 +5620,18 @@ function App() {
 																			? nu.shelfTextChars(item.text?.length ?? 0)
 																			: item.name}
 																	</span>
+																	{item.source === "lan-drop" && item.path && (
+																		<button
+																			className="shelf-tile-reveal"
+																			title={nu.shelfLanDropRevealTitle}
+																			onClick={(e) => {
+																				e.stopPropagation();
+																				void invoke("lan_drop_reveal", { path: item.path }).catch(() => {});
+																			}}
+																		>
+																			<FolderOpen size={11} strokeWidth={2.3} />
+																		</button>
+																	)}
 																	<button
 																		className="shelf-tile-remove"
 																		title={nu.shelfRemoveTitle}
@@ -5421,7 +5646,8 @@ function App() {
 															);
 														})}
 													</AnimatePresence>
-												</div>
+													</div>
+												</>
 											)}
 										</motion.div>
 									)}

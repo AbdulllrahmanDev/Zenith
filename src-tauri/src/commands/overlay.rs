@@ -147,7 +147,7 @@ pub async fn launch_radial_item(
                     open_notification_center();
                 }
                 "task_view" => {
-                    open_system_tray();
+                    open_system_action(SystemAction::TaskView).await?;
                 }
                 _ => {
                     open_app(app, target).await;

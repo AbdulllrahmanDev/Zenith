@@ -281,6 +281,18 @@
 	animation: zn-peek-in 150ms cubic-bezier(0.2, 0.82, 0.28, 1) forwards;
 }
 
+.zn-ws-peek--ring {
+	display: block;
+	width: 84px;
+	height: 84px;
+	padding: 0;
+	border-radius: 50%;
+}
+
+.zn-ws-peek--ring .zn-ws-peek-item {
+	border-radius: 50%;
+}
+
 @keyframes zn-peek-in {
 	from {
 		opacity: 0;

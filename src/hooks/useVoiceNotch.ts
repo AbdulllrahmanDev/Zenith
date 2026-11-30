@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { VoiceStateEvent } from "../components/VoiceNotchBar";
 
 interface UseVoiceNotchParams<TMode extends string> {
+	windowLabel: string;
 	getRestingMode: () => TMode;
 	addShelfTextRef: React.MutableRefObject<(text: string) => void>;
 	onExpand: () => void;
@@ -10,6 +11,7 @@ interface UseVoiceNotchParams<TMode extends string> {
 }
 
 export function useVoiceNotch<TMode extends string>({
+	windowLabel,
 	getRestingMode,
 	addShelfTextRef,
 	onExpand,
@@ -23,8 +25,8 @@ export function useVoiceNotch<TMode extends string>({
 		(voiceState.target !== "ai-chat" || voiceState.status === "error");
 	const voiceOpenRef = useRef(false);
 	voiceOpenRef.current = voiceOpen;
-	const callbacksRef = useRef({ getRestingMode, onExpand, onSetPanelMode });
-	callbacksRef.current = { getRestingMode, onExpand, onSetPanelMode };
+	const callbacksRef = useRef({ windowLabel, getRestingMode, onExpand, onSetPanelMode });
+	callbacksRef.current = { windowLabel, getRestingMode, onExpand, onSetPanelMode };
 
 	useEffect(() => {
 		let cancelled = false;
@@ -47,7 +49,7 @@ export function useVoiceNotch<TMode extends string>({
 				setVoiceLevel(0);
 				if (p.target !== "ai-chat") {
 					const trimmed = p.final_text?.trim() || "";
-					if (p.target === "shelf" && trimmed) {
+					if (p.target === "shelf" && trimmed && callbacksRef.current.windowLabel === "main") {
 						addShelfTextRef.current(trimmed);
 					}
 					const isRichDest =

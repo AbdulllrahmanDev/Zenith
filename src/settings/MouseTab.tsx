@@ -264,6 +264,8 @@ export function MouseTab({
 	const m = t.mouse;
 	const [subTab, setSubTab] = useState<MouseSubTab>("workspaces");
 	const [recording, setRecording] = useState(false);
+	const recordingRef = useRef(false);
+	recordingRef.current = recording;
 
 	const [workspaces, setWorkspaces] = useState<RadialWorkspace[]>(() => {
 		try {
@@ -384,6 +386,9 @@ export function MouseTab({
 		});
 		return () => {
 			unlistenPromise.then((fn) => fn());
+			if (recordingRef.current) {
+				invoke("stop_mouse_recording").catch(() => {});
+			}
 		};
 	}, [handleMouseTriggerButtonChange]);
 

@@ -265,6 +265,7 @@ with open(path, 'w') as f: json.dump(settings, f)
 ## Notes
 
 - All boolean values are strings (`"true"` / `"false"`) for consistency with `localStorage`.
+- `zenith-autostart` (`"true"` / `"false"`, default `"false"`): Mirrors the Windows `HKCU\...\Run\zenith` quoted startup entry and allows Zenith to repair unquoted or relocated executable paths on launch.
 
 ### AI (`الذكاء الاصطناعي`)
 

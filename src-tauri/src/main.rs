@@ -7,6 +7,8 @@ mod commands;
 mod converter;
 mod diagnostics;
 mod dock_extras;
+mod lan_drop;
+mod notifications;
 mod services;
 mod shelf;
 mod shelf_preview;
@@ -34,7 +36,13 @@ use crate::utils::*;
 
 unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
     if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT {
+        SHUTTING_DOWN.store(true, Ordering::Relaxed);
+        crate::notifications::set_native_toast_suppressed(false);
+        crate::notifications::unhook_toast_win_event_hooks();
         crate::converter::shutdown_converter();
+        crate::translator::shutdown();
+        crate::voice::shutdown();
+        crate::lan_drop::shutdown();
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
@@ -222,6 +230,10 @@ fn main() {
             shelf_thumbnail,
             shelf_drag_icon,
             shelf_prune,
+            lan_drop::lan_drop_start,
+            lan_drop::lan_drop_stop,
+            lan_drop::lan_drop_status,
+            lan_drop::lan_drop_reveal,
             shelf_open,
             get_active_windows,
             get_available_displays,
@@ -272,6 +284,8 @@ fn main() {
             export_settings_to_file,
             import_settings_from_file,
             reset_settings,
+            get_autostart_enabled,
+            set_autostart_enabled,
             updater::check_for_updates,
             updater::install_update,
             updater::get_update_state,
@@ -355,7 +369,13 @@ fn main() {
             voice::voice_stop_recording,
             voice::voice_cancel_recording,
             voice::voice_toggle_recording,
-            voice::voice_test_engine
+            voice::voice_test_engine,
+            notifications::get_windows_notifications,
+            notifications::dismiss_windows_notification,
+            notifications::clear_all_windows_notifications,
+            notifications::activate_windows_notification,
+            notifications::set_windows_notifications_mode,
+            notifications::trigger_test_windows_notification
         ])
         .setup(move |app| {
             crate::converter::set_main_thread_id(std::thread::current().id());
@@ -364,6 +384,8 @@ fn main() {
             // invoke save_setting as soon as it loads, which happens before the
             // rest of this hook runs.
             crate::utils::init_settings_cache(app.handle());
+            crate::commands::sync_autostart_on_startup(app.handle());
+            crate::notifications::setup_notifications(app.handle().clone());
             crate::converter::sync_trigger_config_from_settings(app.handle());
             crate::converter::sync_explorer_menu_from_settings(app.handle());
             crate::converter::start_enabled_watches(app.handle());
@@ -405,8 +427,12 @@ fn main() {
                                 diagnostics::record("shutdown", "source=tray");
                                 SHUTTING_DOWN.store(true, Ordering::Relaxed);
                                 cleanup_win32_tray_icon();
+                                crate::notifications::set_native_toast_suppressed(false);
+                                crate::notifications::unhook_toast_win_event_hooks();
                                 crate::converter::shutdown_converter();
                                 crate::translator::shutdown();
+                                crate::voice::shutdown();
+                                crate::lan_drop::shutdown();
                                 crate::commands::release_appbars(&ah);
                                 set_taskbar_visibility(true, true);
                                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
@@ -418,8 +444,12 @@ fn main() {
                                 diagnostics::record("restart", "source=tray");
                                 SHUTTING_DOWN.store(true, Ordering::Relaxed);
                                 cleanup_win32_tray_icon();
+                                crate::notifications::set_native_toast_suppressed(false);
+                                crate::notifications::unhook_toast_win_event_hooks();
                                 crate::converter::shutdown_converter();
                                 crate::translator::shutdown();
+                                crate::voice::shutdown();
+                                crate::lan_drop::shutdown();
                                 crate::commands::release_appbars(&ah);
                                 if let Some(w) = ah.get_webview_window("settings") {
                                     let _ = w.destroy();
@@ -781,13 +811,18 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
-    app.run(|_, event| {
+    app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             diagnostics::record("exit", "restoring native taskbar");
+            SHUTTING_DOWN.store(true, Ordering::Relaxed);
             cleanup_win32_tray_icon();
+            crate::notifications::set_native_toast_suppressed(false);
+            crate::notifications::unhook_toast_win_event_hooks();
             crate::converter::shutdown_converter();
             crate::translator::shutdown();
             crate::voice::shutdown();
+            crate::lan_drop::shutdown();
+            crate::commands::release_appbars(app_handle);
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             set_native_osd_suppressed(false);
@@ -945,7 +980,7 @@ fn ensure_win32_tray_icon_on_main(
     }
 }
 
-fn cleanup_win32_tray_icon() {
+pub(crate) fn cleanup_win32_tray_icon() {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};

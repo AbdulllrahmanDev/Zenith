@@ -98,6 +98,10 @@ export function HotkeyRecorder({
 		if (!recording) return;
 		invoke("translator_set_hotkeys_paused", { paused: true }).catch(() => {});
 
+		let pendingChord: string | null = null;
+		let hadNonModifier = false;
+		const ignored = new Set(["Control", "Alt", "Shift", "Meta", "OS", "Process", "Dead"]);
+
 		const onKeyDown = (e: KeyboardEvent) => {
 			e.preventDefault();
 			e.stopPropagation();
@@ -105,15 +109,39 @@ export function HotkeyRecorder({
 				onCancel();
 				return;
 			}
-			const formatted = formatKeyEvent(e, allowModifierChord);
+			if (ignored.has(e.key)) {
+				if (allowModifierChord && !hadNonModifier) {
+					const chord = formatKeyEvent(e, true);
+					if (chord) {
+						pendingChord = chord;
+					}
+				}
+				return;
+			}
+			hadNonModifier = true;
+			pendingChord = null;
+			const formatted = formatKeyEvent(e, false);
 			if (formatted) {
 				onSave(formatted);
 			}
 		};
 
+		const onKeyUp = (e: KeyboardEvent) => {
+			if (!allowModifierChord || hadNonModifier || !pendingChord) return;
+			if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+				e.preventDefault();
+				e.stopPropagation();
+				const chord = pendingChord;
+				pendingChord = null;
+				onSave(chord);
+			}
+		};
+
 		window.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("keyup", onKeyUp, true);
 		return () => {
 			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("keyup", onKeyUp, true);
 			invoke("translator_set_hotkeys_paused", { paused: false }).catch(() => {});
 		};
 	}, [recording, allowModifierChord, onSave, onCancel]);

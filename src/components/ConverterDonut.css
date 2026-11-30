@@ -560,15 +560,16 @@
 	background: var(--zenith-accent, #007aff);
 }
 
-/* ── Compact Floating Progress Ring Pill ── */
+/* ── Compact Circular Floating Progress Ring ── */
 
 .converter-progress-ring {
 	position: fixed;
 	z-index: 99997;
-	min-width: 224px;
-	max-width: min(320px, calc(100vw - 32px));
-	padding: 9px 12px;
-	border-radius: 18px;
+	box-sizing: border-box;
+	width: 52px;
+	height: 52px;
+	padding: 6px;
+	border-radius: 9999px;
 	pointer-events: auto;
 	background: var(--zenith-bg-expanded, rgba(16, 17, 22, 0.94));
 	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.16));
@@ -580,7 +581,7 @@
 		0 14px 34px rgba(0, 0, 0, 0.45);
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	justify-content: center;
 }
 
 .light-mode .converter-progress-ring {
@@ -590,12 +591,20 @@
 }
 
 .converter-progress-ring.is-done {
-	border-color: rgba(52, 199, 89, 0.4);
+	border-color: rgba(52, 199, 89, 0.45);
 	cursor: pointer;
+}
+
+.light-mode .converter-progress-ring.is-done {
+	border-color: rgba(22, 163, 74, 0.45);
 }
 
 .converter-progress-ring.is-error {
 	border-color: rgba(239, 68, 68, 0.42);
+}
+
+.light-mode .converter-progress-ring.is-error {
+	border-color: rgba(220, 38, 38, 0.42);
 }
 
 .zn-conv-ring-visual {
@@ -640,6 +649,10 @@
 	stroke: #34c759;
 }
 
+.light-mode .converter-progress-ring.is-done .zn-conv-ring-arc {
+	stroke: #16a34a;
+}
+
 .converter-progress-ring.is-error .zn-conv-ring-arc {
 	stroke: #ef4444;
 }
@@ -677,73 +690,8 @@
 	color: #dc2626;
 }
 
-.zn-conv-ring-body {
-	flex: 1;
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-}
-
-.zn-conv-ring-title {
-	font-size: 11.5px;
-	font-weight: 600;
-	line-height: 1.2;
-	color: var(--zenith-text, #ffffff);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.zn-conv-ring-sub {
-	font-size: 10.5px;
-	line-height: 1.25;
-	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.68));
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-}
-
-.converter-progress-ring.is-error .zn-conv-ring-sub {
-	color: #fca5a5;
-}
-
-.light-mode .converter-progress-ring.is-error .zn-conv-ring-sub {
-	color: #b91c1c;
-}
-
-.zn-conv-ring-actions {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex-shrink: 0;
-}
-
-.zn-conv-ring-btn {
-	width: 24px;
-	height: 24px;
-	border-radius: 999px;
-	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.14));
-	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.06));
-	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.78));
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-	transition:
-		background-color 140ms ease,
-		color 140ms ease,
-		border-color 140ms ease;
-}
-
-.zn-conv-ring-btn:hover {
-	background: rgba(255, 255, 255, 0.14);
-	color: var(--zenith-text, #ffffff);
-}
-
-.light-mode .zn-conv-ring-btn:hover {
-	background: rgba(0, 0, 0, 0.08);
+.converter-progress-ring.is-cancelled .zn-conv-ring-center {
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.55));
 }
 
 .zn-conv-spin {

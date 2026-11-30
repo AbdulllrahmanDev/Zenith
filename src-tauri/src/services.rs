@@ -147,9 +147,10 @@ fn send_start_menu_mask() {
             },
         },
     ];
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
+    let inputs_vec = inputs.to_vec();
+    std::thread::spawn(move || unsafe {
+        SendInput(&inputs_vec, std::mem::size_of::<INPUT>() as i32);
+    });
 }
 
 /// Hands the slot to the dock window, whose click handler already knows how to
@@ -653,23 +654,27 @@ unsafe extern "system" fn taskbar_event_proc(
     _h_win_event_hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
     _event: u32,
     hwnd: HWND,
-    _id_object: i32,
-    _id_child: i32,
+    id_object: i32,
+    id_child: i32,
     _dw_event_thread: u32,
     _dwms_event_time: u32,
 ) {
-    if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
-        let mut class_name = [0u8; 256];
-        let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class_name);
-        let class_str = std::str::from_utf8(&class_name[..len as usize]).unwrap_or("");
-
-        if class_str == "Shell_TrayWnd"
-            || class_str == "Shell_SecondaryTrayWnd"
-            || any_native_taskbar_visible()
-        {
-            // Taskbar is trying to show or move: slap it back down.
-            set_taskbar_visibility(false, false);
-        }
+    if id_object != 0
+        || id_child != 0
+        || hwnd.0.is_null()
+        || !NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+    {
+        return;
+    }
+    let mut class_name = [0u8; 64];
+    let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class_name);
+    if len <= 0 {
+        return;
+    }
+    let class_str = std::str::from_utf8(&class_name[..len as usize]).unwrap_or("");
+    if class_str == "Shell_TrayWnd" || class_str == "Shell_SecondaryTrayWnd" {
+        // Taskbar is trying to show or move: slap it back down.
+        set_taskbar_visibility(false, false);
     }
 }
 
@@ -677,15 +682,30 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
     std::thread::spawn(move || {
         use windows::Win32::Media::Audio::{
             eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
-            AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+            AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
+            WAVEFORMATEXTENSIBLE,
         };
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+            CoCreateInstance, CoTaskMemFree, CLSCTX_ALL,
         };
+        struct CoTaskMemGuard<T>(*mut T);
+        impl<T> Drop for CoTaskMemGuard<T> {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        CoTaskMemFree(Some(self.0 as *const _));
+                    }
+                }
+            }
+        }
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _com = crate::utils::ComGuard::new_sta();
 
             const NUM_BANDS: usize = 5;
+            const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+            const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+            const IEEE_FLOAT_SUBFORMAT: windows::core::GUID =
+                windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
             let mut max_band_energies = [0.01f32; NUM_BANDS];
             let mut prev_values = [0.1f32; NUM_BANDS];
 
@@ -717,16 +737,27 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         .Activate(CLSCTX_ALL, None)
                         .map_err(|e| format!("Activate failed: {:?}", e))?;
 
-                    let format_ptr = audio_client
+                    let format_raw: *mut WAVEFORMATEX = audio_client
                         .GetMixFormat()
                         .map_err(|e| format!("GetMixFormat failed: {:?}", e))?;
+                    let format_guard = CoTaskMemGuard(format_raw);
+                    let format_ptr = format_guard.0;
 
                     let channels = (*format_ptr).nChannels as usize;
                     let bits_per_sample = (*format_ptr).wBitsPerSample;
                     let bytes_per_sample = (bits_per_sample / 8) as usize;
+                    let w_format_tag = (*format_ptr).wFormatTag;
+                    let is_float = if w_format_tag == WAVE_FORMAT_IEEE_FLOAT {
+                        true
+                    } else if w_format_tag == WAVE_FORMAT_EXTENSIBLE {
+                        let ext = &*(format_ptr as *const WAVEFORMATEXTENSIBLE);
+                        let sub = std::ptr::addr_of!(ext.SubFormat).read_unaligned();
+                        sub == IEEE_FLOAT_SUBFORMAT
+                    } else {
+                        false
+                    };
 
                     if bytes_per_sample == 0 || channels == 0 || bytes_per_sample > 4 {
-                        CoTaskMemFree(Some(format_ptr as *const _));
                         return Err(format!(
                             "Invalid audio format: channels={}, bits={}",
                             channels, bits_per_sample
@@ -745,7 +776,7 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         )
                         .map_err(|e| format!("Initialize failed: {:?}", e))?;
 
-                    CoTaskMemFree(Some(format_ptr as *const _));
+                    drop(format_guard);
 
                     let capture_client: IAudioCaptureClient = audio_client
                         .GetService()
@@ -844,7 +875,9 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                 break;
                             }
 
-                            if !data_ptr.is_null()
+                            let silent = (flags & 2) != 0;
+                            if !silent
+                                && !data_ptr.is_null()
                                 && num_frames > 0
                                 && bytes_per_sample > 0
                                 && channels > 0
@@ -852,26 +885,26 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                 let stride = channels * bytes_per_sample;
                                 for frame in 0..num_frames as usize {
                                     let frame_offset = frame * stride;
-                                    let mut sample_val: i64 = 0;
+                                    let mut sample_sum = 0.0f32;
                                     for ch in 0..channels {
                                         let sample_offset = frame_offset + ch * bytes_per_sample;
-                                        let sample: i64 = match bytes_per_sample {
-                                            2 => {
-                                                *(data_ptr.add(sample_offset) as *const i16) as i64
+                                        let sample_f32: f32 = match (bytes_per_sample, is_float) {
+                                            (4, true) => {
+                                                *(data_ptr.add(sample_offset) as *const f32)
                                             }
-                                            4 => {
-                                                *(data_ptr.add(sample_offset) as *const i32) as i64
+                                            (4, false) => {
+                                                (*(data_ptr.add(sample_offset) as *const i32) as f32)
+                                                    / 2_147_483_648.0
                                             }
-                                            _ => 0,
+                                            (2, _) => {
+                                                (*(data_ptr.add(sample_offset) as *const i16) as f32)
+                                                    / 32768.0
+                                            }
+                                            _ => 0.0,
                                         };
-                                        sample_val = sample_val.wrapping_add(sample);
+                                        sample_sum += sample_f32;
                                     }
-                                    sample_val /= channels as i64;
-                                    let normalized = match bytes_per_sample {
-                                        2 => (sample_val as f32) / 32768.0,
-                                        4 => (sample_val as f32) / 2147483648.0,
-                                        _ => 0.0,
-                                    };
+                                    let normalized = sample_sum / channels as f32;
                                     if buffer_pos < FFT_SIZE {
                                         let window = 0.5
                                             * (1.0
@@ -939,8 +972,8 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                         buffer_pos = 0;
                                     }
                                 }
-                                let _ = capture_client.ReleaseBuffer(num_frames);
                             }
+                            let _ = capture_client.ReleaseBuffer(num_frames);
                         }
 
                         if device_invalidated {
@@ -1444,6 +1477,36 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 if !hwnd.is_invalid() {
                     GetWindowThreadProcessId(hwnd, Some(&mut foreground_pid));
                 }
+                if foreground_pid != 0 {
+                    CURRENT_FOREGROUND_ELEVATED.store(is_pid_elevated(foreground_pid), Ordering::Relaxed);
+                    let fg_exe = crate::utils::query_process_exe_name(foreground_pid)
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let is_start_fg = matches!(
+                        fg_exe.as_str(),
+                        "startmenuexperiencehost.exe"
+                            | "searchhost.exe"
+                            | "searchapp.exe"
+                            | "shellexperiencehost.exe"
+                    );
+                    CURRENT_START_MENU_OPEN.store(is_start_fg, Ordering::Relaxed);
+                    if let Ok(mut guard) = CURRENT_FOREGROUND_EXE
+                        .get_or_init(|| Mutex::new(String::new()))
+                        .lock()
+                    {
+                        *guard = fg_exe;
+                    }
+                } else {
+                    CURRENT_FOREGROUND_ELEVATED.store(false, Ordering::Relaxed);
+                    CURRENT_START_MENU_OPEN.store(false, Ordering::Relaxed);
+                    if let Ok(mut guard) = CURRENT_FOREGROUND_EXE
+                        .get_or_init(|| Mutex::new(String::new()))
+                        .lock()
+                    {
+                        guard.clear();
+                    }
+                }
+
                 let mut foreground_class = [0u8; 256];
                 let foreground_class_len = if hwnd.is_invalid() {
                     0
@@ -1796,19 +1859,16 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     let _ = handle_visibility.emit("notch-overlap", should_notch_overlap);
                     last_notch_overlap = Some(should_notch_overlap);
                 }
-                if periodic_emit {
-                    last_emit = Instant::now();
-                }
-
                 // Adaptive dock signal: a standard maximized foreground window.
                 // Unlike dock-overlap this is not guarded by dock visibility, so
                 // init_dock can emit the current value when the dock is enabled.
                 CURRENT_FOREGROUND_MAXIMIZED.store(should_maximized, Ordering::Relaxed);
-                if Some(should_maximized) != last_dock_maximized
-                    || last_emit.elapsed() >= Duration::from_secs(3)
-                {
+                if Some(should_maximized) != last_dock_maximized || periodic_emit {
                     let _ = handle_visibility.emit("dock-maximized", should_maximized);
                     last_dock_maximized = Some(should_maximized);
+                }
+                if periodic_emit {
+                    last_emit = Instant::now();
                 }
 
                 // Update full-screen visibility (hides TopBar/Corners)
@@ -2871,50 +2931,175 @@ pub fn screen_to_radial_css(cursor_x: i32, cursor_y: i32) -> (i32, i32) {
     )
 }
 
-fn inject_synthetic_mouse(button: u32, want_down: bool, want_up: bool) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
-        MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-        MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-        MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-        MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
-    };
+static CURRENT_FOREGROUND_ELEVATED: AtomicBool = AtomicBool::new(false);
+static CURRENT_START_MENU_OPEN: AtomicBool = AtomicBool::new(false);
+static CURRENT_FOREGROUND_EXE: OnceLock<Mutex<String>> = OnceLock::new();
+static MOUSE_HOOK_CONFIG: OnceLock<std::sync::RwLock<MouseHookConfig>> = OnceLock::new();
 
-    let (down_flag, up_flag, data) = match button {
-        1 => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
-        2 => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
-        3 => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
-        4 => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
-        5 => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
-        _ => return,
-    };
+#[derive(Clone)]
+struct MouseHookConfig {
+    radial_enabled: bool,
+    trigger_btn: String,
+    game_mode_enabled: bool,
+    game_mode_scope: String,
+    game_mode_auto_detect: bool,
+    game_mode_blocked_apps: Vec<String>,
+    trigger_mode: String,
+}
 
-    let make = |flags| INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: 0,
-                dy: 0,
-                mouseData: data,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: SYNTHETIC_TAG,
-            },
-        },
-    };
-
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(2);
-    if want_down {
-        inputs.push(make(down_flag));
-    }
-    if want_up {
-        inputs.push(make(up_flag));
-    }
-    if !inputs.is_empty() {
-        unsafe {
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+impl Default for MouseHookConfig {
+    fn default() -> Self {
+        Self {
+            radial_enabled: true,
+            trigger_btn: "middle".to_string(),
+            game_mode_enabled: true,
+            game_mode_scope: "all".to_string(),
+            game_mode_auto_detect: true,
+            game_mode_blocked_apps: Vec::new(),
+            trigger_mode: "hold".to_string(),
         }
     }
+}
+
+pub fn refresh_mouse_hook_config(app: &AppHandle) {
+    let blocked_raw =
+        crate::utils::get_setting_str(app, "zenith-mouse-game-mode-blocked-apps").unwrap_or_default();
+    let cfg = MouseHookConfig {
+        radial_enabled: crate::utils::get_setting_str(app, "zenith-mouse-radial-enabled").as_deref()
+            != Some("false"),
+        trigger_btn: crate::utils::get_setting_str(app, "zenith-mouse-trigger-button")
+            .unwrap_or_else(|| "middle".into()),
+        game_mode_enabled: crate::utils::get_setting_str(app, "zenith-mouse-game-mode-enabled")
+            .as_deref()
+            != Some("false"),
+        game_mode_scope: crate::utils::get_setting_str(app, "zenith-mouse-game-mode-scope")
+            .unwrap_or_else(|| "all".into()),
+        game_mode_auto_detect: crate::utils::get_setting_str(
+            app,
+            "zenith-mouse-game-mode-auto-detect",
+        )
+        .as_deref()
+            != Some("false"),
+        game_mode_blocked_apps: blocked_raw
+            .to_ascii_lowercase()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        trigger_mode: crate::utils::get_setting_str(app, "zenith-mouse-trigger-mode")
+            .unwrap_or_else(|| "hold".into()),
+    };
+    let lock = MOUSE_HOOK_CONFIG.get_or_init(|| std::sync::RwLock::new(MouseHookConfig::default()));
+    if let Ok(mut guard) = lock.write() {
+        *guard = cfg;
+    }
+}
+
+fn is_pid_elevated(pid: u32) -> bool {
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return true;
+        };
+        let mut token = windows::Win32::Foundation::HANDLE::default();
+        let mut elevated = false;
+        if OpenProcessToken(proc_handle, TOKEN_QUERY, &mut token).is_ok() {
+            let mut info = TOKEN_ELEVATION::default();
+            let mut ret_len = 0u32;
+            if GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut info as *mut _ as *mut _),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            )
+            .is_ok()
+            {
+                elevated = info.TokenIsElevated != 0;
+            }
+            let _ = CloseHandle(token);
+        }
+        let _ = CloseHandle(proc_handle);
+        elevated
+    }
+}
+
+fn is_non_game_fullscreen_exe(exe_lower: &str) -> bool {
+    matches!(
+        exe_lower,
+        "chrome.exe"
+            | "msedge.exe"
+            | "firefox.exe"
+            | "brave.exe"
+            | "opera.exe"
+            | "vivaldi.exe"
+            | "arc.exe"
+            | "vlc.exe"
+            | "mpv.exe"
+            | "potplayermini64.exe"
+            | "potplayermini.exe"
+            | "mpc-hc64.exe"
+            | "code.exe"
+            | "explorer.exe"
+            | "applicationframehost.exe"
+            | "windowsterminal.exe"
+            | "zenith.exe"
+            | "dwm.exe"
+    )
+}
+
+fn inject_synthetic_mouse(button: u32, want_down: bool, want_up: bool) {
+    std::thread::spawn(move || {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
+        };
+
+        let (down_flag, up_flag, data) = match button {
+            1 => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+            2 => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+            3 => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+            4 => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
+            5 => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+            _ => return,
+        };
+
+        let make = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: data,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: SYNTHETIC_TAG,
+                },
+            },
+        };
+
+        let mut inputs: Vec<INPUT> = Vec::with_capacity(2);
+        if want_down {
+            inputs.push(make(down_flag));
+        }
+        if want_up {
+            inputs.push(make(up_flag));
+        }
+        if !inputs.is_empty() {
+            unsafe {
+                let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            }
+        }
+    });
 }
 
 pub fn set_mouse_recording(enabled: bool) {
@@ -2927,6 +3112,8 @@ pub fn set_radial_menu_open(open: bool) {
 
 pub fn setup_mouse_hook(app_handle: AppHandle) {
     let _ = MOUSE_HOOK_APP_HANDLE.set(app_handle.clone());
+    let _ = CURRENT_FOREGROUND_EXE.get_or_init(|| Mutex::new(String::new()));
+    refresh_mouse_hook_config(&app_handle);
     let (updates, receiver) = sync_channel::<()>(1);
     if MOUSE_HOOK_UPDATES.set(updates).is_err() {
         return;
@@ -3023,6 +3210,7 @@ fn run_mouse_hook_thread() {
             queue_cursor(point);
             MOUSE_HOOK_LAST_EVENT_MS.store(hook_tick_ms(), Ordering::Relaxed);
         }
+        let mut last_reinstall_ms: i64 = hook_tick_ms();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             if message.message == WM_TIMER && message.wParam.0 == timer {
                 if SHUTTING_DOWN.load(Ordering::Relaxed) {
@@ -3109,10 +3297,14 @@ fn run_mouse_hook_thread() {
                 }
 
                 let mut current = windows::Win32::Foundation::POINT::default();
-                let cursor_moved_without_hook = GetCursorPos(&mut current).is_ok()
+                let now_tick = hook_tick_ms();
+                let cursor_moved_without_hook = !CURRENT_FOREGROUND_ELEVATED.load(Ordering::Relaxed)
+                    && GetCursorPos(&mut current).is_ok()
                     && pack_cursor(current) != MOUSE_HOOK_CURSOR.load(Ordering::Relaxed)
-                    && hook_tick_ms() - MOUSE_HOOK_LAST_EVENT_MS.load(Ordering::Relaxed) > 750;
+                    && now_tick - MOUSE_HOOK_LAST_EVENT_MS.load(Ordering::Relaxed) > 1500
+                    && now_tick - last_reinstall_ms > 3000;
                 if hook.is_none() || cursor_moved_without_hook {
+                    last_reinstall_ms = now_tick;
                     if let Some(old) = hook.take() {
                         let _ = UnhookWindowsHookEx(old);
                     }
@@ -3755,13 +3947,15 @@ fn setup_dock_edge_watchdog(app_handle: AppHandle) {
 }
 
 fn get_modifier_keys() -> (bool, bool, bool, bool) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
     unsafe {
-        let ctrl = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-        let alt = (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-        let shift = (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-        let win = (GetKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
-            || (GetKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+        let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+        let alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+        let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+        let win = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
         (ctrl, alt, shift, win)
     }
 }
@@ -3867,18 +4061,6 @@ fn format_recorded_trigger(btn: MouseBtn) -> String {
     parts.join("+")
 }
 
-fn get_foreground_process_name() -> Option<String> {
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return None;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        process_name_for_pid(pid)
-    }
-}
 
 unsafe extern "system" fn mouse_hook_proc(
     code: i32,
@@ -3898,11 +4080,13 @@ unsafe extern "system" fn mouse_hook_proc(
         return chain();
     }
 
+    if !SHUTTING_DOWN.load(Ordering::Relaxed) {
+        MOUSE_HOOK_LAST_EVENT_MS.store(hook_tick_ms(), Ordering::Relaxed);
+    }
 
     if message == WM_MOUSEMOVE && !SHUTTING_DOWN.load(Ordering::Relaxed) {
         let cursor = data.pt;
         queue_cursor(cursor);
-        MOUSE_HOOK_LAST_EVENT_MS.store(hook_tick_ms(), Ordering::Relaxed);
         // WM_MOUSEMOVE hold-mode trigger check: flick/drag opens the wheel immediately
         if MOUSE_RADIAL_HOLD_ARMED.load(Ordering::Acquire)
             && !MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed)
@@ -3953,32 +4137,37 @@ unsafe extern "system" fn mouse_hook_proc(
     // 2. Mouse Radial Menu Trigger (Rovyl state machine)
     if let Some((btn, is_down)) = classify_mouse_msg(message, data.mouseData) {
         if let Some(app) = MOUSE_HOOK_APP_HANDLE.get().or_else(|| WINDOW_CHANGE_APP_HANDLE.get()) {
-            let radial_enabled = crate::utils::get_setting_str(app, "zenith-mouse-radial-enabled").as_deref() != Some("false");
-            if radial_enabled {
-                let trigger_btn = crate::utils::get_setting_str(app, "zenith-mouse-trigger-button").unwrap_or_else(|| "middle".into());
-                if matches_mouse_trigger(btn, &trigger_btn) {
+            let cfg = MOUSE_HOOK_CONFIG
+                .get()
+                .and_then(|lock| lock.try_read().ok().map(|g| g.clone()))
+                .unwrap_or_default();
+            if cfg.radial_enabled {
+                if matches_mouse_trigger(btn, &cfg.trigger_btn) {
                     // Game mode protection
-                    let game_mode_enabled = crate::utils::get_setting_str(app, "zenith-mouse-game-mode-enabled").as_deref() != Some("false");
                     let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
-                    let blocked = if game_mode_enabled && fg_fs {
-                        let scope = crate::utils::get_setting_str(app, "zenith-mouse-game-mode-scope").unwrap_or_else(|| "all".into());
-                        if scope == "all" {
+                    let blocked = if cfg.game_mode_enabled && fg_fs {
+                        if cfg.game_mode_scope == "all" {
                             true
                         } else {
-                            let blocked_apps = crate::utils::get_setting_str(app, "zenith-mouse-game-mode-blocked-apps").unwrap_or_default();
-                            let fg_exe = get_foreground_process_name().unwrap_or_default().to_ascii_lowercase();
-                            blocked_apps.to_ascii_lowercase().split(',').any(|b| b.trim() == fg_exe)
+                            let fg_exe = CURRENT_FOREGROUND_EXE
+                                .get()
+                                .and_then(|m| m.try_lock().ok().map(|g| g.clone()))
+                                .unwrap_or_default();
+                            (!fg_exe.is_empty()
+                                && cfg.game_mode_blocked_apps.iter().any(|b| b == &fg_exe))
+                                || (cfg.game_mode_auto_detect
+                                    && !fg_exe.is_empty()
+                                    && !is_non_game_fullscreen_exe(&fg_exe))
                         }
                     } else {
                         false
                     };
 
                     if !blocked {
-                        let trigger_mode = crate::utils::get_setting_str(app, "zenith-mouse-trigger-mode").unwrap_or_else(|| "hold".into());
                         let cursor_pt = data.pt;
                         let btn_ordinal = mouse_btn_ordinal(btn);
 
-                        if trigger_mode == "hold" {
+                        if cfg.trigger_mode == "hold" {
                             if is_down {
                                 MOUSE_RADIAL_DOWN_TIME.store(hook_tick_ms(), Ordering::Relaxed);
                                 MOUSE_RADIAL_DOWN_POINT.store(pack_cursor(cursor_pt), Ordering::Relaxed);
@@ -4113,7 +4302,7 @@ unsafe extern "system" fn mouse_hook_proc(
     // the press first, so it records whether Start was open for the click to
     // use. A cheap foreground check, and only on presses.
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize {
-        START_OPEN_AT_PRESS.store(crate::commands::is_start_menu_open(), Ordering::Relaxed);
+        START_OPEN_AT_PRESS.store(CURRENT_START_MENU_OPEN.load(Ordering::Relaxed), Ordering::Relaxed);
     }
     // A dock menu or the Add App popup closes when you press outside it. The
     // dock window's region keeps it from catching that press, so the dock
@@ -5035,7 +5224,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
     if !crate::utils::dock_enabled() {
         return;
     }
-    if let Ok(Some(monitor)) = window.app_handle().primary_monitor() {
+    if let Some(monitor) = crate::utils::get_target_monitor(window.app_handle(), "zenith-dock-display") {
         let m_size = monitor.size();
         let m_pos = monitor.position();
         let Ok(hwnd) = window.hwnd() else {
@@ -5606,7 +5795,7 @@ fn reposition_autohide_dock(app_handle: &AppHandle, dock_win: tauri::WebviewWind
             if ph <= 10 {
                 continue;
             }
-            let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
+            let monitor_info = crate::utils::get_target_monitor(dock_clone.app_handle(), "zenith-dock-display").map(|m| {
                 let s = m.size();
                 let p = m.position();
                 (s.width as i32, s.height as i32, p.x, p.y)
@@ -5693,7 +5882,7 @@ pub fn setup_display_change_monitor(app_handle: AppHandle) {
         };
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, Some(hwnd), 0, 0).as_bool() {
+        while GetMessageW(&mut msg, Some(hwnd), 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

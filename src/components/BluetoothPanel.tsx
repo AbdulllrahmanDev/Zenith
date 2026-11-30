@@ -126,6 +126,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 			unlistenChanged.then((f) => f());
 			unlistenNearby.then((f) => f());
 			unlistenPrompt.then((f) => f());
+			invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
 			onPinChange(false);
 		};
 	}, [refresh, onPinChange]);
@@ -192,6 +193,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 	};
 
 	const answer = (accept: boolean) => {
+		invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
 		invoke("bluetooth_pairing_respond", { accept, pin: accept ? pin : null }).catch(() => {});
 		setPrompt(null);
 	};
@@ -236,6 +238,14 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 					autoFocus
 					value={pin}
 					onChange={(e) => setPin(e.target.value)}
+					onFocus={() => {
+						onPinChange(true);
+						invoke("set_notch_keyboard_focus", { focused: true }).catch(() => {});
+					}}
+					onBlur={() => {
+						onPinChange(false);
+						invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
+					}}
 					onKeyDown={(e) => {
 						e.stopPropagation();
 						if (e.key === "Enter" && pin) answer(true);

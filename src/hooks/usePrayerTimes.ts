@@ -397,10 +397,11 @@ export function usePrayerTimes({ owner = false }: UsePrayerTimesOptions = {}) {
 		"zenith-prayer-location-mode": (val) => setLocationMode(val === "manual" ? "manual" : "auto"),
 		"zenith-prayer-city": (val) => setCity(typeof val === "string" ? val : ""),
 		"zenith-prayer-country": (val) => setCountry(typeof val === "string" ? val : ""),
-		"zenith-prayer-lat": (val) => setLatitude(typeof val === "number" ? val : parseFloat(val) || null),
-		"zenith-prayer-lon": (val) => setLongitude(typeof val === "number" ? val : parseFloat(val) || null),
-		"zenith-prayer-method": (val) => setMethod(typeof val === "string" ? val : "5"),
-		"zenith-prayer-time-offset": (val) => setTimeOffset(typeof val === "number" ? val : parseInt(val, 10) || 0),
+		"zenith-prayer-lat": (val) => setLatitude(typeof val === "number" ? val : parseFloat(String(val)) || null),
+		"zenith-prayer-lon": (val) => setLongitude(typeof val === "number" ? val : parseFloat(String(val)) || null),
+		"zenith-prayer-method": (val) =>
+			setMethod(val != null && String(val).trim() !== "" ? String(val) : "5"),
+		"zenith-prayer-time-offset": (val) => setTimeOffset(typeof val === "number" ? val : parseInt(String(val), 10) || 0),
 		"zenith-prayer-alert-type": (val) => setAlertType(typeof val === "string" ? val : "sound_notification"),
 		"zenith-prayer-pre-alert": (val) => setPreAlertEnabled(val !== false && val !== "false"),
 		"zenith-time-format-24h": (val) => setTimeFormat24h(val === true || val === "true")
@@ -539,6 +540,11 @@ export type PrayerTimesState = ReturnType<typeof usePrayerTimes>;
 /** Settings window: ask the owner to play the full athan alert. */
 export function triggerTestAthan(prayerKey: PrayerKey = "Asr") {
 	emit(EVT_TEST_ATHAN, { prayerKey } satisfies TestPayload).catch(() => {});
+}
+
+/** Settings window: stop an active athan test/playback in the owner window. */
+export function stopTestAthan() {
+	emit(EVT_STOP).catch(() => {});
 }
 
 /** Settings window: ask the owner to show the 15-minute reminder (no sound). */

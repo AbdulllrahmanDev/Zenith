@@ -472,6 +472,14 @@ impl Drop for TrayExposure {
                 && crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
             {
                 let _ = ShowWindow(self.taskbar, SW_HIDE);
+                if (GetWindowLongW(self.taskbar, GWL_EXSTYLE) & WS_EX_LAYERED.0 as i32) != 0 {
+                    let _ = SetLayeredWindowAttributes(
+                        self.taskbar,
+                        windows::Win32::Foundation::COLORREF(0),
+                        255,
+                        LWA_ALPHA,
+                    );
+                }
                 SetWindowLongW(self.taskbar, GWL_EXSTYLE, self.style);
                 let _ = SetWindowPos(
                     self.taskbar,

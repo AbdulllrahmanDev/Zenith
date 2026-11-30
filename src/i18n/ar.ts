@@ -659,7 +659,23 @@ export const ar: TranslationDict = {
 		converterOpen: "فتح",
 		converterReveal: "عرض في المجلد",
 		converterFilesReady: (n: number) =>
-			n === 1 ? "ملف واحد جاهز" : n === 2 ? "ملفان جاهزان" : n <= 10 ? `${n} ملفات جاهزة` : `${n} ملفاً جاهزاً`
+			n === 1 ? "ملف واحد جاهز" : n === 2 ? "ملفان جاهزان" : n <= 10 ? `${n} ملفات جاهزة` : `${n} ملفاً جاهزاً`,
+		shelfLanDropBtn: "إرسال بالـ QR",
+		shelfLanDropTitle: "مشاركة محلية",
+		shelfLanDropSubtitle: (n: number) =>
+			n === 0
+				? "امسح الكود لرفع ملفات من هاتفك"
+				: n === 1
+					? "عنصر واحد · امسح بالكاميرا"
+					: `${n} عناصر · امسح بالكاميرا`,
+		shelfLanDropCopyUrl: "نسخ الرابط",
+		shelfLanDropCopied: "تم النسخ",
+		shelfLanDropStop: "إيقاف",
+		shelfLanDropReceived: (name: string) => `وصل من الهاتف: ${name}`,
+		shelfLanDropDownloaded: (name: string) => `تم التنزيل على الهاتف: ${name}`,
+		shelfLanDropError: "تعذّر بدء المشاركة المحلية",
+		shelfLanDropReceivedBadge: "وارد",
+		shelfLanDropRevealTitle: "فتح في التنزيلات"
 	},
 	quickPanels: {
 		backToControls: "العودة إلى مركز التحكم",
@@ -757,7 +773,15 @@ export const ar: TranslationDict = {
 			toggleSilentTitle: "تبديل الوضع الصامت",
 			testSent: "تم إرسال إشعار تجريبي!",
 			testBtn: "تجربة الإشعار",
-			moreSettings: "إعدادات الإشعارات"
+			moreSettings: "إعدادات الإشعارات",
+			recentTitle: "الأخيرة",
+			clearAll: "مسح الكل",
+			noNotifications: "لا توجد إشعارات حديثة",
+			justNow: "الآن",
+			minutesAgo: (n: number) => `منذ ${n} د`,
+			hoursAgo: (n: number) => `منذ ${n} س`,
+			openApp: "فتح",
+			dismiss: "إغلاق"
 		}
 	},
 	prayer: {

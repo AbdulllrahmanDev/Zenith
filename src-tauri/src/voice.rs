@@ -126,11 +126,23 @@ static ACTIVE_CHORD_MASK: AtomicU8 = AtomicU8::new(0);
 static HELD_MODS: AtomicU8 = AtomicU8::new(0);
 static CHORD_FIRED: AtomicBool = AtomicBool::new(false);
 static VOICE_STARTING: AtomicBool = AtomicBool::new(false);
+static VOICE_RECORDING_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_START_MS: AtomicU64 = AtomicU64::new(0);
 static TRIGGER_HOLD_MODE: AtomicBool = AtomicBool::new(false);
 static HOLD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOLD_STOP_PENDING: AtomicBool = AtomicBool::new(false);
 static HOLD_RELEASE_GEN: AtomicU64 = AtomicU64::new(0);
+static SERVER_START_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static REGISTERED_HOTKEYS: OnceLock<Mutex<std::collections::HashMap<i32, (u32, u32)>>> =
+    OnceLock::new();
+
+fn server_start_lock() -> &'static tokio::sync::Mutex<()> {
+    SERVER_START_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn registered_hotkeys_lock() -> &'static Mutex<std::collections::HashMap<i32, (u32, u32)>> {
+    REGISTERED_HOTKEYS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
 
 fn server_mutex() -> &'static Mutex<Option<WhisperServerState>> {
     SERVER_PROC.get_or_init(|| Mutex::new(None))
@@ -425,6 +437,36 @@ pub async fn voice_download_runtime_and_model(
         s.error = None;
     });
 
+    struct DownloadResetGuard {
+        app: AppHandle,
+        finished: bool,
+    }
+    impl Drop for DownloadResetGuard {
+        fn drop(&mut self) {
+            if !self.finished {
+                let cancelled = CANCEL_DOWNLOAD.load(Ordering::SeqCst);
+                emit_download_status(&self.app, |s| {
+                    if s.downloading {
+                        s.downloading = false;
+                        if cancelled {
+                            s.phase = "idle".to_string();
+                            s.error = None;
+                        } else {
+                            s.phase = "error".to_string();
+                            if s.error.is_none() {
+                                s.error = Some("Download aborted unexpectedly".to_string());
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+    let mut download_guard = DownloadResetGuard {
+        app: app.clone(),
+        finished: false,
+    };
+
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(45))
@@ -462,7 +504,8 @@ pub async fn voice_download_runtime_and_model(
                 .map_err(|e| format!("Extract join error: {e}"))?;
                 let _ = std::fs::remove_file(&zip_part);
                 if let Err(err) = extract_res {
-                    emit_download_status(&app, |s| {
+                    download_guard.finished = true;
+    emit_download_status(&app, |s| {
                         s.downloading = false;
                         s.phase = "error".to_string();
                         s.error = Some(err.clone());
@@ -475,7 +518,8 @@ pub async fn voice_download_runtime_and_model(
                 if cancelled {
                     let _ = std::fs::remove_file(&zip_part);
                 }
-                emit_download_status(&app, |s| {
+                download_guard.finished = true;
+    emit_download_status(&app, |s| {
                     s.downloading = false;
                     s.phase = if cancelled { "idle" } else { "error" }.to_string();
                     s.error = if cancelled { None } else { Some(err.clone()) };
@@ -506,7 +550,8 @@ pub async fn voice_download_runtime_and_model(
                 if let Err(e) = std::fs::rename(&model_part, &model_final) {
                     let _ = std::fs::remove_file(&model_part);
                     let msg = format!("Failed to finalize voice model file: {e}");
-                    emit_download_status(&app, |s| {
+                    download_guard.finished = true;
+    emit_download_status(&app, |s| {
                         s.downloading = false;
                         s.phase = "error".to_string();
                         s.error = Some(msg.clone());
@@ -519,7 +564,8 @@ pub async fn voice_download_runtime_and_model(
                 if cancelled {
                     let _ = std::fs::remove_file(&model_part);
                 }
-                emit_download_status(&app, |s| {
+                download_guard.finished = true;
+    emit_download_status(&app, |s| {
                     s.downloading = false;
                     s.phase = if cancelled { "idle" } else { "error" }.to_string();
                     s.error = if cancelled { None } else { Some(err.clone()) };
@@ -529,6 +575,7 @@ pub async fn voice_download_runtime_and_model(
         }
     }
 
+    download_guard.finished = true;
     emit_download_status(&app, |s| {
         let m_ok = resolve_model_path(&app, &model_id).is_some();
         let r_ok = is_runtime_ready(&app);
@@ -763,6 +810,8 @@ fn find_free_port() -> Result<u16, String> {
 async fn ensure_whisper_server_running(app: &AppHandle) -> Result<u16, String> {
     start_idle_watcher_once(app);
     touch_activity();
+
+    let _start_guard = server_start_lock().lock().await;
 
     if !is_runtime_ready(app) {
         return Err(
@@ -1188,6 +1237,7 @@ fn spawn_wasapi_capture(
     samples: Arc<Mutex<Vec<i16>>>,
     stop_flag: Arc<AtomicBool>,
     started_at: Instant,
+    init_tx: std::sync::mpsc::SyncSender<Result<(), String>>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         use windows::Win32::Media::Audio::{
@@ -1195,7 +1245,7 @@ fn spawn_wasapi_capture(
             MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
         };
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+            CoCreateInstance, CoTaskMemFree, CLSCTX_ALL,
         };
 
         const WAVE_FORMAT_PCM: u16 = 1;
@@ -1204,8 +1254,10 @@ fn spawn_wasapi_capture(
         const IEEE_FLOAT_SUBFORMAT: windows::core::GUID =
             windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 
+        let mut init_tx = Some(init_tx);
+
         let res: Result<(), String> = (|| unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _com = crate::utils::ComGuard::new_mta();
 
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -1264,12 +1316,20 @@ fn spawn_wasapi_capture(
                 .Start()
                 .map_err(|e| format!("Audio Start failed: {e:?}"))?;
 
+            if let Some(tx) = init_tx.take() {
+                let _ = tx.send(Ok(()));
+            }
+
             let mut last_level_emit = Instant::now();
             let mut recent_for_level: Vec<i16> = Vec::with_capacity(2048);
 
             while !stop_flag.load(Ordering::Acquire) {
                 if started_at.elapsed().as_millis() as u64 >= MAX_RECORDING_MS {
                     stop_flag.store(true, Ordering::Release);
+                    let ah_timeout = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = voice_stop_recording(ah_timeout).await;
+                    });
                     break;
                 }
 
@@ -1293,6 +1353,22 @@ fn spawn_wasapi_capture(
                         vec![0.0f32; total_samples]
                     } else if is_float && bits == 32 {
                         std::slice::from_raw_parts(data_ptr as *const f32, total_samples).to_vec()
+                    } else if !is_float && bits == 32 {
+                        std::slice::from_raw_parts(data_ptr as *const i32, total_samples)
+                            .iter()
+                            .map(|&s| (s as f32) / 2_147_483_648.0)
+                            .collect()
+                    } else if bits == 24 {
+                        std::slice::from_raw_parts(data_ptr, total_samples * 3)
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|b| {
+                                let raw =
+                                    (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i8 as i32) << 16);
+                                (raw as f32) / 8_388_608.0
+                            })
+                            .collect()
                     } else if bits == 16 {
                         std::slice::from_raw_parts(data_ptr as *const i16, total_samples)
                             .iter()
@@ -1341,18 +1417,23 @@ fn spawn_wasapi_capture(
 
         if let Err(err) = res {
             stop_flag.store(true, Ordering::Release);
-            emit_voice_state(
-                &app,
-                VoiceStatePayload {
-                    status: "error".to_string(),
-                    target,
-                    partial_text: String::new(),
-                    final_text: String::new(),
-                    level: 0.0,
-                    elapsed_ms: 0,
-                    error: Some(err),
-                },
-            );
+            if let Some(tx) = init_tx.take() {
+                let _ = tx.send(Err(err));
+            } else {
+                VOICE_RECORDING_ACTIVE.store(false, Ordering::Release);
+                emit_voice_state(
+                    &app,
+                    VoiceStatePayload {
+                        status: "error".to_string(),
+                        target,
+                        partial_text: String::new(),
+                        final_text: String::new(),
+                        level: 0.0,
+                        elapsed_ms: 0,
+                        error: Some(err),
+                    },
+                );
+            }
         }
     })
 }
@@ -1377,6 +1458,13 @@ pub async fn voice_start_recording(
     }
     LAST_START_MS.store(monotonic_ms(), Ordering::Release);
 
+    let clear_start_flags = || {
+        VOICE_STARTING.store(false, Ordering::Release);
+        HOLD_ACTIVE.store(false, Ordering::Release);
+        HOLD_STOP_PENDING.store(false, Ordering::Release);
+        LAST_START_MS.store(monotonic_ms(), Ordering::Release);
+    };
+
     let engine = configured_voice_engine(&app);
     if engine != "groq" {
         emit_voice_state(
@@ -1395,8 +1483,7 @@ pub async fn voice_start_recording(
 
     let local_port = if engine == "groq" {
         if let Err(err) = groq_api_key(&app) {
-            VOICE_STARTING.store(false, Ordering::Release);
-    LAST_START_MS.store(monotonic_ms(), Ordering::Release);
+            clear_start_flags();
             emit_voice_state(
                 &app,
                 VoiceStatePayload {
@@ -1416,8 +1503,7 @@ pub async fn voice_start_recording(
         match ensure_whisper_server_running(&app).await {
             Ok(p) => Some(p),
             Err(err) => {
-                VOICE_STARTING.store(false, Ordering::Release);
-    LAST_START_MS.store(monotonic_ms(), Ordering::Release);
+                clear_start_flags();
                 emit_voice_state(
                     &app,
                     VoiceStatePayload {
@@ -1442,6 +1528,7 @@ pub async fn voice_start_recording(
     let has_pasted = Arc::new(AtomicBool::new(false));
     let chunk_lock = Arc::new(tokio::sync::Mutex::new(()));
     let started_at = Instant::now();
+    let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
 
     let handle = spawn_wasapi_capture(
         app.clone(),
@@ -1449,7 +1536,36 @@ pub async fn voice_start_recording(
         samples.clone(),
         stop_flag.clone(),
         started_at,
+        init_tx,
     );
+
+    let init_res = tokio::task::spawn_blocking(move || init_rx.recv())
+        .await
+        .map_err(|e| format!("Audio init task error: {e}"))
+        .and_then(|r| r.map_err(|_| "Audio capture exited before initializing".to_string()))
+        .and_then(|inner| inner);
+
+    if let Err(err) = init_res {
+        stop_flag.store(true, Ordering::Release);
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = handle.join();
+        })
+        .await;
+        clear_start_flags();
+        emit_voice_state(
+            &app,
+            VoiceStatePayload {
+                status: "error".to_string(),
+                target: tgt,
+                partial_text: String::new(),
+                final_text: String::new(),
+                level: 0.0,
+                elapsed_ms: 0,
+                error: Some(err.clone()),
+            },
+        );
+        return Err(err);
+    }
 
     {
         let mut guard = lock_recover(capture_mutex());
@@ -1465,6 +1581,7 @@ pub async fn voice_start_recording(
             chunk_lock: chunk_lock.clone(),
         });
     }
+    VOICE_RECORDING_ACTIVE.store(true, Ordering::Release);
     VOICE_STARTING.store(false, Ordering::Release);
     LAST_START_MS.store(monotonic_ms(), Ordering::Release);
 
@@ -1555,24 +1672,42 @@ pub async fn voice_start_recording(
             slow_done.store(true, Ordering::Release);
 
             if !stream_cancel.load(Ordering::Acquire) {
-                if let Ok(text) = res {
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        if tgt == "dictate" && dest == "paste" {
-                            let prev_pasted = has_pasted.swap(true, Ordering::AcqRel);
-                            let to_paste = format_chunk_for_paste(trimmed, prev_pasted);
-                            let _ = tokio::task::spawn_blocking(move || {
-                                crate::translator::automation::replace_selection_in_place(&to_paste);
-                            })
-                            .await;
-                        } else if tgt == "ai-chat" {
+                match res {
+                    Ok(text) => {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            if dest == "paste" && tgt != "ai-chat" {
+                                let prev_pasted = has_pasted.swap(true, Ordering::AcqRel);
+                                let to_paste = format_chunk_for_paste(trimmed, prev_pasted);
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    crate::translator::automation::replace_selection_in_place(
+                                        &to_paste,
+                                    );
+                                })
+                                .await;
+                            } else if tgt == "ai-chat" {
+                                emit_voice_state(
+                                    &app_stream,
+                                    VoiceStatePayload {
+                                        status: "recording".to_string(),
+                                        target: tgt.clone(),
+                                        partial_text: String::new(),
+                                        final_text: trimmed.to_string(),
+                                        level: 0.0,
+                                        elapsed_ms: started_at.elapsed().as_millis() as u64,
+                                        error: None,
+                                    },
+                                );
+                            }
+                        }
+                        if !stop_flag.load(Ordering::Acquire) {
                             emit_voice_state(
                                 &app_stream,
                                 VoiceStatePayload {
                                     status: "recording".to_string(),
                                     target: tgt.clone(),
                                     partial_text: String::new(),
-                                    final_text: trimmed.to_string(),
+                                    final_text: String::new(),
                                     level: 0.0,
                                     elapsed_ms: started_at.elapsed().as_millis() as u64,
                                     error: None,
@@ -1580,20 +1715,20 @@ pub async fn voice_start_recording(
                             );
                         }
                     }
-                }
-                if !stop_flag.load(Ordering::Acquire) {
-                    emit_voice_state(
-                        &app_stream,
-                        VoiceStatePayload {
-                            status: "recording".to_string(),
-                            target: tgt.clone(),
-                            partial_text: String::new(),
-                            final_text: String::new(),
-                            level: 0.0,
-                            elapsed_ms: started_at.elapsed().as_millis() as u64,
-                            error: None,
-                        },
-                    );
+                    Err(err) => {
+                        emit_voice_state(
+                            &app_stream,
+                            VoiceStatePayload {
+                                status: "error".to_string(),
+                                target: tgt.clone(),
+                                partial_text: String::new(),
+                                final_text: String::new(),
+                                level: 0.0,
+                                elapsed_ms: started_at.elapsed().as_millis() as u64,
+                                error: Some(err),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -1605,6 +1740,7 @@ pub async fn voice_start_recording(
 
 #[tauri::command]
 pub async fn voice_stop_recording(app: AppHandle) -> Result<String, String> {
+    VOICE_RECORDING_ACTIVE.store(false, Ordering::Release);
     let session = {
         let mut guard = lock_recover(capture_mutex());
         guard.take()
@@ -1769,6 +1905,7 @@ pub async fn voice_test_engine(app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn voice_cancel_recording(app: AppHandle) -> Result<(), String> {
+    VOICE_RECORDING_ACTIVE.store(false, Ordering::Release);
     let session = {
         let mut guard = lock_recover(capture_mutex());
         guard.take()
@@ -2006,10 +2143,7 @@ pub fn handle_low_level_key(vk: u16, is_down: bool, is_up: bool) -> bool {
                     });
                 } else {
                     let is_active = VOICE_STARTING.load(Ordering::Acquire)
-                        || capture_mutex()
-                            .lock()
-                            .map(|g| g.is_some())
-                            .unwrap_or(false);
+                        || VOICE_RECORDING_ACTIVE.load(Ordering::Acquire);
                     if is_active
                         && monotonic_ms().saturating_sub(LAST_START_MS.load(Ordering::Acquire)) < 450
                     {
@@ -2027,6 +2161,9 @@ pub fn handle_low_level_key(vk: u16, is_down: bool, is_up: bool) -> bool {
 }
 
 fn unregister_all_voice_hotkeys() {
+    if let Ok(mut guard) = registered_hotkeys_lock().lock() {
+        guard.clear();
+    }
     for id in [
         HK_VOICE_DICTATE,
         HK_VOICE_PASTE,
@@ -2072,7 +2209,11 @@ fn apply_hotkey_registration(cfg: &VoiceHotkeyConfig) {
     for (hk_id, target_name, spec) in entries {
         if let Some((mods, vk)) = crate::translator::hotkeys::parse_hotkey(spec) {
             unsafe {
-                let _ = RegisterHotKey(None, hk_id, HOT_KEY_MODIFIERS(mods), vk);
+                if RegisterHotKey(None, hk_id, HOT_KEY_MODIFIERS(mods), vk).is_ok() {
+                    if let Ok(mut guard) = registered_hotkeys_lock().lock() {
+                        guard.insert(hk_id, (mods, vk));
+                    }
+                }
             }
         } else if let Some(mask) = parse_modifier_chord(spec) {
             if let Ok(mut guard) = modifier_chords_lock().lock() {
@@ -2108,9 +2249,10 @@ pub fn init(app: AppHandle) {
         HK_THREAD_ID.store(tid, Ordering::SeqCst);
         apply_hotkey_registration(&cfg);
 
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_HOTKEY {
-                let target = match msg.wParam.0 as i32 {
+                let hk_id = msg.wParam.0 as i32;
+                let target = match hk_id {
                     HK_VOICE_DICTATE => Some("dictate"),
                     HK_VOICE_PASTE => Some("paste"),
                     HK_VOICE_SHELF => Some("shelf"),
@@ -2120,9 +2262,46 @@ pub fn init(app: AppHandle) {
                 };
                 if let Some(tgt) = target {
                     let ah = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = voice_toggle_recording(ah, Some(tgt.to_string())).await;
-                    });
+                    if TRIGGER_HOLD_MODE.load(Ordering::Relaxed) {
+                        if !HOLD_ACTIVE.swap(true, Ordering::AcqRel) {
+                            HOLD_STOP_PENDING.store(false, Ordering::Release);
+                            let hk_vk = registered_hotkeys_lock()
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.get(&hk_id).copied());
+                            let ah_start = ah.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = voice_start_recording(ah_start, Some(tgt.to_string())).await;
+                            });
+                            if let Some((_mods, vk)) = hk_vk {
+                                tauri::async_runtime::spawn(async move {
+                                    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                                    loop {
+                                        tokio::time::sleep(Duration::from_millis(25)).await;
+                                        if !HOLD_ACTIVE.load(Ordering::Acquire) {
+                                            break;
+                                        }
+                                        let vk_down =
+                                            (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0;
+                                        if !vk_down {
+                                            if HOLD_ACTIVE.swap(false, Ordering::AcqRel) {
+                                                if VOICE_STARTING.load(Ordering::Acquire) {
+                                                    HOLD_STOP_PENDING.store(true, Ordering::Release);
+                                                } else {
+                                                    let _ = voice_stop_recording(ah).await;
+                                                }
+                                            }
+                                            break;
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    } else {
+                        tauri::async_runtime::spawn(async move {
+                            let _ = voice_toggle_recording(ah, Some(tgt.to_string())).await;
+                        });
+                    }
                 }
             } else if msg.message == WM_APP_REBIND_VOICE {
                 if let Ok(mut guard) = pending_hotkey_lock().lock() {
@@ -2140,13 +2319,13 @@ pub fn init(app: AppHandle) {
 
 pub fn shutdown() {
     CANCEL_DOWNLOAD.store(true, Ordering::SeqCst);
-    if let Ok(mut guard) = capture_mutex().lock() {
-        if let Some(mut sess) = guard.take() {
-            sess.stream_cancel.store(true, Ordering::Release);
-            sess.stop_flag.store(true, Ordering::Release);
-            if let Some(h) = sess.handle.take() {
-                let _ = h.join();
-            }
+    VOICE_RECORDING_ACTIVE.store(false, Ordering::Release);
+    let session = capture_mutex().lock().ok().and_then(|mut g| g.take());
+    if let Some(mut sess) = session {
+        sess.stream_cancel.store(true, Ordering::Release);
+        sess.stop_flag.store(true, Ordering::Release);
+        if let Some(h) = sess.handle.take() {
+            let _ = h.join();
         }
     }
     stop_whisper_server();

@@ -16,7 +16,11 @@ const LOCAL_ONLY_KEYS = new Set([
 	"zenith-prayer-timings-cache",
 	"zenith-prayer-cache-key",
 	"zenith-prayer-resolved-location",
-	"zenith-prayer-fired"
+	"zenith-prayer-fired",
+	"zenith-last-resolved-location",
+	"zenith-prayer-lat",
+	"zenith-prayer-lon",
+	"zenith-language"
 ]);
 
 // What this window's first render saw: useState initializers read localStorage.

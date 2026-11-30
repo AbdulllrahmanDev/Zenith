@@ -419,9 +419,13 @@ pub fn release_appbars(handle: &AppHandle) {
 pub fn restore_taskbar_and_exit(handle: &AppHandle) {
     crate::diagnostics::record("shutdown", "restoring taskbar and releasing AppBars");
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    crate::cleanup_win32_tray_icon();
+    crate::notifications::set_native_toast_suppressed(false);
+    crate::notifications::unhook_toast_win_event_hooks();
     crate::converter::shutdown_converter();
     crate::translator::shutdown();
     crate::voice::shutdown();
+    crate::lan_drop::shutdown();
     release_appbars(handle);
     set_taskbar_visibility(true, true);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
@@ -443,9 +447,13 @@ pub async fn quit_zenith(handle: AppHandle) {
 pub async fn restart_zenith(handle: AppHandle) {
     crate::diagnostics::record("restart", "restoring taskbar and releasing AppBars");
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    crate::cleanup_win32_tray_icon();
+    crate::notifications::set_native_toast_suppressed(false);
+    crate::notifications::unhook_toast_win_event_hooks();
     crate::converter::shutdown_converter();
     crate::translator::shutdown();
     crate::voice::shutdown();
+    crate::lan_drop::shutdown();
     release_appbars(&handle);
     if let Some(w) = handle.get_webview_window("settings") {
         let _ = w.destroy();

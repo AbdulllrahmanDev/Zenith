@@ -133,7 +133,7 @@ fn pdf_thumbnail(path: &str) -> Option<String> {
     use windows::Storage::StorageFile;
     use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
 
-    com_init();
+    let _com = crate::utils::ComGuard::new_mta();
     let render = || -> windows::core::Result<Vec<u8>> {
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.get()?;
         let document = PdfDocument::LoadFromFileAsync(&file)?.get()?;
@@ -256,15 +256,6 @@ fn snippet(text: &str) -> Option<String> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
-fn com_init() {
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
-}
-
 /// Explorer's thumbnail for a file or folder. Asks for thumbnails only, so a
 /// file Windows can't preview returns nothing rather than its generic icon.
 fn shell_thumbnail(path: &str) -> Option<String> {
@@ -274,7 +265,7 @@ fn shell_thumbnail(path: &str) -> Option<String> {
         SIIGBF_THUMBNAILONLY,
     };
 
-    com_init();
+    let _com = crate::utils::ComGuard::new_mta();
     unsafe {
         let factory: IShellItemImageFactory =
             SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;

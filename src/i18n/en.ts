@@ -658,7 +658,23 @@ export const en = {
 		converterFailed: "Conversion Failed",
 		converterOpen: "Open",
 		converterReveal: "Show in folder",
-		converterFilesReady: (n: number) => (n === 1 ? "1 file ready" : `${n} files ready`)
+		converterFilesReady: (n: number) => (n === 1 ? "1 file ready" : `${n} files ready`),
+		shelfLanDropBtn: "Phone QR",
+		shelfLanDropTitle: "LAN Drop",
+		shelfLanDropSubtitle: (n: number) =>
+			n === 0
+				? "Scan to send files from phone"
+				: n === 1
+					? "1 item · Scan with phone"
+					: `${n} items · Scan with phone`,
+		shelfLanDropCopyUrl: "Copy link",
+		shelfLanDropCopied: "Copied",
+		shelfLanDropStop: "Stop",
+		shelfLanDropReceived: (name: string) => `Received from phone: ${name}`,
+		shelfLanDropDownloaded: (name: string) => `Downloaded on phone: ${name}`,
+		shelfLanDropError: "Couldn't start LAN Drop",
+		shelfLanDropReceivedBadge: "Received",
+		shelfLanDropRevealTitle: "Show in Downloads"
 	},
 	quickPanels: {
 		backToControls: "Back to controls",
@@ -756,7 +772,15 @@ export const en = {
 			toggleSilentTitle: "Toggle silent mode",
 			testSent: "Test Notification Sent!",
 			testBtn: "Test Notification",
-			moreSettings: "Notification Settings"
+			moreSettings: "Notification Settings",
+			recentTitle: "Recent",
+			clearAll: "Clear All",
+			noNotifications: "No recent notifications",
+			justNow: "Just now",
+			minutesAgo: (n: number) => `${n}m ago`,
+			hoursAgo: (n: number) => `${n}h ago`,
+			openApp: "Open",
+			dismiss: "Dismiss"
 		}
 	},
 	prayer: {

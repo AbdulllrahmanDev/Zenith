@@ -226,10 +226,18 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
             // The installer exits the process without going through
             // restore_taskbar_and_exit, so do the same teardown here.
             crate::state::SHUTTING_DOWN.store(true, Ordering::Relaxed);
+            crate::cleanup_win32_tray_icon();
+            crate::notifications::set_native_toast_suppressed(false);
+            crate::notifications::unhook_toast_win_event_hooks();
             crate::converter::shutdown_converter();
+            crate::translator::shutdown();
+            crate::voice::shutdown();
+            crate::lan_drop::shutdown();
             crate::commands::release_appbars(&hook_handle);
             crate::utils::set_taskbar_visibility(true, true);
+            crate::state::NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             crate::services::set_native_osd_suppressed(false);
+            crate::close_single_instance_handles();
             let _ = hook_handle.emit(
                 "auto-update-status",
                 serde_json::json!({ "status": "installing" }),

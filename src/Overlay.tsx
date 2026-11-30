@@ -769,6 +769,11 @@ function OverlayApp() {
 
 	// Load scale and radial settings from backend
 	useEffect(() => {
+		const parseFiniteInt = (raw: string | undefined, fallback: number): number => {
+			if (raw === undefined) return fallback;
+			const parsed = parseInt(raw, 10);
+			return Number.isFinite(parsed) ? parsed : fallback;
+		};
 		invoke<Record<string, string>>("load_settings")
 			.then(async (settings) => {
 				if (await reloadIfMirrorWasStale(settings)) return;
@@ -779,8 +784,14 @@ function OverlayApp() {
 				if (settings["zenith-brightness-overlay-enabled"] !== undefined) {
 					setBrightnessOverlayEnabled(settings["zenith-brightness-overlay-enabled"] === "true");
 				}
+				if (settings["zenith-brightness-edge-enabled"] !== undefined) {
+					setBrightnessEdgeEnabled(settings["zenith-brightness-edge-enabled"] !== "false");
+				}
 				if (settings["zenith-volume-overlay-enabled"] !== undefined) {
 					setVolumeOverlayEnabled(settings["zenith-volume-overlay-enabled"] === "true");
+				}
+				if (settings["zenith-volume-edge-enabled"] !== undefined) {
+					setVolumeEdgeEnabled(settings["zenith-volume-edge-enabled"] !== "false");
 				}
 				if (settings["zenith-mouse-radial-enabled"] !== undefined) {
 					setMouseRadialEnabled(settings["zenith-mouse-radial-enabled"] !== "false");
@@ -801,7 +812,7 @@ function OverlayApp() {
 					setMouseInstantActivate(settings["zenith-mouse-instant-activate"] === "dwell" ? "dwell" : "off");
 				}
 				if (settings["zenith-mouse-instant-dwell-ms"] !== undefined) {
-					setMouseInstantDwellMs(parseInt(settings["zenith-mouse-instant-dwell-ms"], 10) || 220);
+					setMouseInstantDwellMs(parseFiniteInt(settings["zenith-mouse-instant-dwell-ms"], 220));
 				}
 				if (settings["zenith-mouse-instant-sensitivity"] !== undefined) {
 					const s = settings["zenith-mouse-instant-sensitivity"];
@@ -820,13 +831,15 @@ function OverlayApp() {
 					setMouseWorkspacePeekStyle(settings["zenith-mouse-workspace-peek-style"] === "ring" ? "ring" : "fan");
 				}
 				if (settings["zenith-mouse-workspace-peek-delay-ms"] !== undefined) {
-					setMouseWorkspacePeekDelayMs(parseInt(settings["zenith-mouse-workspace-peek-delay-ms"], 10) || 220);
+					setMouseWorkspacePeekDelayMs(
+						parseFiniteInt(settings["zenith-mouse-workspace-peek-delay-ms"], 220)
+					);
 				}
 				if (settings["zenith-mouse-sound-enabled"] !== undefined) {
 					setMouseSoundEnabled(settings["zenith-mouse-sound-enabled"] !== "false");
 				}
 				if (settings["zenith-mouse-sound-volume"] !== undefined) {
-					setMouseSoundVolume(parseInt(settings["zenith-mouse-sound-volume"], 10) || 70);
+					setMouseSoundVolume(parseFiniteInt(settings["zenith-mouse-sound-volume"], 70));
 				}
 				if (typeof settings["zenith-mouse-workspaces"] === "string") {
 					setMouseWorkspacesJson(settings["zenith-mouse-workspaces"]);
@@ -837,13 +850,13 @@ function OverlayApp() {
 				setMouseWheelConfig((prev) => ({
 					...prev,
 					...(settings["zenith-mouse-menu-radius"] !== undefined
-						? { menuRadius: parseInt(settings["zenith-mouse-menu-radius"], 10) || prev.menuRadius }
+						? { menuRadius: parseFiniteInt(settings["zenith-mouse-menu-radius"], prev.menuRadius) }
 						: null),
 					...(settings["zenith-mouse-icon-size"] !== undefined
-						? { iconSize: parseInt(settings["zenith-mouse-icon-size"], 10) || prev.iconSize }
+						? { iconSize: parseFiniteInt(settings["zenith-mouse-icon-size"], prev.iconSize) }
 						: null),
 					...(settings["zenith-mouse-app-spacing"] !== undefined
-						? { appSpacing: parseInt(settings["zenith-mouse-app-spacing"], 10) || prev.appSpacing }
+						? { appSpacing: parseFiniteInt(settings["zenith-mouse-app-spacing"], prev.appSpacing) }
 						: null),
 					...(settings["zenith-mouse-backdrop-opacity"] !== undefined
 						? { backdropOpacity: parseFloat(settings["zenith-mouse-backdrop-opacity"]) }
@@ -853,9 +866,10 @@ function OverlayApp() {
 						: null),
 					...(settings["zenith-mouse-activation-threshold"] !== undefined
 						? {
-								activationThreshold:
-									parseInt(settings["zenith-mouse-activation-threshold"], 10) ||
+								activationThreshold: parseFiniteInt(
+									settings["zenith-mouse-activation-threshold"],
 									prev.activationThreshold
+								)
 							}
 						: null),
 					...(settings["zenith-mouse-show-labels"] !== undefined

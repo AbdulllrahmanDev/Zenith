@@ -189,8 +189,7 @@ const PROGRESS_RING_RADIUS = 15;
 const PROGRESS_RING_CIRCUMFERENCE = 2 * Math.PI * PROGRESS_RING_RADIUS;
 const INSTALL_CARD_WIDTH = 320;
 const INSTALL_CARD_HEIGHT_EST = 220;
-const PROGRESS_PILL_WIDTH_EST = 276;
-const PROGRESS_PILL_HEIGHT_EST = 64;
+const PROGRESS_RING_SIZE_EST = 52;
 const WHEEL_FLIP_DEBOUNCE_MS = 140;
 
 function readZenithAccentHex(): { accent: string; isLight: boolean } {
@@ -2076,7 +2075,7 @@ export function ConverterDonut({
 			return;
 		}
 		const delay =
-			jobState.status === "done" ? 3400 : jobState.status === "cancelled" ? 1800 : 5200;
+			jobState.status === "done" ? 850 : jobState.status === "cancelled" ? 900 : 3200;
 		const finishedId = jobState.jobId;
 		autoDismissTimerRef.current = window.setTimeout(() => {
 			autoDismissTimerRef.current = null;
@@ -2092,48 +2091,6 @@ export function ConverterDonut({
 			}
 		};
 	}, [jobState?.jobId, jobState?.status, ringHovered]);
-
-	const handleCancelJob = useCallback(() => {
-		if (!jobState) return;
-		const id = jobState.jobId;
-		if (jobState.status === "downloading") {
-			sessionGenRef.current += 1;
-			setJobState((prev) =>
-				prev && prev.jobId === id ? { ...prev, status: "cancelled", error: null } : prev
-			);
-			emitJobFinished(id, "cancelled", jobState.option, jobState.inputs, []);
-		} else if (jobState.status === "converting") {
-			if (jobState.cropGroupId) {
-				cancelledCropGroupsRef.current.add(jobState.cropGroupId);
-				if (cancelledCropGroupsRef.current.size > 64) {
-					const oldestGroup = cancelledCropGroupsRef.current.values().next().value;
-					if (oldestGroup !== undefined) cancelledCropGroupsRef.current.delete(oldestGroup);
-				}
-				activeCropGroupProgressRef.current = null;
-			}
-			cancelledJobIdsRef.current.add(id);
-			if (cancelledJobIdsRef.current.size > 64) {
-				const oldest = cancelledJobIdsRef.current.values().next().value;
-				if (oldest !== undefined) cancelledJobIdsRef.current.delete(oldest);
-			}
-			invoke("converter_cancel", { jobId: id }).catch(() => {});
-			setJobState((prev) =>
-				prev && prev.jobId === id ? { ...prev, status: "cancelled", error: null } : prev
-			);
-			emitJobFinished(
-				jobState.cropGroupId ?? id,
-				"cancelled",
-				jobState.option,
-				jobState.inputs,
-				[]
-			);
-		} else {
-			setJobState(null);
-			if (activeJobIdRef.current === id) {
-				activeJobIdRef.current = null;
-			}
-		}
-	}, [emitJobFinished, jobState]);
 
 	const handleRevealOutput = useCallback(() => {
 		if (!jobState || jobState.status !== "done") return;
@@ -2219,8 +2176,8 @@ export function ConverterDonut({
 		if (!activeRingJob) return { left: 0, top: 0 };
 		return clampBoxPosition(
 			activeRingJob.dropPoint,
-			PROGRESS_PILL_WIDTH_EST,
-			PROGRESS_PILL_HEIGHT_EST,
+			PROGRESS_RING_SIZE_EST,
+			PROGRESS_RING_SIZE_EST,
 			viewportSize
 		);
 	}, [activeRingJob, viewportSize]);
@@ -2700,7 +2657,9 @@ export function ConverterDonut({
 									className="zn-conv-ring-arc"
 									strokeDasharray={PROGRESS_RING_CIRCUMFERENCE}
 									strokeDashoffset={
-										activeRingJob.status === "done"
+										activeRingJob.status === "done" ||
+										activeRingJob.status === "error" ||
+										activeRingJob.status === "cancelled"
 											? 0
 											: activeRingJob.status === "checking" ||
 												  ((activeRingJob.status === "converting" ||
@@ -2721,11 +2680,11 @@ export function ConverterDonut({
 							</svg>
 							<div className="zn-conv-ring-center">
 								{activeRingJob.status === "done" ? (
-									<Check size={14} strokeWidth={2.5} />
+									<Check size={18} strokeWidth={2.7} />
 								) : activeRingJob.status === "error" ? (
-									<AlertCircle size={14} strokeWidth={2.3} />
+									<AlertCircle size={16} strokeWidth={2.3} />
 								) : activeRingJob.status === "cancelled" ? (
-									<X size={13} strokeWidth={2.3} />
+									<X size={15} strokeWidth={2.4} />
 								) : activeRingJob.status === "checking" ? (
 									"..."
 								) : activeRingJob.status === "downloading" &&
@@ -2735,74 +2694,6 @@ export function ConverterDonut({
 									`${Math.round(activeRingJob.fraction * 100)}%`
 								)}
 							</div>
-						</div>
-
-						<div className="zn-conv-ring-body">
-							<div className="zn-conv-ring-title">
-								{activeRingJob.inputs.length === 1
-									? `${extractBaseName(activeRingJob.inputs[0])} → ${activeRingJob.option.label}`
-									: `${c.donut.fileCount(activeRingJob.inputs.length)} → ${activeRingJob.option.label}`}
-							</div>
-							<div className="zn-conv-ring-sub">
-								{activeRingJob.status === "checking"
-									? c.donut.checkingRuntime
-									: activeRingJob.status === "downloading"
-										? c.donut.downloadingAsset
-										: activeRingJob.status === "converting"
-											? c.donut.convertingTitle
-											: activeRingJob.status === "done"
-												? `✓ ${c.donut.doneTitle} · ${c.donut.doneOutputsCount(
-														Math.max(1, activeRingJob.outputs.length)
-													)}`
-												: activeRingJob.status === "cancelled"
-													? c.donut.cancelledTitle
-													: activeRingJob.error || c.donut.failedTitle}
-							</div>
-						</div>
-
-						<div className="zn-conv-ring-actions">
-							{activeRingJob.status === "done" && (
-								<button
-									type="button"
-									className="zn-conv-ring-btn"
-									onClick={(e) => {
-										e.stopPropagation();
-										handleRevealOutput();
-									}}
-									title={c.donut.openFolder}
-									aria-label={c.donut.openFolder}
-								>
-									<FolderOpen size={12} />
-								</button>
-							)}
-							<button
-								type="button"
-								className="zn-conv-ring-btn"
-								onClick={(e) => {
-									e.stopPropagation();
-									if (activeRingJob.status === "checking") {
-										dismissWheelOrInstall();
-									} else {
-										handleCancelJob();
-									}
-								}}
-								title={
-									activeRingJob.status === "converting" ||
-									activeRingJob.status === "checking" ||
-									activeRingJob.status === "downloading"
-										? c.donut.cancelJob
-										: c.donut.dismiss
-								}
-								aria-label={
-									activeRingJob.status === "converting" ||
-									activeRingJob.status === "checking" ||
-									activeRingJob.status === "downloading"
-										? c.donut.cancelJob
-										: c.donut.dismiss
-								}
-							>
-								<X size={12} />
-							</button>
 						</div>
 					</motion.div>
 				)}

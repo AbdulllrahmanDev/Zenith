@@ -381,9 +381,11 @@ export default function RadialMenu({
 	areaWedges,
 	instantActivate,
 	instantDwellMs,
+	instantSensitivity = "medium",
 	numberLaunch,
 	numberLabels,
 	workspacePeek = true,
+	workspacePeekStyle = "fan",
 	workspacePeekDelayMs = 220,
 	soundEnabled,
 	soundVolume,
@@ -628,6 +630,10 @@ export default function RadialMenu({
 	const dwellMsVal = clampDwellMs(instantDwellMs);
 	const dwellSettleMs = Math.min(DWELL_SETTLE_MS, dwellMsVal);
 	const dwellRunMs = Math.max(0, dwellMsVal - dwellSettleMs);
+	const dwellSettlePx =
+		instantSensitivity === "low" ? 5 : instantSensitivity === "high" ? 18 : DWELL_SETTLE_PX;
+	const dwellHoldPx =
+		instantSensitivity === "low" ? 14 : instantSensitivity === "high" ? 42 : DWELL_HOLD_PX;
 
 	const cancelDwell = useCallback(() => {
 		if (dwellTimerRef.current !== null) {
@@ -665,7 +671,9 @@ export default function RadialMenu({
 		isCenterActive,
 		instantActivate,
 		dwellSettleMs,
-		dwellRunMs
+		dwellRunMs,
+		dwellSettlePx,
+		dwellHoldPx
 	});
 
 	useLayoutEffect(() => {
@@ -682,7 +690,9 @@ export default function RadialMenu({
 			isCenterActive,
 			instantActivate,
 			dwellSettleMs,
-			dwellRunMs
+			dwellRunMs,
+			dwellSettlePx,
+			dwellHoldPx
 		};
 	});
 
@@ -916,7 +926,10 @@ export default function RadialMenu({
 				running.gen === next.gen &&
 				running.index === next.index &&
 				running.itemId === next.itemId;
-			const holdRadius = dwellTargetRef.current !== null ? DWELL_HOLD_PX : DWELL_SETTLE_PX;
+			const holdRadius =
+				dwellTargetRef.current !== null
+					? stateRef.current.dwellHoldPx
+					: stateRef.current.dwellSettlePx;
 			const stillSettled =
 				anchor !== null && Math.hypot(point.x - anchor.x, point.y - anchor.y) <= holdRadius;
 
@@ -1546,12 +1559,33 @@ export default function RadialMenu({
 											}}
 										>
 											{isPeeking && ws.items.length > 0 && (
-												<div className="zn-ws-peek">
-													{ws.items.slice(0, 6).map((peekItem) => (
-														<div key={peekItem.id} className="zn-ws-peek-item">
-															<SmartIcon item={peekItem} size={22} />
-														</div>
-													))}
+												<div className={`zn-ws-peek zn-ws-peek--${workspacePeekStyle}`}>
+													{ws.items.slice(0, 6).map((peekItem, peekIdx, arr) => {
+														const ringStyle =
+															workspacePeekStyle === "ring"
+																? (() => {
+																		const angle =
+																			(peekIdx / Math.max(1, arr.length)) * Math.PI * 2 -
+																			Math.PI / 2;
+																		const r = 24;
+																		return {
+																			position: "absolute" as const,
+																			left: `${42 + Math.cos(angle) * r}px`,
+																			top: `${42 + Math.sin(angle) * r}px`,
+																			transform: "translate(-50%, -50%)"
+																		};
+																	})()
+																: undefined;
+														return (
+															<div
+																key={peekItem.id}
+																className="zn-ws-peek-item"
+																style={ringStyle}
+															>
+																<SmartIcon item={peekItem} size={22} />
+															</div>
+														);
+													})}
 												</div>
 											)}
 											{ws.customIconUrl ? (

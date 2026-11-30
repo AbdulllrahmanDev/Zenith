@@ -85,6 +85,10 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
         re_register_appbars(&app, &settings);
     } else if key == "zenith-translator-enabled" || key.starts_with("zenith-translator-hotkey-") {
         crate::translator::sync_hotkeys_from_settings(&app);
+    } else if key.starts_with("zenith-notifications-") || key.starts_with("bloom-notifications-") {
+        crate::notifications::sync_notifications_settings_from_map(&settings);
+    } else if key.starts_with("zenith-mouse-") {
+        crate::services::refresh_mouse_hook_config(&app);
     } else if key.starts_with("zenith-voice-") {
         crate::voice::sync_hotkey_from_settings(&app);
     } else if key == "zenith-converter-explorer-menu" {
@@ -172,12 +176,7 @@ pub async fn capture_window_thumbnail(
 
 pub(super) fn get_radio_state_sync(kind: windows::Devices::Radios::RadioKind) -> Result<bool, String> {
     use windows::Devices::Radios::{Radio, RadioState};
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
+    let _com = crate::utils::ComGuard::new_mta();
     let radios = Radio::GetRadiosAsync()
         .and_then(|op| op.get())
         .map_err(|e| e.to_string())?;
@@ -195,12 +194,13 @@ pub(super) fn set_radio_state_sync(
     kind: windows::Devices::Radios::RadioKind,
     enabled: bool,
 ) -> Result<(), String> {
-    use windows::Devices::Radios::{Radio, RadioState};
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
+    use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioState};
+    let _com = crate::utils::ComGuard::new_mta();
+    let access = Radio::RequestAccessAsync()
+        .and_then(|op| op.get())
+        .map_err(|e| format!("Failed to request radio access: {e}"))?;
+    if access != RadioAccessStatus::Allowed {
+        return Err(format!("Radio access denied ({access:?})"));
     }
     let radios = Radio::GetRadiosAsync()
         .and_then(|op| op.get())
@@ -213,12 +213,18 @@ pub(super) fn set_radio_state_sync(
                 } else {
                     RadioState::Off
                 };
-                let _ = radio.SetStateAsync(target).and_then(|op| op.get());
+                let status = radio
+                    .SetStateAsync(target)
+                    .and_then(|op| op.get())
+                    .map_err(|e| format!("Failed to change radio state: {e}"))?;
+                if status != RadioAccessStatus::Allowed {
+                    return Err(format!("Failed to set radio state ({status:?})"));
+                }
                 return Ok(());
             }
         }
     }
-    Ok(())
+    Err(format!("Requested radio ({kind:?}) not found"))
 }
 
 /// Live volume and mute state of the default render endpoint, also refreshing
@@ -347,12 +353,7 @@ pub fn set_brightness(app: AppHandle, brightness: u32) {
 pub async fn get_battery_saver_state() -> Result<bool, String> {
     // Uses Windows Runtime PowerManager — no PowerShell required.
     tauri::async_runtime::spawn_blocking(|| {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None,
-                windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
+        let _com = crate::utils::ComGuard::new_mta();
         use windows::System::Power::{EnergySaverStatus, PowerManager};
         match PowerManager::EnergySaverStatus() {
             Ok(status) => Ok(status == EnergySaverStatus::On),
@@ -383,10 +384,9 @@ pub fn open_battery_saver_settings() {
 
 #[tauri::command]
 pub fn get_cpu_usage() -> Result<u32, String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST_IDLE: AtomicU64 = AtomicU64::new(0);
-    static LAST_KERNEL: AtomicU64 = AtomicU64::new(0);
-    static LAST_USER: AtomicU64 = AtomicU64::new(0);
+    use std::sync::{LazyLock, Mutex};
+    static PREV_TIMES: LazyLock<Mutex<(u64, u64, u64)>> =
+        LazyLock::new(|| Mutex::new((0, 0, 0)));
 
     unsafe {
         let mut idle = windows::Win32::Foundation::FILETIME::default();
@@ -403,19 +403,23 @@ pub fn get_cpu_usage() -> Result<u32, String> {
         let kernel_u64 = (kernel.dwHighDateTime as u64) << 32 | kernel.dwLowDateTime as u64;
         let user_u64 = (user.dwHighDateTime as u64) << 32 | user.dwLowDateTime as u64;
 
-        let prev_idle = LAST_IDLE.swap(idle_u64, Ordering::Relaxed);
-        let prev_kernel = LAST_KERNEL.swap(kernel_u64, Ordering::Relaxed);
-        let prev_user = LAST_USER.swap(user_u64, Ordering::Relaxed);
+        let (prev_idle, prev_kernel, prev_user) = {
+            let mut prev = crate::utils::lock_recover(&PREV_TIMES);
+            let old = *prev;
+            *prev = (idle_u64, kernel_u64, user_u64);
+            old
+        };
 
         let idle_delta = idle_u64.saturating_sub(prev_idle);
         let kernel_delta = kernel_u64.saturating_sub(prev_kernel);
         let user_delta = user_u64.saturating_sub(prev_user);
-        let total = kernel_delta + user_delta;
+        let total = kernel_delta.saturating_add(user_delta);
 
         if total == 0 {
             return Ok(0);
         }
-        let usage = ((total - idle_delta) * 100) / total;
+        let active = total.saturating_sub(idle_delta);
+        let usage = ((active.saturating_mul(100)) / total).min(100);
         Ok(usage as u32)
     }
 }
@@ -434,12 +438,17 @@ pub fn get_ram_usage() -> Result<f32, String> {
 
 #[tauri::command]
 pub fn get_disk_space() -> Result<u64, String> {
+    let mut drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+    if !drive.ends_with('\\') {
+        drive.push('\\');
+    }
+    let drive_hstring = windows::core::HSTRING::from(drive);
     unsafe {
         let mut free_bytes = 0u64;
         let mut total_bytes = 0u64;
         let mut total_free = 0u64;
         windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            windows::core::w!("C:\\"),
+            &drive_hstring,
             Some(&mut free_bytes),
             Some(&mut total_bytes),
             Some(&mut total_free),
@@ -739,10 +748,21 @@ pub(super) fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result
         );
     }
 
-    if imported.contains_key("zenith-scale") {
+    if imported.contains_key("zenith-scale")
+        || imported.contains_key("bloom-scale")
+        || imported.contains_key("zenith-notch-floating")
+        || imported.contains_key("zenith-notch-display")
+        || imported.contains_key("bloom-notch-display")
+        || imported.contains_key("zenith-dock-display")
+        || imported.contains_key("bloom-dock-display")
+    {
         re_register_appbars(app, &imported);
     }
     sync_language_from_cache(app);
+    crate::notifications::sync_notifications_settings_from_map(&imported);
+    crate::services::refresh_mouse_hook_config(app);
+    crate::translator::sync_hotkeys_from_settings(app);
+    crate::voice::sync_hotkey_from_settings(app);
     crate::converter::sync_trigger_config_from_settings(app);
     crate::converter::sync_explorer_menu_from_settings(app);
 
@@ -777,11 +797,15 @@ pub fn reset_settings(app: AppHandle) -> Result<(), String> {
     }
 
     crate::utils::write_settings_file(&path, &settings)?;
-    crate::utils::replace_settings_cache(settings);
+    crate::utils::replace_settings_cache(settings.clone());
     drop(_guard);
 
-
+    re_register_appbars(&app, &settings);
     apply_language(&app, None);
+    crate::notifications::sync_notifications_settings_from_map(&settings);
+    crate::services::refresh_mouse_hook_config(&app);
+    crate::translator::sync_hotkeys_from_settings(&app);
+    crate::voice::sync_hotkey_from_settings(&app);
     crate::converter::sync_trigger_config_from_settings(&app);
     crate::converter::sync_explorer_menu_from_settings(&app);
     // Mirror the external-edit watcher so every open window drops the removed
@@ -809,13 +833,16 @@ pub fn setup_settings_watcher(app: AppHandle) {
     let _ = crate::state::SETTINGS_CACHE.set(std::sync::Mutex::new(HashMap::new()));
 
     std::thread::spawn(move || {
-        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows::Win32::Storage::FileSystem::{
-            CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, OPEN_EXISTING,
+        use windows::Win32::Foundation::{
+            CloseHandle, ERROR_IO_PENDING, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
         };
-        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-        use windows::Win32::System::IO::OVERLAPPED;
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+            FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+            OPEN_EXISTING,
+        };
+        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+        use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
         unsafe {
             let dir_path: Vec<u16> = config_dir
@@ -832,7 +859,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     | windows::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
                 None,
             ) {
                 Ok(h) if h != INVALID_HANDLE_VALUE => h,
@@ -848,14 +875,14 @@ pub fn setup_settings_watcher(app: AppHandle) {
             };
 
             let mut notify_buffer = [0u8; 4096];
-            let mut bytes_returned = 0u32;
-            let mut overlapped = OVERLAPPED {
-                hEvent: h_event,
-                ..Default::default()
-            };
 
-            loop {
-                let success = ReadDirectoryChangesW(
+            while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                let mut bytes_returned = 0u32;
+                let mut overlapped = OVERLAPPED {
+                    hEvent: h_event,
+                    ..Default::default()
+                };
+                let res = ReadDirectoryChangesW(
                     dir_handle,
                     notify_buffer.as_mut_ptr() as *mut _,
                     notify_buffer.len() as u32,
@@ -866,11 +893,38 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     None,
                 );
 
-                if success.is_err() {
-                    break;
+                if let Err(err) = res {
+                    if err.code() != windows::core::HRESULT::from_win32(ERROR_IO_PENDING.0) {
+                        break;
+                    }
                 }
 
-                WaitForSingleObject(h_event, INFINITE);
+                let mut signaled = false;
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    let wait = WaitForSingleObject(h_event, 500);
+                    if wait == WAIT_OBJECT_0 {
+                        let mut transferred = 0u32;
+                        let _ = GetOverlappedResult(dir_handle, &overlapped, &mut transferred, false);
+                        signaled = true;
+                        break;
+                    }
+                    if wait != WAIT_TIMEOUT {
+                        let _ = CancelIoEx(dir_handle, Some(&overlapped));
+                        let mut dummy = 0u32;
+                        let _ = GetOverlappedResult(dir_handle, &overlapped, &mut dummy, true);
+                        break;
+                    }
+                }
+
+                if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    let _ = CancelIoEx(dir_handle, Some(&overlapped));
+                    let mut dummy = 0u32;
+                    let _ = GetOverlappedResult(dir_handle, &overlapped, &mut dummy, true);
+                    break;
+                }
+                if !signaled {
+                    break;
+                }
 
                 std::thread::sleep(std::time::Duration::from_millis(200));
 
@@ -884,10 +938,9 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     crate::utils::read_settings_file(&settings_path)
                         .ok()
                         .map(|new_settings| {
-                            let mut cache = crate::state::SETTINGS_CACHE
-                                .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
-                                .lock()
-                                .unwrap();
+                            let cache_mutex = crate::state::SETTINGS_CACHE
+                                .get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                            let mut cache = crate::utils::lock_recover(cache_mutex);
 
                             let mut changed = Vec::new();
                             for (key, value) in &new_settings {
@@ -903,13 +956,18 @@ pub fn setup_settings_watcher(app: AppHandle) {
                                 .collect();
 
                             *cache = new_settings.clone();
-                            (changed, removed)
+                            (changed, removed, new_settings)
                         })
                 };
-                if let Some((changed, removed)) = changes {
+                if let Some((changed, removed, latest_settings)) = changes {
                     // Both file and cache locks are released before emitting.
                     let mut converter_changed = false;
                     let mut explorer_menu_changed = false;
+                    let mut voice_changed = false;
+                    let mut translator_changed = false;
+                    let mut notifications_changed = false;
+                    let mut mouse_changed = false;
+                    let mut appbar_changed = false;
                     for (key, value) in &changed {
                         if key == "zenith-language" || key == "bloom-language" {
                             apply_language(&app, value.as_str());
@@ -918,6 +976,27 @@ pub fn setup_settings_watcher(app: AppHandle) {
                             explorer_menu_changed = true;
                         } else if key.starts_with("zenith-converter-") {
                             converter_changed = true;
+                        } else if key.starts_with("zenith-voice-") {
+                            voice_changed = true;
+                        } else if key == "zenith-translator-enabled" || key.starts_with("zenith-translator-hotkey-") {
+                            translator_changed = true;
+                        } else if key.starts_with("zenith-notifications-") || key.starts_with("bloom-notifications-") {
+                            notifications_changed = true;
+                        } else if key.starts_with("zenith-mouse-") {
+                            mouse_changed = true;
+                        } else if matches!(
+                            key.as_str(),
+                            "zenith-scale"
+                                | "bloom-scale"
+                                | "zenith-notch-floating"
+                                | "zenith-notch-mode"
+                                | "bloom-notch-mode"
+                                | "zenith-notch-display"
+                                | "bloom-notch-display"
+                                | "zenith-dock-display"
+                                | "bloom-dock-display"
+                        ) {
+                            appbar_changed = true;
                         }
                         let _ = app.emit(
                             "settings-external-changed",
@@ -932,6 +1011,27 @@ pub fn setup_settings_watcher(app: AppHandle) {
                             explorer_menu_changed = true;
                         } else if key.starts_with("zenith-converter-") {
                             converter_changed = true;
+                        } else if key.starts_with("zenith-voice-") {
+                            voice_changed = true;
+                        } else if key == "zenith-translator-enabled" || key.starts_with("zenith-translator-hotkey-") {
+                            translator_changed = true;
+                        } else if key.starts_with("zenith-notifications-") || key.starts_with("bloom-notifications-") {
+                            notifications_changed = true;
+                        } else if key.starts_with("zenith-mouse-") {
+                            mouse_changed = true;
+                        } else if matches!(
+                            key.as_str(),
+                            "zenith-scale"
+                                | "bloom-scale"
+                                | "zenith-notch-floating"
+                                | "zenith-notch-mode"
+                                | "bloom-notch-mode"
+                                | "zenith-notch-display"
+                                | "bloom-notch-display"
+                                | "zenith-dock-display"
+                                | "bloom-dock-display"
+                        ) {
+                            appbar_changed = true;
                         }
                         let _ = app.emit(
                             "settings-external-changed",
@@ -944,6 +1044,21 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     if explorer_menu_changed {
                         crate::converter::sync_explorer_menu_from_settings(&app);
                     }
+                    if voice_changed {
+                        crate::voice::sync_hotkey_from_settings(&app);
+                    }
+                    if translator_changed {
+                        crate::translator::sync_hotkeys_from_settings(&app);
+                    }
+                    if notifications_changed {
+                        crate::notifications::sync_notifications_settings_from_map(&latest_settings);
+                    }
+                    if mouse_changed {
+                        crate::services::refresh_mouse_hook_config(&app);
+                    }
+                    if appbar_changed {
+                        re_register_appbars(&app, &latest_settings);
+                    }
                 }
             }
 
@@ -951,6 +1066,411 @@ pub fn setup_settings_watcher(app: AppHandle) {
             let _ = CloseHandle(dir_handle);
         }
     });
+}
+
+const AUTOSTART_RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const AUTOSTART_APPROVED_SUBKEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+const AUTOSTART_VALUE_NAME: &str = "zenith";
+const AUTOSTART_SETTING_KEY: &str = "zenith-autostart";
+const STARTUP_APPROVED_ENABLED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+pub fn format_autostart_command(exe_path: &std::path::Path) -> String {
+    let raw = exe_path.to_string_lossy();
+    let trimmed = raw.strip_prefix("\\\\?\\").unwrap_or(&raw);
+    format!("\"{trimmed}\"")
+}
+
+pub fn startup_approved_is_enabled(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && (bytes[0] & 0x01) == 0 && bytes[4..12].iter().all(|&b| b == 0)
+}
+
+#[cfg(any(not(debug_assertions), test))]
+pub fn is_valid_autostart_command(value: &str, expected_exe: &std::path::Path) -> bool {
+    value
+        .trim()
+        .eq_ignore_ascii_case(&format_autostart_command(expected_exe))
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn read_hkcu_run_value() -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    let subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+    let val_name = to_wide_null(AUTOSTART_VALUE_NAME);
+    let mut hkey = HKEY::default();
+    let open_err = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if open_err.is_err() {
+        return None;
+    }
+
+    let result = (|| -> Option<String> {
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut size_bytes = 0u32;
+        let query_err = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                Some(&mut val_type),
+                None,
+                Some(&mut size_bytes),
+            )
+        };
+        if query_err.is_err() || size_bytes == 0 || (val_type != REG_SZ && val_type != REG_EXPAND_SZ)
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; (size_bytes as usize).div_ceil(2)];
+        let read_err = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size_bytes),
+            )
+        };
+        if read_err.is_err() {
+            return None;
+        }
+        let actual_u16s = (size_bytes as usize) / 2;
+        let slice = &buf[..actual_u16s.min(buf.len())];
+        let trimmed = match slice.iter().position(|&c| c == 0) {
+            Some(pos) => &slice[..pos],
+            None => slice,
+        };
+        Some(String::from_utf16_lossy(trimmed))
+    })();
+
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    result
+}
+
+fn read_hkcu_startup_approved() -> Option<bool> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_VALUE_TYPE,
+    };
+
+    let subkey = to_wide_null(AUTOSTART_APPROVED_SUBKEY);
+    let val_name = to_wide_null(AUTOSTART_VALUE_NAME);
+    let mut hkey = HKEY::default();
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    }
+    .is_err()
+    {
+        return None;
+    }
+
+    let result = (|| -> Option<bool> {
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut buf = [0u8; 32];
+        let mut size_bytes = buf.len() as u32;
+        if unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut size_bytes),
+            )
+        }
+        .is_err()
+        {
+            return None;
+        }
+        Some(startup_approved_is_enabled(&buf[..size_bytes as usize]))
+    })();
+
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    result
+}
+
+fn write_hkcu_autostart(exe_path: &std::path::Path) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+
+    let command = format_autostart_command(exe_path);
+    let run_subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+    let val_name = to_wide_null(AUTOSTART_VALUE_NAME);
+    let mut hkey = HKEY::default();
+    let err = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(run_subkey.as_ptr()),
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if err.0 != 0 {
+        return Err(format!("Failed to open Run registry key (code {})", err.0));
+    }
+    let cmd_wide = to_wide_null(&command);
+    let cmd_bytes = unsafe {
+        std::slice::from_raw_parts(
+            cmd_wide.as_ptr() as *const u8,
+            cmd_wide.len() * std::mem::size_of::<u16>(),
+        )
+    };
+    let set_err =
+        unsafe { RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), None, REG_SZ, Some(cmd_bytes)) };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if set_err.0 != 0 {
+        return Err(format!(
+            "Failed to write Run registry value (code {})",
+            set_err.0
+        ));
+    }
+
+    let approved_subkey = to_wide_null(AUTOSTART_APPROVED_SUBKEY);
+    let mut approved_key = HKEY::default();
+    let approved_err = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(approved_subkey.as_ptr()),
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut approved_key,
+            None,
+        )
+    };
+    if approved_err.0 == 0 {
+        let _ = unsafe {
+            RegSetValueExW(
+                approved_key,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                REG_BINARY,
+                Some(&STARTUP_APPROVED_ENABLED),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(approved_key);
+        }
+    }
+
+    Ok(())
+}
+
+fn delete_hkcu_autostart() -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+    };
+
+    let subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+    let val_name = to_wide_null(AUTOSTART_VALUE_NAME);
+    let mut hkey = HKEY::default();
+    let open_err = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if open_err == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    if open_err.0 != 0 {
+        return Err(format!(
+            "Failed to open Run registry key (code {})",
+            open_err.0
+        ));
+    }
+    let del_err = unsafe { RegDeleteValueW(hkey, PCWSTR(val_name.as_ptr())) };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if del_err.0 != 0 && del_err != ERROR_FILE_NOT_FOUND {
+        return Err(format!(
+            "Failed to delete Run registry value (code {})",
+            del_err.0
+        ));
+    }
+    Ok(())
+}
+
+pub fn sync_autostart_on_startup(app: &AppHandle) {
+    #[cfg(not(debug_assertions))]
+    {
+        let Ok(exe_path) = std::env::current_exe() else {
+            return;
+        };
+        let setting = crate::utils::get_setting_str(app, AUTOSTART_SETTING_KEY);
+        let run_val = read_hkcu_run_value();
+        let approved = read_hkcu_startup_approved().unwrap_or(true);
+
+        if setting.as_deref() == Some("true") {
+            if approved
+                && !run_val
+                    .as_deref()
+                    .is_some_and(|v| is_valid_autostart_command(v, &exe_path))
+            {
+                let _ = write_hkcu_autostart(&exe_path);
+            }
+        } else if setting.is_none() && run_val.is_some() && approved {
+            if !run_val
+                .as_deref()
+                .is_some_and(|v| is_valid_autostart_command(v, &exe_path))
+            {
+                let _ = write_hkcu_autostart(&exe_path);
+            }
+            let _ = persist_setting_and_emit(
+                app,
+                AUTOSTART_SETTING_KEY.to_string(),
+                serde_json::Value::String("true".to_string()),
+            );
+        }
+    }
+    #[cfg(debug_assertions)]
+    let _ = app;
+}
+
+#[tauri::command]
+pub fn get_autostart_enabled(app: AppHandle) -> bool {
+    let run_val = read_hkcu_run_value();
+    let approved = read_hkcu_startup_approved().unwrap_or(true);
+    let setting_enabled =
+        crate::utils::get_setting_str(&app, AUTOSTART_SETTING_KEY).as_deref() == Some("true");
+
+    if !approved {
+        return false;
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        if let Ok(exe_path) = std::env::current_exe() {
+            if setting_enabled
+                && !run_val
+                    .as_deref()
+                    .is_some_and(|v| is_valid_autostart_command(v, &exe_path))
+            {
+                if write_hkcu_autostart(&exe_path).is_ok() {
+                    return true;
+                }
+            } else if let Some(ref val) = run_val {
+                if !is_valid_autostart_command(val, &exe_path) {
+                    let _ = write_hkcu_autostart(&exe_path);
+                }
+                return true;
+            }
+            return false;
+        }
+        run_val.is_some()
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        let _ = setting_enabled;
+        run_val.is_some()
+    }
+}
+
+#[tauri::command]
+pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    if enabled && cfg!(debug_assertions) {
+        return Err("Autostart cannot be enabled from dev mode".to_string());
+    }
+    if enabled {
+        let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
+        write_hkcu_autostart(&exe_path)?;
+    } else {
+        delete_hkcu_autostart()?;
+    }
+    persist_setting_and_emit(
+        &app,
+        AUTOSTART_SETTING_KEY.to_string(),
+        serde_json::Value::String(if enabled { "true" } else { "false" }.to_string()),
+    )?;
+    Ok(enabled)
+}
+
+#[cfg(test)]
+mod autostart_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn autostart_command_quotes_paths_with_spaces_and_strips_verbatim_prefix() {
+        assert_eq!(
+            format_autostart_command(Path::new(r"C:\Users\Dev - 000\AppData\Local\zenith\zenith.exe")),
+            r#""C:\Users\Dev - 000\AppData\Local\zenith\zenith.exe""#
+        );
+        assert_eq!(
+            format_autostart_command(Path::new(r"\\?\C:\Users\Dev - 000\zenith.exe")),
+            r#""C:\Users\Dev - 000\zenith.exe""#
+        );
+    }
+
+    #[test]
+    fn startup_approved_bytes_distinguish_enabled_and_disabled() {
+        assert!(startup_approved_is_enabled(&[
+            0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]));
+        assert!(!startup_approved_is_enabled(&[
+            0x03, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08
+        ]));
+        assert!(!startup_approved_is_enabled(&[0x02, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn autostart_validation_rejects_unquoted_path_with_spaces() {
+        let exe = Path::new(r"C:\Users\Dev - 000\AppData\Local\zenith\zenith.exe");
+        assert!(!is_valid_autostart_command(
+            r"C:\Users\Dev - 000\AppData\Local\zenith\zenith.exe ",
+            exe
+        ));
+        assert!(is_valid_autostart_command(
+            r#""c:\users\dev - 000\appdata\local\zenith\zenith.exe""#,
+            exe
+        ));
+    }
 }
 
 #[cfg(test)]

@@ -144,14 +144,9 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("ai_chats.json"))
 }
 
-fn write_json_atomic<T: Serialize>(path: &PathBuf, data: &T) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+fn write_json_atomic<T: Serialize>(path: &std::path::Path, data: &T) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+    crate::utils::atomic_write_file(path, &json)
 }
 
 fn load_store(app: &AppHandle) -> AiChatStoreData {
@@ -953,7 +948,7 @@ pub async fn send_message(
         }
 
         let reply_ts = now_ms();
-        if let Ok((_, updated_store)) = mutate_store(&app_clone, |s| {
+        match mutate_store(&app_clone, |s| {
             if let Some(conv) = s.conversations.iter_mut().find(|c| c.id == conv_id_clone) {
                 match result {
                     Ok((reply_text, provider_name)) => {
@@ -983,7 +978,14 @@ pub async fn send_message(
                 }
             }
         }) {
-            emit_snapshot(&app_clone, updated_store);
+            Ok((_, updated_store)) => {
+                emit_snapshot(&app_clone, updated_store);
+            }
+            Err(err) => {
+                let mut fallback = load_store(&app_clone);
+                fallback.last_error = Some(err);
+                emit_snapshot(&app_clone, fallback);
+            }
         }
     });
 

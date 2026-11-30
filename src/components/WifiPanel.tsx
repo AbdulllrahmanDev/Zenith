@@ -114,6 +114,7 @@ export function WifiPanel({ enabled, onToggle, onBack, onPinChange }: WifiPanelP
 			if (debounce !== null) window.clearTimeout(debounce);
 			if (scanFallback.current !== null) window.clearTimeout(scanFallback.current);
 			unlisten.then((f) => f());
+			invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
 			onPinChange(false);
 		};
 	}, [refresh, onPinChange]);
@@ -123,6 +124,7 @@ export function WifiPanel({ enabled, onToggle, onBack, onPinChange }: WifiPanelP
 		setAskPassword(null);
 		setPassword("");
 		setError(null);
+		invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
 		onPinChange(false);
 	};
 
@@ -210,8 +212,14 @@ export function WifiPanel({ enabled, onToggle, onBack, onPinChange }: WifiPanelP
 						value={password}
 						disabled={isBusy}
 						onChange={(e) => setPassword(e.target.value)}
-						onFocus={() => onPinChange(true)}
-						onBlur={() => onPinChange(false)}
+						onFocus={() => {
+							onPinChange(true);
+							invoke("set_notch_keyboard_focus", { focused: true }).catch(() => {});
+						}}
+						onBlur={() => {
+							onPinChange(false);
+							invoke("set_notch_keyboard_focus", { focused: false }).catch(() => {});
+						}}
 						onKeyDown={(e) => {
 							e.stopPropagation();
 							if (e.key === "Enter" && password) void connect(n, true);

@@ -34,7 +34,7 @@ use windows::Win32::Media::KernelStreaming::{
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToGUID;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
+    CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ,
 };
 use windows_collections::IIterable;
 
@@ -75,11 +75,6 @@ pub struct BtPairingRequest {
     pub pin: Option<String>,
 }
 
-fn com_init() {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
-}
 
 fn props(keys: &[&str]) -> IIterable<HSTRING> {
     keys.iter()
@@ -266,7 +261,7 @@ fn send_oneshot(filter_id: &str, connect: bool) -> windows::core::Result<()> {
 static CONTAINERS: Mutex<Option<HashMap<String, GUID>>> = Mutex::new(None);
 
 fn list_sync() -> Vec<BtDevice> {
-    com_init();
+    let _com = crate::utils::ComGuard::new_mta();
     let audio = audio_filters();
     let mut by_container: HashMap<GUID, BtDevice> = HashMap::new();
     let mut unknown_container = Vec::new();
@@ -329,15 +324,19 @@ fn list_sync() -> Vec<BtDevice> {
     for device in devices {
         match merged.iter_mut().find(|d| d.name == device.name) {
             Some(existing) => {
+                let prefer_new_id = (device.can_connect && !existing.can_connect)
+                    || (existing.kind == "other"
+                        && device.kind != "other"
+                        && (device.can_connect || !existing.can_connect));
+                if prefer_new_id {
+                    existing.id = device.id;
+                }
+                if existing.kind == "other" && device.kind != "other" {
+                    existing.kind = device.kind;
+                }
                 existing.connected |= device.connected;
                 existing.can_connect |= device.can_connect;
                 existing.battery = existing.battery.or(device.battery);
-                // Keep the entry whose type is known, as it's the one Windows
-                // describes fully.
-                if existing.kind == "other" && device.kind != "other" {
-                    existing.id = device.id;
-                    existing.kind = device.kind;
-                }
             }
             None => merged.push(device),
         }
@@ -366,7 +365,7 @@ pub async fn bluetooth_list_devices() -> Result<Vec<BtDevice>, String> {
 #[tauri::command]
 pub async fn bluetooth_set_connected(id: String, connected: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        com_init();
+        let _com = crate::utils::ComGuard::new_mta();
         let container = CONTAINERS
             .lock()
             .ok()
@@ -456,7 +455,7 @@ fn watch(
 pub fn setup_bluetooth_notifications(app: AppHandle) {
     let _ = APP.set(app);
     std::thread::spawn(|| {
-        com_init();
+        let _com = crate::utils::ComGuard::new_mta();
         let mut watchers = Vec::new();
         for selector in selectors(true) {
             let changed = || emit("bluetooth-changed", ());
@@ -496,7 +495,7 @@ fn emit_nearby() {
 #[tauri::command]
 pub async fn bluetooth_discovery(active: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        com_init();
+        let _com = crate::utils::ComGuard::new_mta();
         if let Ok(mut watchers) = NEARBY_WATCHERS.lock() {
             for watcher in watchers.drain(..) {
                 let _ = watcher.Stop();
@@ -628,7 +627,7 @@ fn pairing_error(status: DevicePairingResultStatus) -> String {
 #[tauri::command]
 pub async fn bluetooth_pair(id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        com_init();
+        let _com = crate::utils::ComGuard::new_mta();
         let info = DeviceInformation::CreateFromIdAsync(&HSTRING::from(id.as_str()))
             .and_then(|op| op.get())
             .map_err(|e| e.message())?;
@@ -686,7 +685,7 @@ pub fn bluetooth_pairing_respond(accept: bool, pin: Option<String>) {
 #[tauri::command]
 pub async fn bluetooth_unpair(id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        com_init();
+        let _com = crate::utils::ComGuard::new_mta();
         let status = DeviceInformation::CreateFromIdAsync(&HSTRING::from(id.as_str()))
             .and_then(|op| op.get())
             .and_then(|info| info.Pairing())

@@ -219,7 +219,7 @@ where
 
             apply(&current_bindings, &mut active_ids);
 
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 if msg.message == WM_HOTKEY {
                     if !PAUSED.load(Ordering::SeqCst) {
                         on_hotkey(msg.wParam.0 as i32);

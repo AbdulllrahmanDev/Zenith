@@ -209,14 +209,27 @@ fn tokens_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(config_dir(app)?.join("tasks_tokens.json"))
 }
 
-fn write_json_atomic<T: Serialize>(path: &PathBuf, data: &T) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+fn write_json_atomic<T: Serialize>(path: &std::path::Path, data: &T) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+    crate::utils::atomic_write_file(path, &json)
+}
+
+fn record_task_sync_error(app: &AppHandle, task_id: &str, msg: &str) {
+    let _ = mutate_store(app, |s| {
+        if let Some(t) = s.tasks.iter_mut().find(|t| t.id == task_id) {
+            t.dirty = true;
+            t.sync_error = Some(msg.to_string());
+        }
+    });
+}
+
+fn record_note_sync_error(app: &AppHandle, note_id: &str, msg: &str) {
+    let _ = mutate_store(app, |s| {
+        if let Some(n) = s.notes.iter_mut().find(|n| n.id == note_id) {
+            n.dirty = true;
+            n.sync_error = Some(msg.to_string());
+        }
+    });
 }
 
 fn load_store(app: &AppHandle) -> TasksStoreData {
@@ -1024,9 +1037,12 @@ pub fn get_google_auth_status(app: &AppHandle) -> GoogleAuthStatus {
 }
 
 pub fn google_disconnect(app: &AppHandle) -> Result<GoogleAuthStatus, String> {
-    if let Ok(path) = tokens_path(app) {
-        if path.exists() {
-            let _ = std::fs::remove_file(path);
+    {
+        let _guard = tokens_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(path) = tokens_path(app) {
+            if path.exists() {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
     let status = get_google_auth_status(app);
@@ -1476,16 +1492,22 @@ async fn sync_google_tasks(
                     target_list,
                     url_encode(rid)
                 );
-                let resp = client
-                    .delete(&del_url)
-                    .bearer_auth(&token)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Google delete failed: {}", e))?;
+                let resp = match client.delete(&del_url).bearer_auth(&token).send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let msg = format!("Google delete failed: {e}");
+                        record_task_sync_error(app, &item.id, &msg);
+                        return Err(msg);
+                    }
+                };
                 if resp.status().is_success() || resp.status().as_u16() == 404 {
                     let _ = mutate_store(app, |s| {
                         s.tasks.retain(|t| t.id != item.id);
                     });
+                } else {
+                    let msg = format!("Google delete failed (HTTP {})", resp.status());
+                    record_task_sync_error(app, &item.id, &msg);
+                    return Err(msg);
                 }
             } else {
                 let _ = mutate_store(app, |s| {
@@ -1507,13 +1529,20 @@ async fn sync_google_tasks(
                 target_list,
                 url_encode(rid)
             );
-            let resp = client
+            let resp = match client
                 .patch(&patch_url)
                 .bearer_auth(&token)
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| format!("Google update failed: {}", e))?;
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = format!("Google update failed: {e}");
+                    record_task_sync_error(app, &item.id, &msg);
+                    return Err(msg);
+                }
+            };
             if resp.status().is_success() {
                 let _ = mutate_store(app, |s| {
                     if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.id) {
@@ -1521,19 +1550,30 @@ async fn sync_google_tasks(
                         t.sync_error = None;
                     }
                 });
+            } else {
+                let msg = format!("Google update failed (HTTP {})", resp.status());
+                record_task_sync_error(app, &item.id, &msg);
+                return Err(msg);
             }
         } else {
             let create_url = format!(
                 "https://tasks.googleapis.com/tasks/v1/lists/{}/tasks",
                 list_id
             );
-            let resp = client
+            let resp = match client
                 .post(&create_url)
                 .bearer_auth(&token)
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| format!("Google create failed: {}", e))?;
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = format!("Google create failed: {e}");
+                    record_task_sync_error(app, &item.id, &msg);
+                    return Err(msg);
+                }
+            };
             if resp.status().is_success() {
                 let created: serde_json::Value =
                     resp.json().await.unwrap_or(serde_json::Value::Null);
@@ -1549,71 +1589,86 @@ async fn sync_google_tasks(
                         t.sync_error = None;
                     }
                 });
+            } else {
+                let msg = format!("Google create failed (HTTP {})", resp.status());
+                record_task_sync_error(app, &item.id, &msg);
+                return Err(msg);
             }
         }
     }
 
-    // 2. Pull remote Google tasks
-    let pull_url = format!(
-        "https://tasks.googleapis.com/tasks/v1/lists/{}/tasks?showCompleted=true&showHidden=true&maxResults=100",
-        list_id
-    );
-    let resp = client
-        .get(&pull_url)
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(|e| format!("Google pull failed: {}", e))?;
-    let status = resp.status();
-    let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
-    if !status.is_success() {
-        let msg = body
-            .get("error")
-            .and_then(|e| e.get("message"))
-            .and_then(|m| m.as_str())
-            .unwrap_or("Google Tasks API error");
-        return Err(format!("Google Tasks: {}", msg));
-    }
+    // 2. Pull remote Google tasks (paginated)
+    let mut remote_items: Vec<RemoteTaskRecord> = Vec::new();
+    let mut page_token: Option<String> = None;
+    for _page in 0..20 {
+        let mut pull_url = format!(
+            "https://tasks.googleapis.com/tasks/v1/lists/{}/tasks?showCompleted=true&showHidden=true&maxResults=100",
+            list_id
+        );
+        if let Some(ref pt) = page_token {
+            pull_url.push_str("&pageToken=");
+            pull_url.push_str(&url_encode(pt));
+        }
+        let resp = client
+            .get(&pull_url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| format!("Google pull failed: {}", e))?;
+        let status = resp.status();
+        let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+        if !status.is_success() {
+            let msg = body
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("Google Tasks API error");
+            return Err(format!("Google Tasks: {}", msg));
+        }
 
-    let remote_items: Vec<RemoteTaskRecord> = body
-        .get("items")
-        .and_then(|i| i.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let rid = item.get("id")?.as_str()?.to_string();
-                    let title = item
-                        .get("title")
-                        .and_then(|t| t.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if title.is_empty() {
-                        return None;
-                    }
-                    let notes = item
-                        .get("notes")
-                        .and_then(|n| n.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let completed =
-                        item.get("status").and_then(|s| s.as_str()) == Some("completed");
-                    let due = item
-                        .get("due")
-                        .and_then(|d| d.as_str())
-                        .map(|s| s.to_string());
-                    Some(RemoteTaskRecord {
-                        remote_id: rid,
-                        remote_list_id: Some(cfg.google_list_id.clone()),
-                        title,
-                        notes,
-                        completed,
-                        due,
-                    })
+        if let Some(arr) = body.get("items").and_then(|i| i.as_array()) {
+            remote_items.extend(arr.iter().filter_map(|item| {
+                let rid = item.get("id")?.as_str()?.to_string();
+                let title = item
+                    .get("title")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if title.is_empty() {
+                    return None;
+                }
+                let notes = item
+                    .get("notes")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let completed =
+                    item.get("status").and_then(|s| s.as_str()) == Some("completed");
+                let due = item
+                    .get("due")
+                    .and_then(|d| d.as_str())
+                    .map(|s| s.to_string());
+                Some(RemoteTaskRecord {
+                    remote_id: rid,
+                    remote_list_id: Some(cfg.google_list_id.clone()),
+                    title,
+                    notes,
+                    completed,
+                    due,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            }));
+        }
+
+        page_token = body
+            .get("nextPageToken")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        if page_token.is_none() {
+            break;
+        }
+    }
 
     let ts = now_ms();
     let _ = mutate_store(app, |s| {
@@ -1678,18 +1733,29 @@ async fn sync_notion_tasks(
         if item.deleted {
             if let Some(rid) = &item.remote_id {
                 let url = format!("https://api.notion.com/v1/pages/{}", rid);
-                let resp = client
+                let resp = match client
                     .patch(&url)
                     .bearer_auth(token)
                     .header("Notion-Version", NOTION_VERSION)
                     .json(&serde_json::json!({ "archived": true }))
                     .send()
                     .await
-                    .map_err(|e| format!("Notion archive failed: {}", e))?;
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let msg = format!("Notion archive failed: {e}");
+                        record_task_sync_error(app, &item.id, &msg);
+                        return Err(msg);
+                    }
+                };
                 if resp.status().is_success() || resp.status().as_u16() == 404 {
                     let _ = mutate_store(app, |s| {
                         s.tasks.retain(|t| t.id != item.id);
                     });
+                } else {
+                    let msg = format!("Notion archive failed (HTTP {})", resp.status());
+                    record_task_sync_error(app, &item.id, &msg);
+                    return Err(msg);
                 }
             } else {
                 let _ = mutate_store(app, |s| {
@@ -1702,14 +1768,21 @@ async fn sync_notion_tasks(
         let props = build_notion_task_properties(&schema, &item.title, &item.notes, item.completed);
         if let Some(rid) = &item.remote_id {
             let url = format!("https://api.notion.com/v1/pages/{}", rid);
-            let resp = client
+            let resp = match client
                 .patch(&url)
                 .bearer_auth(token)
                 .header("Notion-Version", NOTION_VERSION)
                 .json(&serde_json::json!({ "properties": props }))
                 .send()
                 .await
-                .map_err(|e| format!("Notion update failed: {}", e))?;
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = format!("Notion update failed: {e}");
+                    record_task_sync_error(app, &item.id, &msg);
+                    return Err(msg);
+                }
+            };
             if resp.status().is_success() {
                 let _ = mutate_store(app, |s| {
                     if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.id) {
@@ -1717,9 +1790,13 @@ async fn sync_notion_tasks(
                         t.sync_error = None;
                     }
                 });
+            } else {
+                let msg = format!("Notion update failed (HTTP {})", resp.status());
+                record_task_sync_error(app, &item.id, &msg);
+                return Err(msg);
             }
         } else {
-            let resp = client
+            let resp = match client
                 .post("https://api.notion.com/v1/pages")
                 .bearer_auth(token)
                 .header("Notion-Version", NOTION_VERSION)
@@ -1729,7 +1806,14 @@ async fn sync_notion_tasks(
                 }))
                 .send()
                 .await
-                .map_err(|e| format!("Notion create failed: {}", e))?;
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = format!("Notion create failed: {e}");
+                    record_task_sync_error(app, &item.id, &msg);
+                    return Err(msg);
+                }
+            };
             if resp.status().is_success() {
                 let created: serde_json::Value =
                     resp.json().await.unwrap_or(serde_json::Value::Null);
@@ -1745,83 +1829,105 @@ async fn sync_notion_tasks(
                         t.sync_error = None;
                     }
                 });
+            } else {
+                let msg = format!("Notion create failed (HTTP {})", resp.status());
+                record_task_sync_error(app, &item.id, &msg);
+                return Err(msg);
             }
         }
     }
 
-    // 2. Pull Notion tasks
+    // 2. Pull Notion tasks (paginated)
     let query_url = format!("https://api.notion.com/v1/databases/{}/query", db_id);
-    let resp = client
-        .post(&query_url)
-        .bearer_auth(token)
-        .header("Notion-Version", NOTION_VERSION)
-        .json(&serde_json::json!({ "page_size": 100 }))
-        .send()
-        .await
-        .map_err(|e| format!("Notion query failed: {}", e))?;
-    let status = resp.status();
-    let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
-    if !status.is_success() {
-        let msg = body
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("Notion query error");
-        return Err(format!("Notion Tasks: {}", msg));
-    }
+    let mut remote_items: Vec<RemoteTaskRecord> = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _page in 0..20 {
+        let mut req_body = serde_json::json!({ "page_size": 100 });
+        if let Some(ref c) = cursor {
+            req_body["start_cursor"] = serde_json::Value::String(c.clone());
+        }
+        let resp = client
+            .post(&query_url)
+            .bearer_auth(token)
+            .header("Notion-Version", NOTION_VERSION)
+            .json(&req_body)
+            .send()
+            .await
+            .map_err(|e| format!("Notion query failed: {}", e))?;
+        let status = resp.status();
+        let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+        if !status.is_success() {
+            let msg = body
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("Notion query error");
+            return Err(format!("Notion Tasks: {}", msg));
+        }
 
-    let remote_items: Vec<RemoteTaskRecord> = body
-        .get("results")
-        .and_then(|r| r.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|page| {
-                    let rid = page.get("id")?.as_str()?.to_string();
-                    let props = page.get("properties")?.as_object()?;
-                    let title = props
-                        .get(&schema.title_prop)
-                        .and_then(|p| p.get("title"))
-                        .map(extract_notion_rich_text)
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string();
-                    if title.is_empty() {
-                        return None;
-                    }
-                    let completed = match &schema.done_prop {
-                        Some((dname, NotionDoneKind::Checkbox)) => props
-                            .get(dname)
-                            .and_then(|p| p.get("checkbox"))
-                            .and_then(|c| c.as_bool())
-                            .unwrap_or(false),
-                        Some((dname, NotionDoneKind::Status { done_name, .. })) => props
-                            .get(dname)
-                            .and_then(|p| p.get("status"))
-                            .and_then(|s| s.get("name"))
-                            .and_then(|n| n.as_str())
-                            .map(|n| n.eq_ignore_ascii_case(done_name) || n.to_lowercase().contains("done"))
-                            .unwrap_or(false),
-                        None => false,
-                    };
-                    let notes = schema
-                        .notes_prop
-                        .as_ref()
-                        .and_then(|n| props.get(n))
-                        .and_then(|p| p.get("rich_text"))
-                        .map(extract_notion_rich_text)
-                        .unwrap_or_default();
+        if let Some(arr) = body.get("results").and_then(|r| r.as_array()) {
+            remote_items.extend(arr.iter().filter_map(|page| {
+                let rid = page.get("id")?.as_str()?.to_string();
+                let props = page.get("properties")?.as_object()?;
+                let title = props
+                    .get(&schema.title_prop)
+                    .and_then(|p| p.get("title"))
+                    .map(extract_notion_rich_text)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if title.is_empty() {
+                    return None;
+                }
+                let completed = match &schema.done_prop {
+                    Some((dname, NotionDoneKind::Checkbox)) => props
+                        .get(dname)
+                        .and_then(|p| p.get("checkbox"))
+                        .and_then(|c| c.as_bool())
+                        .unwrap_or(false),
+                    Some((dname, NotionDoneKind::Status { done_name, .. })) => props
+                        .get(dname)
+                        .and_then(|p| p.get("status"))
+                        .and_then(|s| s.get("name"))
+                        .and_then(|n| n.as_str())
+                        .map(|n| n.eq_ignore_ascii_case(done_name) || n.to_lowercase().contains("done"))
+                        .unwrap_or(false),
+                    None => false,
+                };
+                let notes = schema
+                    .notes_prop
+                    .as_ref()
+                    .and_then(|n| props.get(n))
+                    .and_then(|p| p.get("rich_text"))
+                    .map(extract_notion_rich_text)
+                    .unwrap_or_default();
 
-                    Some(RemoteTaskRecord {
-                        remote_id: rid,
-                        remote_list_id: Some(db_id.to_string()),
-                        title,
-                        notes,
-                        completed,
-                        due: None,
-                    })
+                Some(RemoteTaskRecord {
+                    remote_id: rid,
+                    remote_list_id: Some(db_id.to_string()),
+                    title,
+                    notes,
+                    completed,
+                    due: None,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            }));
+        }
+
+        let has_more = body
+            .get("has_more")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        cursor = if has_more {
+            body.get("next_cursor")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+        } else {
+            None
+        };
+        if cursor.is_none() {
+            break;
+        }
+    }
 
     let ts = now_ms();
     let _ = mutate_store(app, |s| {
@@ -1850,18 +1956,29 @@ async fn sync_notion_notes(
                 if note.deleted {
                     if let Some(rid) = &note.remote_id {
                         let url = format!("https://api.notion.com/v1/pages/{}", rid);
-                        let resp = client
+                        let resp = match client
                             .patch(&url)
                             .bearer_auth(token)
                             .header("Notion-Version", NOTION_VERSION)
                             .json(&serde_json::json!({ "archived": true }))
                             .send()
                             .await
-                            .map_err(|e| format!("Notion note archive failed: {}", e))?;
+                        {
+                            Ok(r) => r,
+                            Err(e) => {
+                                let msg = format!("Notion note archive failed: {e}");
+                                record_note_sync_error(app, &note.id, &msg);
+                                return Err(msg);
+                            }
+                        };
                         if resp.status().is_success() || resp.status().as_u16() == 404 {
                             let _ = mutate_store(app, |s| {
                                 s.notes.retain(|n| n.id != note.id);
                             });
+                        } else {
+                            let msg = format!("Notion note archive failed (HTTP {})", resp.status());
+                            record_note_sync_error(app, &note.id, &msg);
+                            return Err(msg);
                         }
                     } else {
                         let _ = mutate_store(app, |s| {
@@ -1890,31 +2007,45 @@ async fn sync_notion_notes(
 
                 if let Some(rid) = &note.remote_id {
                     let url = format!("https://api.notion.com/v1/pages/{}", rid);
-                    let resp = client
+                    let resp = match client
                         .patch(&url)
                         .bearer_auth(token)
                         .header("Notion-Version", NOTION_VERSION)
                         .json(&serde_json::json!({ "properties": props }))
                         .send()
                         .await
-                        .map_err(|e| format!("Notion note update failed: {}", e))?;
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            let msg = format!("Notion note update failed: {e}");
+                            record_note_sync_error(app, &note.id, &msg);
+                            return Err(msg);
+                        }
+                    };
+                    if !resp.status().is_success() {
+                        let msg = format!("Notion note update failed (HTTP {})", resp.status());
+                        record_note_sync_error(app, &note.id, &msg);
+                        return Err(msg);
+                    }
                     if schema.notes_prop.is_none() {
-                        let _ = replace_notion_page_paragraph_blocks(
+                        if let Err(e) = replace_notion_page_paragraph_blocks(
                             client,
                             token,
                             rid,
                             &note.content,
                         )
-                        .await;
+                        .await
+                        {
+                            record_note_sync_error(app, &note.id, &e);
+                            return Err(e);
+                        }
                     }
-                    if resp.status().is_success() {
-                        let _ = mutate_store(app, |s| {
-                            if let Some(n) = s.notes.iter_mut().find(|n| n.id == note.id) {
-                                n.dirty = false;
-                                n.sync_error = None;
-                            }
-                        });
-                    }
+                    let _ = mutate_store(app, |s| {
+                        if let Some(n) = s.notes.iter_mut().find(|n| n.id == note.id) {
+                            n.dirty = false;
+                            n.sync_error = None;
+                        }
+                    });
                 } else {
                     let children: Vec<serde_json::Value> = if schema.notes_prop.is_none() {
                         note.content
@@ -1940,14 +2071,21 @@ async fn sync_notion_notes(
                         body["children"] = serde_json::Value::Array(children);
                     }
 
-                    let resp = client
+                    let resp = match client
                         .post("https://api.notion.com/v1/pages")
                         .bearer_auth(token)
                         .header("Notion-Version", NOTION_VERSION)
                         .json(&body)
                         .send()
                         .await
-                        .map_err(|e| format!("Notion note create failed: {}", e))?;
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            let msg = format!("Notion note create failed: {e}");
+                            record_note_sync_error(app, &note.id, &msg);
+                            return Err(msg);
+                        }
+                    };
                     if resp.status().is_success() {
                         let created: serde_json::Value =
                             resp.json().await.unwrap_or(serde_json::Value::Null);
@@ -1962,60 +2100,87 @@ async fn sync_notion_notes(
                                 n.sync_error = None;
                             }
                         });
+                    } else {
+                        let msg = format!("Notion note create failed (HTTP {})", resp.status());
+                        record_note_sync_error(app, &note.id, &msg);
+                        return Err(msg);
                     }
                 }
             }
 
-            // 2. Pull Notion notes DB
+            // 2. Pull Notion notes DB (paginated)
             let query_url = format!("https://api.notion.com/v1/databases/{}/query", target_id);
-            let resp = client
-                .post(&query_url)
-                .bearer_auth(token)
-                .header("Notion-Version", NOTION_VERSION)
-                .json(&serde_json::json!({ "page_size": 50 }))
-                .send()
-                .await
-                .map_err(|e| format!("Notion notes query failed: {}", e))?;
-            let status = resp.status();
-            let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
-            if !status.is_success() {
-                let msg = body
-                    .get("message")
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("Notion notes query error");
-                return Err(format!("Notion Notes: {}", msg));
-            }
-
             let mut remote_notes = Vec::new();
-            if let Some(arr) = body.get("results").and_then(|r| r.as_array()) {
-                for page in arr {
-                    let Some(rid) = page.get("id").and_then(|v| v.as_str()) else {
-                        continue;
-                    };
-                    let Some(props) = page.get("properties").and_then(|v| v.as_object()) else {
-                        continue;
-                    };
-                    let title = props
-                        .get(&schema.title_prop)
-                        .and_then(|p| p.get("title"))
-                        .map(extract_notion_rich_text)
-                        .unwrap_or_default();
-                    let content = if let Some(cprop) = &schema.notes_prop {
-                        props
-                            .get(cprop)
-                            .and_then(|p| p.get("rich_text"))
+            let mut cursor: Option<String> = None;
+            for _page in 0..20 {
+                let mut req_body = serde_json::json!({ "page_size": 50 });
+                if let Some(ref c) = cursor {
+                    req_body["start_cursor"] = serde_json::Value::String(c.clone());
+                }
+                let resp = client
+                    .post(&query_url)
+                    .bearer_auth(token)
+                    .header("Notion-Version", NOTION_VERSION)
+                    .json(&req_body)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Notion notes query failed: {}", e))?;
+                let status = resp.status();
+                let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+                if !status.is_success() {
+                    let msg = body
+                        .get("message")
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("Notion notes query error");
+                    return Err(format!("Notion Notes: {}", msg));
+                }
+
+                if let Some(arr) = body.get("results").and_then(|r| r.as_array()) {
+                    for page in arr {
+                        let Some(rid) = page.get("id").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        let Some(props) = page.get("properties").and_then(|v| v.as_object()) else {
+                            continue;
+                        };
+                        let title = props
+                            .get(&schema.title_prop)
+                            .and_then(|p| p.get("title"))
                             .map(extract_notion_rich_text)
-                            .unwrap_or_default()
-                    } else {
-                        fetch_notion_page_blocks_text(client, token, rid)
-                            .await
-                            .unwrap_or_default()
-                    };
-                    remote_notes.push(RemoteNoteRecord {
-                        remote_id: rid.to_string(),
-                        title,
-                        content,
-                    });
+                            .unwrap_or_default();
+                        let content = if let Some(cprop) = &schema.notes_prop {
+                            props
+                                .get(cprop)
+                                .and_then(|p| p.get("rich_text"))
+                                .map(extract_notion_rich_text)
+                                .unwrap_or_default()
+                        } else {
+                            fetch_notion_page_blocks_text(client, token, rid)
+                                .await
+                                .unwrap_or_default()
+                        };
+                        remote_notes.push(RemoteNoteRecord {
+                            remote_id: rid.to_string(),
+                            title,
+                            content,
+                        });
+                    }
+                }
+
+                let has_more = body
+                    .get("has_more")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                cursor = if has_more {
+                    body.get("next_cursor")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                } else {
+                    None
+                };
+                if cursor.is_none() {
+                    break;
                 }
             }
 

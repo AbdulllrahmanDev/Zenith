@@ -548,15 +548,17 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
                 // Revert any lingering WS_EX_LAYERED / WS_EX_TRANSPARENT left by
                 // open_system_tray if the user quit before the tray thread cleaned up.
                 let ex = GetWindowLongA(tray_hwnd, GWL_EXSTYLE);
-                let cleaned = ex & !(WS_EX_LAYERED.0 as i32) & !(WS_EX_TRANSPARENT.0 as i32);
-                if cleaned != ex {
-                    let _ = SetWindowLongA(tray_hwnd, GWL_EXSTYLE, cleaned);
+                if (ex & WS_EX_LAYERED.0 as i32) != 0 {
                     let _ = SetLayeredWindowAttributes(
                         tray_hwnd,
                         windows::Win32::Foundation::COLORREF(0),
                         255,
                         LWA_ALPHA,
                     );
+                }
+                let cleaned = ex & !(WS_EX_LAYERED.0 as i32) & !(WS_EX_TRANSPARENT.0 as i32);
+                if cleaned != ex {
+                    let _ = SetWindowLongA(tray_hwnd, GWL_EXSTYLE, cleaned);
                 }
                 if let Ok(guard) = ORIGINAL_TRAY_RECT.lock() {
                     if let Some(rect) = *guard {
@@ -1047,6 +1049,11 @@ fn search_system_path(file: &str) -> Option<String> {
 fn known_install_location(file: &str) -> Option<String> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let win_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    let prog_files =
+        std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".to_string());
+    let prog_files_x86 = std::env::var("ProgramFiles(x86)")
+        .unwrap_or_else(|_| "C:\\Program Files (x86)".to_string());
 
     let candidates: Vec<String> = match file.to_lowercase().as_str() {
         "code.exe" | "code-insiders.exe" => vec![
@@ -1055,25 +1062,68 @@ fn known_install_location(file: &str) -> Option<String> {
                 home
             ),
             format!("{}\\Programs\\Microsoft VS Code\\Code.exe", local),
-            "C:\\Program Files\\Microsoft VS Code\\Code.exe".into(),
-            "C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe".into(),
+            format!("{}\\Microsoft VS Code\\Code.exe", prog_files),
+            format!("{}\\Microsoft VS Code\\Code.exe", prog_files_x86),
         ],
         "msedge.exe" => vec![
-            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe".into(),
-            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe".into(),
+            format!("{}\\Microsoft\\Edge\\Application\\msedge.exe", prog_files_x86),
+            format!("{}\\Microsoft\\Edge\\Application\\msedge.exe", prog_files),
             format!("{}\\Microsoft\\Edge\\Application\\msedge.exe", local),
         ],
         "notepad.exe" => vec![
-            "C:\\Windows\\System32\\notepad.exe".into(),
-            "C:\\Windows\\notepad.exe".into(),
+            format!("{}\\System32\\notepad.exe", win_root),
+            format!("{}\\notepad.exe", win_root),
         ],
-        "explorer.exe" => vec!["C:\\Windows\\explorer.exe".into()],
+        "explorer.exe" => vec![format!("{}\\explorer.exe", win_root)],
         _ => Vec::new(),
     };
 
     candidates
         .into_iter()
         .find(|c| std::path::Path::new(c).exists())
+}
+
+/// Full executable path of a running process, or `None` if inaccessible.
+pub fn query_process_image_path(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if pid == 0 {
+        return None;
+    }
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let path = if QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
+            && len > 0
+        {
+            Some(String::from_utf16_lossy(&buf[..len as usize]))
+        } else {
+            None
+        };
+        let _ = CloseHandle(handle);
+        path
+    }
+}
+
+/// Executable filename (e.g. `"explorer.exe"`) of a running process, or `None`.
+pub fn query_process_exe_name(pid: u32) -> Option<String> {
+    let path = query_process_image_path(pid)?;
+    std::path::Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
 }
 
 /// Reads the `System.AppUserModel.ID` shell property of a window.
@@ -1721,7 +1771,7 @@ pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Op
                 DIB_RGB_COLORS,
             ) != 0
             {
-                for chunk in pixels.chunks_exact_mut(4) {
+                for chunk in pixels.as_chunks_mut::<4>().0 {
                     let b = chunk[0];
                     let r = chunk[2];
                     chunk[0] = r;

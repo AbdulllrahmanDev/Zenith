@@ -217,7 +217,7 @@ pub async fn init_dock(app: AppHandle, mode: String) {
                         .outer_size()
                         .map(|s| s.height as i32)
                         .unwrap_or(0);
-                    let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
+                    let monitor_info = crate::utils::get_target_monitor(dock_clone.app_handle(), "zenith-dock-display").map(|m| {
                         let s = m.size();
                         let p = m.position();
                         (
@@ -381,7 +381,7 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
                             .outer_size()
                             .map(|s| s.height as i32)
                             .unwrap_or(0);
-                        let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
+                        let monitor_info = crate::utils::get_target_monitor(dock_clone.app_handle(), "zenith-dock-display").map(|m| {
                             let s = m.size();
                             let p = m.position();
                             (
@@ -722,12 +722,7 @@ pub(super) fn get_uwp_launch_cmd(exe_path: &str) -> Option<String> {
     // application part after `!` is whatever the package declares ("Claude",
     // not always "App"). Look the real one up; guess `!App` only if that fails.
     if let Some(family) = package_family_from_windows_apps_path(exe_path) {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None,
-                windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
+        let _com = crate::utils::ComGuard::new_mta();
         if let Some(aumid) = find_aumid_by_family(&family) {
             return Some(format!("shell:AppsFolder\\{aumid}"));
         }
@@ -880,6 +875,8 @@ pub(super) fn toggle_start_menu(app: &AppHandle) {
         use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
         use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetForegroundWindow};
 
+        let was_open = is_start_menu_open();
+
         // Focus the dock window on the monitor where the cursor currently is,
         // so Windows 11 opens the Start menu directly on that display!
         let mut pt = windows::Win32::Foundation::POINT::default();
@@ -900,7 +897,7 @@ pub(super) fn toggle_start_menu(app: &AppHandle) {
             }
         }
 
-        if is_start_menu_open() {
+        if was_open {
             send_key_tap(VK_ESCAPE, 0);
         } else if !open_at_press {
             send_key_tap(VK_LWIN, START_WIN_KEY_HOLD_MS);

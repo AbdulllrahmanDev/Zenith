@@ -27,9 +27,11 @@ import {
 	VolumeX,
 	Check
 } from "lucide-react";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
-import { triggerTestAthan, triggerTestNotification } from "../hooks/usePrayerTimes";
+import { triggerTestAthan, stopTestAthan } from "../hooks/usePrayerTimes";
 import { detectLocation } from "../utils/locationService";
 import { SettingRow } from "./SettingRow";
 import { ZenithSelect } from "../components/ZenithSelect";
@@ -192,7 +194,29 @@ export function NotchTab({
 	const n = t.notch;
 	const [testNotificationSent, setTestNotificationSent] = useState(false);
 	const [testingAthan, setTestingAthan] = useState(false);
-	const testAudioRef = useRef<HTMLAudioElement | null>(null);
+	const testingAthanRef = useRef(false);
+	testingAthanRef.current = testingAthan;
+
+	useEffect(() => {
+		let cancelled = false;
+		let unlisten: (() => void) | undefined;
+		listen<{ playing?: boolean }>("zenith-athan-state", (event) => {
+			setTestingAthan(Boolean(event.payload?.playing));
+		})
+			.then((fn) => {
+				if (cancelled) fn();
+				else unlisten = fn;
+			})
+			.catch(() => {});
+
+		return () => {
+			cancelled = true;
+			unlisten?.();
+			if (testingAthanRef.current) {
+				stopTestAthan();
+			}
+		};
+	}, []);
 
 	const [detectingGps, setDetectingGps] = useState(false);
 	const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
@@ -263,23 +287,16 @@ export function NotchTab({
 
 	const handleToggleTestAthan = () => {
 		if (testingAthan) {
-			if (testAudioRef.current) {
-				testAudioRef.current.pause();
-				testAudioRef.current.currentTime = 0;
-			}
+			stopTestAthan();
 			setTestingAthan(false);
 		} else {
 			triggerTestAthan("Asr");
-			const audio = new Audio("/sounds/athan.mp3");
-			testAudioRef.current = audio;
-			audio.onended = () => setTestingAthan(false);
-			audio.play().catch(() => setTestingAthan(false));
 			setTestingAthan(true);
 		}
 	};
 
 	const handleTestNotification = () => {
-		triggerTestNotification();
+		invoke("trigger_test_windows_notification", {}).catch(() => {});
 		setTestNotificationSent(true);
 		setTimeout(() => setTestNotificationSent(false), 3000);
 	};
@@ -915,7 +932,10 @@ export function NotchTab({
 							<button
 								type="button"
 								className="settings-btn-detect"
-								onClick={handleToggleTestAthan}
+								onClick={(e) => {
+									e.stopPropagation();
+									handleToggleTestAthan();
+								}}
 								style={{
 									padding: "5px 12px",
 									background: testingAthan ? "#ef4444" : undefined,
