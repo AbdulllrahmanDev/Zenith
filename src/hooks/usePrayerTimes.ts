@@ -3,6 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { useSettingsSync } from "./useSettingsSync";
 import { getStoredLanguage, getTranslations } from "../i18n";
 import { detectLocation, geocodeCity } from "../utils/locationService";
+import { resolveAthanSoundUrl, type AthanSoundId } from "../utils/athanSounds";
 import {
 	PRE_ALERT_MINUTES,
 	buildTimingsUrl,
@@ -234,6 +235,8 @@ export function usePrayerTimes({ owner = false }: UsePrayerTimesOptions = {}) {
 		[owner]
 	);
 
+	const [previewingSoundId, setPreviewingSoundId] = useState<AthanSoundId | null>(null);
+
 	const stopAudio = useCallback(() => {
 		if (activeAthanAudio) {
 			activeAthanAudio.pause();
@@ -241,29 +244,51 @@ export function usePrayerTimes({ owner = false }: UsePrayerTimesOptions = {}) {
 			activeAthanAudio = null;
 		}
 		setPlaying(false);
+		setPreviewingSoundId(null);
 	}, [setPlaying]);
 
-	const startAthanAudio = useCallback(() => {
-		stopAudio();
-		try {
-			const audio = new Audio("/sounds/athan.mp3");
-			audio.volume = 0.85;
-			activeAthanAudio = audio;
-			setPlaying(true);
-			audio.onended = () => {
-				activeAthanAudio = null;
+	const startAthanAudio = useCallback(
+		(prayerKey?: PrayerKey, explicitSoundId?: AthanSoundId) => {
+			stopAudio();
+			try {
+				const audio = new Audio(resolveAthanSoundUrl(prayerKey, explicitSoundId));
+				audio.volume = 0.85;
+				activeAthanAudio = audio;
+				if (explicitSoundId) {
+					setPreviewingSoundId(explicitSoundId);
+				} else {
+					setPlaying(true);
+				}
+				audio.onended = () => {
+					activeAthanAudio = null;
+					setPlaying(false);
+					setPreviewingSoundId(null);
+				};
+				audio.play().catch((err) => {
+					console.warn("Athan audio did not start:", err);
+					activeAthanAudio = null;
+					setPlaying(false);
+					setPreviewingSoundId(null);
+				});
+			} catch (err) {
+				console.error("Athan audio error:", err);
 				setPlaying(false);
-			};
-			audio.play().catch((err) => {
-				console.warn("Athan audio did not start:", err);
-				activeAthanAudio = null;
-				setPlaying(false);
-			});
-		} catch (err) {
-			console.error("Athan audio error:", err);
-			setPlaying(false);
-		}
-	}, [stopAudio, setPlaying]);
+				setPreviewingSoundId(null);
+			}
+		},
+		[stopAudio, setPlaying]
+	);
+
+	const previewAthanSound = useCallback(
+		(soundId: AthanSoundId) => {
+			if (previewingSoundId === soundId) {
+				stopAudio();
+				return;
+			}
+			startAthanAudio(undefined, soundId);
+		},
+		[previewingSoundId, stopAudio, startAthanAudio]
+	);
 
 	/** Stops the athan wherever it is playing. */
 	const stopAthan = useCallback(() => {
@@ -301,7 +326,7 @@ export function usePrayerTimes({ owner = false }: UsePrayerTimesOptions = {}) {
 				).catch(() => {});
 			}
 
-			if (kind === "exact" && policy.sound) startAthanAudio();
+			if (kind === "exact" && policy.sound) startAthanAudio(key);
 		},
 		[timings, timeFormat24h, timeOffset, startAthanAudio]
 	);
@@ -531,7 +556,9 @@ export function usePrayerTimes({ owner = false }: UsePrayerTimesOptions = {}) {
 		error,
 		stale,
 		stopAthan,
-		fetchTimings
+		fetchTimings,
+		previewAthanSound,
+		previewingSoundId
 	};
 }
 

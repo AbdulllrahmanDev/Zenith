@@ -570,6 +570,7 @@ pub fn setup_clipboard_monitor(app: AppHandle) {
                     }
                 };
 
+                let pulse_item = new_item.clone();
                 let max_unpinned = max_unpinned_limit(&app);
                 let (snapshot, evicted) = {
                     let mut guard = crate::utils::lock_recover(clipboard_cache());
@@ -580,6 +581,7 @@ pub fn setup_clipboard_monitor(app: AppHandle) {
                 remove_image_files(evicted);
                 save_history_to_disk(&app, &snapshot);
                 emit_history(&app, &snapshot);
+                crate::context_notch::maybe_emit_clipboard_pulse(&app, &pulse_item);
             }
         })
         .ok();

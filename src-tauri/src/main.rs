@@ -4,6 +4,7 @@ mod ai_chat;
 mod battery;
 mod bluetooth;
 mod clipboard;
+mod context_notch;
 mod commands;
 mod converter;
 mod diagnostics;
@@ -385,6 +386,10 @@ fn main() {
             clipboard::clipboard_clear_history,
             clipboard::clipboard_paste_item,
             clipboard::clipboard_translate_item,
+            context_notch::context_get_meeting_state,
+            context_notch::context_toggle_mic_mute,
+            context_notch::context_ocr_image,
+            context_notch::context_convert_image,
             online_share::online_share_items,
             online_share::online_share_stop_tunnel,
             online_share::online_share_check_cloudflared
@@ -399,6 +404,7 @@ fn main() {
             crate::commands::sync_autostart_on_startup(app.handle());
             crate::notifications::setup_notifications(app.handle().clone());
             crate::clipboard::setup_clipboard_monitor(app.handle().clone());
+            crate::context_notch::setup_context_monitor(app.handle().clone());
             crate::converter::sync_trigger_config_from_settings(app.handle());
             crate::converter::sync_explorer_menu_from_settings(app.handle());
             crate::converter::start_enabled_watches(app.handle());

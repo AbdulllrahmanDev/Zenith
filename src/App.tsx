@@ -35,6 +35,12 @@ import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { useVoiceNotch } from "./hooks/useVoiceNotch";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { NotchNotificationBanner } from "./notch/components/NotchNotificationBanner";
+import {
+	ContextClipboardPulseBar,
+	ContextMeetingBar,
+	type ClipboardPulseEvent,
+	type MeetingContextState
+} from "./notch/components/ContextNotchBars";
 import { useWindowsNotifications } from "./notch/hooks/useWindowsNotifications";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
@@ -897,6 +903,7 @@ function App() {
 		notchMode === "work" && notchWorkDelay === "never" && isOverlapped;
 	isWorkNeverOverlappedRef.current = isWorkNeverOverlapped;
 	const effectiveEdgeHovered = isEdgeHovered && !isWorkNeverOverlapped;
+	const [clipboardPulseOpen, setClipboardPulseOpen] = useState(false);
 	const isAnyInteraction =
 		isHovered ||
 		isNotchHovered ||
@@ -905,6 +912,7 @@ function App() {
 		notchTranslationOpen ||
 		notchConverterOpen ||
 		notificationBannerOpen ||
+		clipboardPulseOpen ||
 		voiceOpen;
 	const isHidden =
 		!startupAnimating &&
@@ -912,6 +920,7 @@ function App() {
 		!notchTranslationOpen &&
 		!notchConverterOpen &&
 		!notificationBannerOpen &&
+		!clipboardPulseOpen &&
 		!voiceOpen &&
 		(notchMode === "smart" || notchMode === "work") &&
 		isOverlapped &&
@@ -3743,6 +3752,150 @@ function App() {
 		mediaInfo.has_media && (!musicActivityVisible || !settingsMusicCompactNotch);
 	const showCompactMusicIcons = isMusicMode || showMusicOnStatusHover;
 
+	const [clipboardPulse, setClipboardPulse] = useState<ClipboardPulseEvent | null>(null);
+	useEffect(() => {
+		setClipboardPulseOpen(Boolean(clipboardPulse));
+	}, [clipboardPulse]);
+	const [ocrBusy, setOcrBusy] = useState(false);
+	const [meetingState, setMeetingState] = useState<MeetingContextState | null>(null);
+	const [meetingRecording, setMeetingRecording] = useState(false);
+
+	useEffect(() => {
+		if (!clipboardPulse || isHovered) return;
+		const delay = clipboardPulse.kind === "foreign-text" ? 3000 : 7000;
+		const timer = window.setTimeout(() => {
+			setClipboardPulse(null);
+		}, delay);
+		return () => window.clearTimeout(timer);
+	}, [clipboardPulse, isHovered]);
+
+	useEffect(() => {
+		if (windowLabel !== "main") return;
+		void invoke<MeetingContextState>("context_get_meeting_state")
+			.then((s) => {
+				if (s?.active) setMeetingState(s);
+			})
+			.catch(() => {});
+
+		const unsubs = [
+			listen<MeetingContextState>("context-meeting-state", (e) => {
+				setMeetingState(e.payload);
+			}),
+			listen<ClipboardPulseEvent>("context-clipboard-pulse", (e) => {
+				if (!e.payload) return;
+				setClipboardPulse(e.payload);
+				if (notchMode === "peek" || notchMode === "smart" || notchMode === "work") {
+					triggerEventPeek(e.payload.kind === "foreign-text" ? 3000 : 7000);
+				}
+			})
+		];
+		return () => {
+			unsubs.forEach((p) => p.then((f) => f()));
+		};
+	}, [windowLabel, notchMode, triggerEventPeek]);
+
+	const handleToggleMeetingMute = useCallback(async () => {
+		try {
+			const muted = await invoke<boolean>("context_toggle_mic_mute");
+			setMeetingState((prev) => (prev ? { ...prev, mic_muted: muted } : prev));
+		} catch {
+			/* ignore */
+		}
+	}, []);
+
+	const handleToggleMeetingRecord = useCallback(async () => {
+		if (meetingRecording) {
+			setMeetingRecording(false);
+			try {
+				const transcript = await invoke<string>("voice_stop_recording");
+				const clean = transcript.trim();
+				if (clean) {
+					const prompt =
+						lang === "ar"
+							? `لخّص نقاط هذا الاجتماع بشكل مرتب ومختصر:\n\n${clean}`
+							: `Summarize the key points and action items from this meeting:\n\n${clean}`;
+					setPendingAiText(prompt);
+					setIsOpen(true);
+					setNotchPanelMode("ai-chat");
+				}
+			} catch {
+				/* ignore */
+			}
+		} else {
+			try {
+				await invoke("voice_start_recording", { target: "ai-chat" });
+				setMeetingRecording(true);
+			} catch {
+				setMeetingRecording(false);
+			}
+		}
+	}, [meetingRecording, lang]);
+
+	const handlePulseTranslate = useCallback(() => {
+		if (!clipboardPulse) return;
+		void invoke("clipboard_translate_item", { id: clipboardPulse.id }).catch(() => {});
+		setClipboardPulse(null);
+	}, [clipboardPulse]);
+
+	const handlePulseOcr = useCallback(async () => {
+		if (!clipboardPulse?.image_path || ocrBusy) return;
+		setOcrBusy(true);
+		try {
+			const text = await invoke<string>("context_ocr_image", {
+				path: clipboardPulse.image_path
+			});
+			await writeText(text);
+			showShelfNotice(nu.contextOcrCopied);
+			setClipboardPulse(null);
+		} catch {
+			showShelfNotice(nu.contextOcrEmpty);
+		} finally {
+			setOcrBusy(false);
+		}
+	}, [clipboardPulse, ocrBusy, nu.contextOcrCopied, nu.contextOcrEmpty]);
+
+	const handlePulseConvert = useCallback(() => {
+		if (!clipboardPulse?.image_path) return;
+		void invoke("context_convert_image", { path: clipboardPulse.image_path }).catch(() => {});
+		setClipboardPulse(null);
+	}, [clipboardPulse]);
+
+	const handlePulseSummarize = useCallback(() => {
+		if (!clipboardPulse?.text) return;
+		const prompt =
+			lang === "ar"
+				? `لخّص واشرح هذا المحتوى باختصار:\n\n${clipboardPulse.text}`
+				: `Summarize and explain this concisely:\n\n${clipboardPulse.text}`;
+		setPendingAiText(prompt);
+		setIsOpen(true);
+		setNotchPanelMode("ai-chat");
+		setClipboardPulse(null);
+	}, [clipboardPulse, lang]);
+
+	const handlePulseSaveShelf = useCallback(() => {
+		if (!clipboardPulse) return;
+		if (clipboardPulse.text) {
+			addShelfText(clipboardPulse.text);
+		} else if (clipboardPulse.image_path) {
+			addShelfItems([clipboardPulse.image_path]);
+		}
+		setClipboardPulse(null);
+	}, [clipboardPulse]);
+
+	const showClipboardPulse =
+		Boolean(clipboardPulse) &&
+		!isOpen &&
+		!showAthanBanner &&
+		!showNotificationBanner &&
+		(notchPanelMode === "status" || notchPanelMode === "music");
+	const showMeetingBar =
+		Boolean(meetingState?.active) &&
+		!showClipboardPulse &&
+		!isOpen &&
+		!showAthanBanner &&
+		!showNotificationBanner &&
+		(notchPanelMode === "status" || notchPanelMode === "music");
+
 	// The 24-hour clock is ~16px narrower than the 12-hour one.
 	const clock24hTrim = timeFormat24h ? 16 : 0;
 
@@ -3755,6 +3908,10 @@ function App() {
 		}
 		if (notchPanelMode === "converter" && notchConverterToast) return 360;
 		if (showNotificationBanner && winNotifications.activeBanner) return 420;
+		if (showClipboardPulse && clipboardPulse) {
+			return clipboardPulse.kind === "foreign-text" ? 210 : 280;
+		}
+		if (showMeetingBar) return 240;
 		if (notchPanelMode === "voice" && voiceState) {
 			if (voiceState.status === "recording") return 156;
 			if (voiceState.status === "error") return 280;
@@ -4241,9 +4398,70 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								<AnimatePresence>
+									{showClipboardPulse && clipboardPulse && (
+										<motion.div
+											key="context-pulse-bar"
+											className="context-notch-wrapper"
+											dir={dir}
+											initial={{ opacity: 0, scale: 0.96 }}
+											animate={{ opacity: 1, scale: 1 }}
+											exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }}
+											transition={{ type: "spring", stiffness: 460, damping: 32 }}
+										>
+											<ContextClipboardPulseBar
+												pulse={clipboardPulse}
+												ocrBusy={ocrBusy}
+												onTranslate={handlePulseTranslate}
+												onOcr={handlePulseOcr}
+												onConvert={handlePulseConvert}
+												onSummarize={handlePulseSummarize}
+												onSaveShelf={handlePulseSaveShelf}
+												onDismiss={() => setClipboardPulse(null)}
+												labels={{
+													translate: nu.contextTranslate,
+													ocr: nu.contextOcr,
+													convert: nu.contextConvert,
+													summarizeAi: nu.contextSummarizeAi,
+													saveShelf: nu.contextSaveShelf
+												}}
+											/>
+										</motion.div>
+									)}
+									{showMeetingBar && meetingState && (
+										<motion.div
+											key="context-meeting-bar"
+											className="context-notch-wrapper"
+											dir={dir}
+											initial={{ opacity: 0, scale: 0.96 }}
+											animate={{ opacity: 1, scale: 1 }}
+											exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }}
+											transition={{ type: "spring", stiffness: 460, damping: 32 }}
+										>
+											<ContextMeetingBar
+												meeting={meetingState}
+												recording={meetingRecording}
+												onToggleMute={handleToggleMeetingMute}
+												onToggleRecord={handleToggleMeetingRecord}
+												labels={{
+													mute: nu.contextMeetingMute,
+													unmute: nu.contextMeetingUnmute,
+													camOn: nu.contextMeetingCamOn,
+													camOff: nu.contextMeetingCamOff,
+													record: nu.contextMeetingRecord,
+													stopRecord: nu.contextMeetingStopRecord
+												}}
+											/>
+										</motion.div>
+									)}
+								</AnimatePresence>
+
 								{/* Faster Waiting Transition Area */}
 								<AnimatePresence mode="wait">
-									{!showAthanBanner && notchPanelMode !== "voice" && (
+									{!showAthanBanner &&
+										!showClipboardPulse &&
+										!showMeetingBar &&
+										notchPanelMode !== "voice" && (
 										isOpen && isMusicMode && !isCalendarMode ? (
 											<motion.div
 											key="expanded-music"
@@ -5775,7 +5993,7 @@ function App() {
 													<div className="shelf-header-bar">
 														<button
 															type="button"
-															className={`shelf-landrop-trigger is-pill-expand${lanDropLoading ? " is-expanded" : ""}`}
+															className={`shelf-landrop-trigger is-pill-expand is-expand-left${lanDropLoading ? " is-expanded" : ""}`}
 															disabled={lanDropLoading || onlineShareLoading}
 															title={nu.shelfLanDropBtn}
 															onClick={(e) => {
@@ -5784,11 +6002,11 @@ function App() {
 															}}
 														>
 															<Wifi size={14} />
-															<span className="shelf-trigger-label">{nu.shelfLanDropBtn}</span>
+															<span className="shelf-trigger-label" dir={dir}>{nu.shelfLanDropBtn}</span>
 														</button>
 														<button
 															type="button"
-															className={`shelf-landrop-trigger is-pill-expand${onlineShareLoading ? " is-expanded" : ""}`}
+															className={`shelf-landrop-trigger is-pill-expand is-expand-right${onlineShareLoading ? " is-expanded" : ""}`}
 															disabled={onlineShareLoading || lanDropLoading}
 															title={nu.shelfOnlineShareBtn}
 															onClick={(e) => {
@@ -5797,7 +6015,7 @@ function App() {
 															}}
 														>
 															<Globe size={14} />
-															<span className="shelf-trigger-label">
+															<span className="shelf-trigger-label" dir={dir}>
 																{onlineShareLoading
 																	? nu.shelfOnlineShareWorking
 																	: nu.shelfOnlineShareBtn}

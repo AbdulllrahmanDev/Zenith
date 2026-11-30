@@ -368,3 +368,181 @@
 		animation: none;
 	}
 }
+
+.prayer-date-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.prayer-sound-toggle {
+	width: 22px;
+	height: 22px;
+	border-radius: 999px;
+	border: 1px solid var(--p-line);
+	background: var(--p-group);
+	color: var(--p-muted);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	padding: 0;
+	flex-shrink: 0;
+	transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.prayer-sound-toggle:hover,
+.prayer-sound-toggle.is-active {
+	background: var(--p-text);
+	color: var(--p-bg, #0b0d12);
+	border-color: var(--p-text);
+}
+
+.prayer-custom-sound-dot {
+	display: inline-flex;
+	align-items: center;
+	color: #38bdf8;
+	opacity: 0.9;
+}
+
+.prayer-sounds-panel {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-inline-end: 2px;
+}
+
+.prayer-sounds-panel::-webkit-scrollbar {
+	width: 3px;
+}
+
+.prayer-sounds-panel::-webkit-scrollbar-thumb {
+	background: var(--p-line);
+	border-radius: 999px;
+}
+
+.prayer-sounds-section-label {
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--p-muted);
+	margin-top: 2px;
+}
+
+.prayer-sounds-chips {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 4px;
+}
+
+.prayer-sound-chip {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 3px;
+	padding: 3px 5px;
+	border-radius: 8px;
+	border: 1px solid var(--p-line);
+	background: var(--p-group);
+	min-width: 0;
+}
+
+.prayer-sound-chip.is-selected {
+	border-color: #2563eb;
+	background: rgba(37, 99, 235, 0.16);
+}
+
+.prayer-sound-chip-pick {
+	flex: 1;
+	min-width: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	border: none;
+	background: transparent;
+	color: var(--p-text);
+	font-size: 10px;
+	font-weight: 600;
+	cursor: pointer;
+	padding: 0;
+	text-align: start;
+}
+
+.prayer-sound-chip-pick span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.prayer-sound-preview-btn {
+	width: 18px;
+	height: 18px;
+	border-radius: 999px;
+	border: none;
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--p-muted);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	padding: 0;
+	flex-shrink: 0;
+}
+
+.prayer-sound-preview-btn:hover,
+.prayer-sound-preview-btn.is-playing {
+	background: #2563eb;
+	color: #fff;
+}
+
+.prayer-sounds-overrides {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.prayer-sound-override-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding: 2px 4px;
+	border-radius: 6px;
+	background: var(--p-group);
+}
+
+.prayer-sound-override-name {
+	font-size: 10.5px;
+	font-weight: 600;
+	color: var(--p-text);
+}
+
+.prayer-sound-override-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.prayer-sound-cycle-btn {
+	border: 1px solid var(--p-line);
+	background: transparent;
+	color: var(--p-muted);
+	border-radius: 999px;
+	padding: 1px 7px;
+	font-size: 9.5px;
+	font-weight: 600;
+	cursor: pointer;
+	max-width: 112px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.prayer-sound-cycle-btn.is-custom {
+	border-color: #2563eb;
+	background: rgba(37, 99, 235, 0.16);
+	color: var(--p-text);
+}

@@ -2,6 +2,7 @@ import {
 	PanelTop,
 	Calendar,
 	BellRing,
+	ChevronDown,
 	Music,
 	Minimize2,
 	LayoutList,
@@ -40,6 +41,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
 import { triggerTestAthan, stopTestAthan } from "../hooks/usePrayerTimes";
+import {
+	ATHAN_DEFAULT_SETTING_KEY,
+	ATHAN_OVERRIDES_SETTING_KEY,
+	ATHAN_SOUNDS,
+	getAthanOverrides,
+	getDefaultAthanSoundId,
+	type AthanSoundId
+} from "../utils/athanSounds";
+import { PRAYER_KEYS, type PrayerKey } from "../utils/prayerSchedule";
+import { PrayerIcon } from "../components/prayer/PrayerArt";
 import { detectLocation } from "../utils/locationService";
 import { SettingRow } from "./SettingRow";
 import { ZenithSelect } from "../components/ZenithSelect";
@@ -251,6 +262,29 @@ export function NotchTab({
 	const [testNotificationSent, setTestNotificationSent] = useState(false);
 	const [clipboardCleared, setClipboardCleared] = useState(false);
 	const [testingAthan, setTestingAthan] = useState(false);
+	const [defaultAthanSound, setDefaultAthanSound] = useState<AthanSoundId>(getDefaultAthanSoundId);
+	const [athanOverrides, setAthanOverrides] =
+		useState<Partial<Record<PrayerKey, AthanSoundId>>>(getAthanOverrides);
+	const [prayerSoundsExpanded, setPrayerSoundsExpanded] = useState(false);
+
+	const handleDefaultAthanChange = (id: AthanSoundId) => {
+		setDefaultAthanSound(id);
+		localStorage.setItem(ATHAN_DEFAULT_SETTING_KEY, id);
+		invoke("save_setting", { key: ATHAN_DEFAULT_SETTING_KEY, value: id }).catch(() => {});
+	};
+
+	const handlePrayerAthanOverride = (key: PrayerKey, val: string) => {
+		const next: Partial<Record<PrayerKey, AthanSoundId>> = { ...athanOverrides };
+		if (val) {
+			next[key] = val as AthanSoundId;
+		} else {
+			delete next[key];
+		}
+		setAthanOverrides(next);
+		const serialized = JSON.stringify(next);
+		localStorage.setItem(ATHAN_OVERRIDES_SETTING_KEY, serialized);
+		invoke("save_setting", { key: ATHAN_OVERRIDES_SETTING_KEY, value: serialized }).catch(() => {});
+	};
 	const testingAthanRef = useRef(false);
 	testingAthanRef.current = testingAthan;
 
@@ -960,6 +994,123 @@ export function NotchTab({
 								<option value="off">{n.alertOff}</option>
 							</ZenithSelect>
 						</SettingRow>
+
+						{/* Default Athan Sound */}
+						<SettingRow
+							icon={Volume2}
+							label={lang === "ar" ? "صوت الأذان الافتراضي" : "Default Athan Sound"}
+							desc={
+								lang === "ar"
+									? "الصوت العام المستخدم لجميع الصلوات تلقائياً"
+									: "General reciter used for all prayers by default"
+							}
+						>
+							<ZenithSelect
+								className="settings-select"
+								value={defaultAthanSound}
+								onChange={(e) => handleDefaultAthanChange(e.target.value as AthanSoundId)}
+							>
+								{ATHAN_SOUNDS.map((opt) => (
+									<option key={opt.id} value={opt.id}>
+										{lang === "ar" ? opt.labelAr : opt.labelEn}
+									</option>
+								))}
+							</ZenithSelect>
+						</SettingRow>
+
+						{/* Per-Prayer Athan Overrides (Collapsible) */}
+						<SettingRow
+							icon={Volume2}
+							label={lang === "ar" ? "تخصيص صوت لكل صلاة" : "Customize per prayer"}
+							desc={
+								lang === "ar"
+									? "اضغط لاختيار قارئ مختلف لصلاة محددة"
+									: "Expand to assign a custom reciter per prayer"
+							}
+							action
+							onClick={() => setPrayerSoundsExpanded((v) => !v)}
+						>
+							<div style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--text-secondary)", fontSize: 12 }}>
+								<span>
+									{Object.keys(athanOverrides).length > 0
+										? lang === "ar"
+											? `${Object.keys(athanOverrides).length} مخصّص`
+											: `${Object.keys(athanOverrides).length} custom`
+										: lang === "ar"
+											? "الكل تلقائي"
+											: "All Auto"}
+								</span>
+								<ChevronDown
+									size={14}
+									style={{
+										transform: prayerSoundsExpanded ? "rotate(180deg)" : "rotate(0deg)",
+										transition: "transform 160ms ease"
+									}}
+								/>
+							</div>
+						</SettingRow>
+
+						{prayerSoundsExpanded && (
+							<div
+								style={{
+									marginTop: 6,
+									marginBottom: 10,
+									marginInlineStart: 44,
+									marginInlineEnd: 14,
+									padding: "4px 12px",
+									borderRadius: 10,
+									background: "rgba(255, 255, 255, 0.035)",
+									border: "1px solid var(--border-subtle)",
+									display: "flex",
+									flexDirection: "column"
+								}}
+							>
+								{PRAYER_KEYS.map((key, idx) => (
+									<div
+										key={key}
+										style={{
+											display: "flex",
+											alignItems: "center",
+											justifyContent: "space-between",
+											gap: 12,
+											padding: "7px 2px",
+											borderBottom:
+												idx < PRAYER_KEYS.length - 1
+													? "1px solid var(--border-subtle)"
+													: "none"
+										}}
+									>
+										<span
+											style={{
+												display: "inline-flex",
+												alignItems: "center",
+												gap: 8,
+												fontSize: 12.5,
+												fontWeight: 600,
+												color: "var(--text-primary)"
+											}}
+										>
+											<PrayerIcon prayer={key} size={14} />
+											<span>{t.prayer.names[key]}</span>
+										</span>
+										<ZenithSelect
+											className="settings-select"
+											value={athanOverrides[key] ?? ""}
+											onChange={(e) => handlePrayerAthanOverride(key, e.target.value)}
+										>
+											<option value="">
+												{lang === "ar" ? "تلقائي (الافتراضي)" : "Auto (Default)"}
+											</option>
+											{ATHAN_SOUNDS.map((opt) => (
+												<option key={opt.id} value={opt.id}>
+													{lang === "ar" ? opt.labelAr : opt.labelEn}
+												</option>
+											))}
+										</ZenithSelect>
+									</div>
+								))}
+							</div>
+						)}
 
 						{/* 15-Minute Pre-Alert */}
 						<SettingRow

@@ -1,6 +1,17 @@
-import React from "react";
-import { AlertCircle, Check, MapPin, RotateCcw, Square, Volume2 } from "lucide-react";
+import React, { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { AlertCircle, Check, MapPin, Music, Play, RotateCcw, Square, Volume2 } from "lucide-react";
+import {
+	ATHAN_DEFAULT_SETTING_KEY,
+	ATHAN_OVERRIDES_SETTING_KEY,
+	ATHAN_SOUNDS,
+	getAthanOverrides,
+	getDefaultAthanSoundId,
+	nextPerPrayerOverride,
+	type AthanSoundId
+} from "../utils/athanSounds";
 import { useI18n, type TranslationDict } from "../i18n";
+import { useSettingsSync } from "../hooks/useSettingsSync";
 import type { PrayerTimesState } from "../hooks/usePrayerTimes";
 import { usePrayerCountdown } from "../hooks/usePrayerCountdown";
 import {
@@ -57,8 +68,43 @@ export const PrayerTimesPanel: React.FC<PrayerTimesPanelProps> = ({
 		loading,
 		stopAthan,
 		fetchTimings,
-		timeOffset
+		timeOffset,
+		previewAthanSound,
+		previewingSoundId
 	} = prayerData;
+	const [soundViewOpen, setSoundViewOpen] = useState(false);
+	const [defaultSoundId, setDefaultSoundId] = useState<AthanSoundId>(getDefaultAthanSoundId);
+	const [overrides, setOverrides] = useState<Partial<Record<PrayerKey, AthanSoundId>>>(getAthanOverrides);
+
+	useSettingsSync({
+		[ATHAN_DEFAULT_SETTING_KEY]: () => setDefaultSoundId(getDefaultAthanSoundId()),
+		[ATHAN_OVERRIDES_SETTING_KEY]: () => setOverrides(getAthanOverrides())
+	});
+
+	const selectDefaultSound = (id: AthanSoundId) => {
+		setDefaultSoundId(id);
+		localStorage.setItem(ATHAN_DEFAULT_SETTING_KEY, id);
+		invoke("save_setting", { key: ATHAN_DEFAULT_SETTING_KEY, value: id }).catch(() => {});
+	};
+
+	const cyclePrayerSound = (key: PrayerKey) => {
+		const nextId = nextPerPrayerOverride(overrides[key]);
+		const nextMap: Partial<Record<PrayerKey, AthanSoundId>> = { ...overrides };
+		if (nextId) {
+			nextMap[key] = nextId;
+		} else {
+			delete nextMap[key];
+		}
+		setOverrides(nextMap);
+		const serialized = JSON.stringify(nextMap);
+		localStorage.setItem(ATHAN_OVERRIDES_SETTING_KEY, serialized);
+		invoke("save_setting", { key: ATHAN_OVERRIDES_SETTING_KEY, value: serialized }).catch(() => {});
+	};
+
+	const soundLabel = (id: AthanSoundId): string => {
+		const found = ATHAN_SOUNDS.find((s) => s.id === id);
+		return found ? (lang === "ar" ? found.labelAr : found.labelEn) : id;
+	};
 	const is24h = propTimeFormat24h ?? prayerData.timeFormat24h;
 	const countdown = usePrayerCountdown(timings, timeOffset);
 	const status = statusLine(prayerData, pt.status);
@@ -144,40 +190,139 @@ export const PrayerTimesPanel: React.FC<PrayerTimesPanelProps> = ({
 				)}
 			</section>
 
-			{/* Right Column: Prayers List */}
+			{/* Right Column: Prayers List / Athan Sounds */}
 			<section className="prayer-list-column">
 				<header className="prayer-date-header">
-					<span className="prayer-date-text">{hijriDisplay}</span>
+					<span className="prayer-date-text">
+						{soundViewOpen
+							? lang === "ar"
+								? "أصوات الأذان"
+								: "Athan Sounds"
+							: hijriDisplay}
+					</span>
+					<button
+						type="button"
+						className={`prayer-sound-toggle${soundViewOpen ? " is-active" : ""}`}
+						onClick={() => setSoundViewOpen((v) => !v)}
+						title={lang === "ar" ? "تخصيص أصوات الأذان" : "Customize Athan sounds"}
+						aria-label={lang === "ar" ? "تخصيص أصوات الأذان" : "Customize Athan sounds"}
+					>
+						<Music size={11} />
+					</button>
 				</header>
 
-				<div className="prayer-items-stack">
-					{PRAYER_KEYS.map((key) => {
-						const isNext = countdown?.key === key;
-						const isActive = activePrayer === key;
-						const isPast = !isNext && hasPassed(key);
-						const timeVal = timings
-							? formatPrayerTime(timings[key], is24h, timeOffset, lang)
-							: "--:--";
+				{soundViewOpen ? (
+					<div className="prayer-sounds-panel">
+						<div className="prayer-sounds-section-label">
+							{lang === "ar" ? "الصوت الافتراضي للكل" : "Default for all"}
+						</div>
+						<div className="prayer-sounds-chips">
+							{ATHAN_SOUNDS.map((opt) => {
+								const selected = defaultSoundId === opt.id;
+								const isPreviewing = previewingSoundId === opt.id;
+								return (
+									<div
+										key={opt.id}
+										className={`prayer-sound-chip${selected ? " is-selected" : ""}`}
+									>
+										<button
+											type="button"
+											className="prayer-sound-chip-pick"
+											onClick={() => selectDefaultSound(opt.id)}
+										>
+											{selected && <Check size={10} strokeWidth={2.5} />}
+											<span>{lang === "ar" ? opt.labelAr : opt.labelEn}</span>
+										</button>
+										<button
+											type="button"
+											className={`prayer-sound-preview-btn${isPreviewing ? " is-playing" : ""}`}
+											onClick={() => previewAthanSound(opt.id)}
+											title={lang === "ar" ? "معاينة الصوت" : "Preview"}
+										>
+											{isPreviewing ? <Square size={8} fill="currentColor" /> : <Play size={8} fill="currentColor" />}
+										</button>
+									</div>
+								);
+							})}
+						</div>
 
-						return (
-							<div
-								key={key}
-								className={`prayer-row${isNext ? " is-next" : ""}${isActive ? " is-active" : ""}${isPast ? " is-past" : ""}`}
-							>
-								<div className="prayer-info-side">
-									<span className="prayer-icon-wrapper">
-										<PrayerIcon prayer={key} size={15} />
-									</span>
-									<span className="prayer-name-ar">{pt.names[key]}</span>
+						<div className="prayer-sounds-section-label">
+							{lang === "ar" ? "تخصيص لكل صلاة" : "Per prayer"}
+						</div>
+						<div className="prayer-sounds-overrides">
+							{PRAYER_KEYS.map((key) => {
+								const custom = overrides[key];
+								const effectiveId = custom ?? defaultSoundId;
+								const isPreviewing = previewingSoundId === effectiveId;
+								return (
+									<div key={key} className="prayer-sound-override-row">
+										<span className="prayer-sound-override-name">{pt.names[key]}</span>
+										<div className="prayer-sound-override-actions">
+											<button
+												type="button"
+												className={`prayer-sound-cycle-btn${custom ? " is-custom" : ""}`}
+												onClick={() => cyclePrayerSound(key)}
+												title={lang === "ar" ? "اضغط للتغيير" : "Click to change"}
+											>
+												{custom
+													? soundLabel(custom)
+													: lang === "ar"
+														? "تلقائي"
+														: "Auto"}
+											</button>
+											<button
+												type="button"
+												className={`prayer-sound-preview-btn${isPreviewing ? " is-playing" : ""}`}
+												onClick={() => previewAthanSound(effectiveId)}
+												title={lang === "ar" ? "معاينة" : "Preview"}
+											>
+												{isPreviewing ? <Square size={8} fill="currentColor" /> : <Play size={8} fill="currentColor" />}
+											</button>
+										</div>
+									</div>
+								);
+							})}
+						</div>
+					</div>
+				) : (
+					<div className="prayer-items-stack">
+						{PRAYER_KEYS.map((key) => {
+							const isNext = countdown?.key === key;
+							const isActive = activePrayer === key;
+							const isPast = !isNext && hasPassed(key);
+							const customSound = overrides[key];
+							const timeVal = timings
+								? formatPrayerTime(timings[key], is24h, timeOffset, lang)
+								: "--:--";
+
+							return (
+								<div
+									key={key}
+									className={`prayer-row${isNext ? " is-next" : ""}${isActive ? " is-active" : ""}${isPast ? " is-past" : ""}`}
+								>
+									<div className="prayer-info-side">
+										<span className="prayer-icon-wrapper">
+											<PrayerIcon prayer={key} size={15} />
+										</span>
+										<span className="prayer-name-ar">{pt.names[key]}</span>
+										{customSound && (
+											<span
+												className="prayer-custom-sound-dot"
+												title={soundLabel(customSound)}
+											>
+												<Volume2 size={9} />
+											</span>
+										)}
+									</div>
+									<div className="prayer-time-side">
+										{isPast && <Check size={11} strokeWidth={2.2} className="prayer-done-mark" />}
+										<span className="prayer-time-val">{timeVal}</span>
+									</div>
 								</div>
-								<div className="prayer-time-side">
-									{isPast && <Check size={11} strokeWidth={2.2} className="prayer-done-mark" />}
-									<span className="prayer-time-val">{timeVal}</span>
-								</div>
-							</div>
-						);
-					})}
-				</div>
+							);
+						})}
+					</div>
+				)}
 			</section>
 		</div>
 	);
