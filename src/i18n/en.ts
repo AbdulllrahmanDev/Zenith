@@ -674,7 +674,8 @@ export const en = {
 		shelfLanDropDownloaded: (name: string) => `Downloaded on phone: ${name}`,
 		shelfLanDropError: "Couldn't start LAN Drop",
 		shelfLanDropReceivedBadge: "Received",
-		shelfLanDropRevealTitle: "Show in Downloads"
+		shelfLanDropRevealTitle: "Show in Downloads",
+		shelfLanDropConnected: "Connected"
 	},
 	quickPanels: {
 		backToControls: "Back to controls",

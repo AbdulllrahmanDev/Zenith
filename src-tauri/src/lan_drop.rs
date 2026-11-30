@@ -30,6 +30,7 @@ pub struct LanDropSessionInfo {
     pub token: String,
     pub file_count: usize,
     pub expires_in_secs: u64,
+    pub connected: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +56,7 @@ struct ActiveSession {
     info: LanDropSessionInfo,
     stop: Arc<AtomicBool>,
     expires_at: Instant,
+    connected: Arc<AtomicBool>,
     join_handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -872,6 +874,7 @@ fn handle_client(
     entries: &[SharedEntry],
     lang: &str,
     app: Option<&AppHandle>,
+    connected: Option<&Arc<AtomicBool>>,
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
@@ -922,6 +925,14 @@ fn handle_client(
     if target != prefix && !target.starts_with(&format!("{prefix}/")) {
         let _ = write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
         return;
+    }
+
+    if let Some(flag) = connected {
+        if !flag.swap(true, Ordering::AcqRel) {
+            if let Some(app_handle) = app {
+                let _ = app_handle.emit("lan-drop-connected", ());
+            }
+        }
     }
 
     let sub_path = &target[prefix.len()..];
@@ -1252,11 +1263,14 @@ pub fn lan_drop_start(
         token: token.clone(),
         file_count: entries.len(),
         expires_in_secs: SESSION_TTL_SECS,
+        connected: false,
     };
 
     let stop = Arc::new(AtomicBool::new(false));
+    let connected = Arc::new(AtomicBool::new(false));
     let expires_at = Instant::now() + Duration::from_secs(SESSION_TTL_SECS);
     let stop_thread = stop.clone();
+    let connected_thread = connected.clone();
     let token_thread = token.clone();
     let entries_thread = entries.clone();
     let app_thread = app.clone();
@@ -1264,13 +1278,11 @@ pub fn lan_drop_start(
     let join_handle = std::thread::Builder::new()
         .name("zenith-lan-drop".to_string())
         .spawn(move || {
-            let mut expired_naturally = false;
             loop {
                 if stop_thread.load(Ordering::Acquire) {
                     break;
                 }
-                if Instant::now() >= expires_at {
-                    expired_naturally = true;
+                if !connected_thread.load(Ordering::Acquire) && Instant::now() >= expires_at {
                     break;
                 }
                 match listener.accept() {
@@ -1279,8 +1291,9 @@ pub fn lan_drop_start(
                         let e = entries_thread.clone();
                         let l = lang.clone();
                         let a = app_thread.clone();
+                        let c = connected_thread.clone();
                         std::thread::spawn(move || {
-                            handle_client(stream, &t, &e, &l, Some(&a));
+                            handle_client(stream, &t, &e, &l, Some(&a), Some(&c));
                         });
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1289,7 +1302,7 @@ pub fn lan_drop_start(
                     Err(_) => break,
                 }
             }
-            if expired_naturally {
+            if !stop_thread.load(Ordering::Acquire) {
                 if let Ok(mut guard) = session_mutex().lock() {
                     if let Some(ref active) = *guard {
                         if Arc::ptr_eq(&active.stop, &stop_thread) {
@@ -1307,6 +1320,7 @@ pub fn lan_drop_start(
         info: info.clone(),
         stop,
         expires_at,
+        connected,
         join_handle: Some(join_handle),
     });
 
@@ -1323,12 +1337,16 @@ pub fn lan_drop_stop() -> Result<(), String> {
 pub fn lan_drop_status() -> Option<LanDropSessionInfo> {
     let guard = session_mutex().lock().unwrap_or_else(|e| e.into_inner());
     guard.as_ref().map(|s| {
-        let remaining = s
-            .expires_at
-            .saturating_duration_since(Instant::now())
-            .as_secs();
+        let is_connected = s.connected.load(Ordering::Acquire);
         let mut info = s.info.clone();
-        info.expires_in_secs = remaining;
+        info.connected = is_connected;
+        info.expires_in_secs = if is_connected {
+            0
+        } else {
+            s.expires_at
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+        };
         info
     })
 }
@@ -1406,7 +1424,7 @@ mod tests {
         let handle = std::thread::spawn(move || {
             for _ in 0..3 {
                 let (stream, _) = listener.accept().unwrap();
-                handle_client(stream, "tok123", &entries, "en", None);
+                handle_client(stream, "tok123", &entries, "en", None, None);
             }
         });
 
@@ -1450,7 +1468,7 @@ mod tests {
             loop {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        handle_client(stream, "tok123", &entries, "en", None);
+                        handle_client(stream, "tok123", &entries, "en", None, None);
                         break;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1506,7 +1524,7 @@ mod tests {
 
         let handle = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            handle_client(stream, "tok123", &entries, "en", None);
+            handle_client(stream, "tok123", &entries, "en", None, None);
         });
 
         let mut client = TcpStream::connect(addr).unwrap();

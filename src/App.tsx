@@ -1838,9 +1838,11 @@ function App() {
 		token: string;
 		file_count: number;
 		expires_in_secs: number;
+		connected: boolean;
 	};
 	const [lanDropSession, setLanDropSession] = useState<LanDropSession | null>(null);
 	const [lanDropRemaining, setLanDropRemaining] = useState(0);
+	const [lanDropConnected, setLanDropConnected] = useState(false);
 	const [lanDropError, setLanDropError] = useState<string | null>(null);
 	const [lanDropCopied, setLanDropCopied] = useState(false);
 	const [lanDropLoading, setLanDropLoading] = useState(false);
@@ -1853,6 +1855,7 @@ function App() {
 	const stopLanDrop = useCallback(async () => {
 		setLanDropSession(null);
 		setLanDropRemaining(0);
+		setLanDropConnected(false);
 		setLanDropError(null);
 		await invoke("lan_drop_stop").catch(() => {});
 	}, []);
@@ -1873,6 +1876,7 @@ function App() {
 			});
 			setLanDropSession(info);
 			setLanDropRemaining(info.expires_in_secs);
+			setLanDropConnected(Boolean(info.connected));
 		} catch (e) {
 			const msg = typeof e === "string" ? e : t.notchUi.shelfLanDropError;
 			setLanDropError(msg);
@@ -1882,12 +1886,12 @@ function App() {
 	}, [lanDropLoading, lang, t.notchUi.shelfLanDropError]);
 
 	useEffect(() => {
-		if (!lanDropSession) return;
+		if (!lanDropSession || lanDropConnected) return;
 		const timer = window.setInterval(() => {
 			setLanDropRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
 		}, 1000);
 		return () => window.clearInterval(timer);
-	}, [lanDropSession]);
+	}, [lanDropSession, lanDropConnected]);
 
 	useEffect(() => {
 		if (windowLabel !== "main") return;
@@ -1903,9 +1907,13 @@ function App() {
 					showShelfNotice(t.notchUi.shelfLanDropDownloaded(e.payload.name));
 				}
 			}),
+			listen("lan-drop-connected", () => {
+				setLanDropConnected(true);
+			}),
 			listen("lan-drop-closed", () => {
 				setLanDropSession(null);
 				setLanDropRemaining(0);
+				setLanDropConnected(false);
 			})
 		];
 		return () => {
@@ -5452,8 +5460,9 @@ function App() {
 																{nu.shelfLanDropTitle}
 															</span>
 															<span className="shelf-landrop-ttl">
-																{Math.floor(lanDropRemaining / 60)}:
-																{String(lanDropRemaining % 60).padStart(2, "0")}
+																{lanDropConnected
+																	? nu.shelfLanDropConnected
+																	: `${Math.floor(lanDropRemaining / 60)}:${String(lanDropRemaining % 60).padStart(2, "0")}`}
 															</span>
 														</div>
 														<div className="shelf-landrop-sub">
@@ -5483,11 +5492,13 @@ function App() {
 																	window.setTimeout(() => setLanDropCopied(false), 1500);
 																}}
 															>
-																{lanDropCopied ? <Check size={13} /> : <Copy size={13} />}
-																<span>
+																<span className="shelf-landrop-btn-label">
 																	{lanDropCopied
 																		? nu.shelfLanDropCopied
 																		: nu.shelfLanDropCopyUrl}
+																</span>
+																<span className="shelf-landrop-btn-icon" aria-hidden="true">
+																	{lanDropCopied ? <Check size={14} /> : <Copy size={14} />}
 																</span>
 															</button>
 															<button
@@ -5498,8 +5509,12 @@ function App() {
 																	void stopLanDrop();
 																}}
 															>
-																<X size={13} />
-																<span>{nu.shelfLanDropStop}</span>
+																<span className="shelf-landrop-btn-label">
+																	{nu.shelfLanDropStop}
+																</span>
+																<span className="shelf-landrop-btn-icon" aria-hidden="true">
+																	<X size={15} />
+																</span>
 															</button>
 														</div>
 													</div>

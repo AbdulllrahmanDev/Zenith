@@ -675,7 +675,8 @@ export const ar: TranslationDict = {
 		shelfLanDropDownloaded: (name: string) => `تم التنزيل على الهاتف: ${name}`,
 		shelfLanDropError: "تعذّر بدء المشاركة المحلية",
 		shelfLanDropReceivedBadge: "وارد",
-		shelfLanDropRevealTitle: "فتح في التنزيلات"
+		shelfLanDropRevealTitle: "فتح في التنزيلات",
+		shelfLanDropConnected: "متصل"
 	},
 	quickPanels: {
 		backToControls: "العودة إلى مركز التحكم",

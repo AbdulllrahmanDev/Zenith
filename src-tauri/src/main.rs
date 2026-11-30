@@ -417,6 +417,7 @@ fn main() {
                     .map(|img| (img.rgba().to_vec(), img.width(), img.height()));
 
                 if let Some(icon) = default_icon {
+                    cleanup_stale_tray_icon_from_marker();
                     let tray = TrayIconBuilder::with_id("zenith-tray")
                         .icon(icon)
                         .tooltip("Zenith")
@@ -426,6 +427,7 @@ fn main() {
                             "quit" => {
                                 diagnostics::record("shutdown", "source=tray");
                                 SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                                let _ = ah.remove_tray_by_id("zenith-tray");
                                 cleanup_win32_tray_icon();
                                 crate::notifications::set_native_toast_suppressed(false);
                                 crate::notifications::unhook_toast_win_event_hooks();
@@ -443,6 +445,7 @@ fn main() {
                             "restart" => {
                                 diagnostics::record("restart", "source=tray");
                                 SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                                let _ = ah.remove_tray_by_id("zenith-tray");
                                 cleanup_win32_tray_icon();
                                 crate::notifications::set_native_toast_suppressed(false);
                                 crate::notifications::unhook_toast_win_event_hooks();
@@ -485,6 +488,12 @@ fn main() {
                             let tray_hwnd = tray_icon
                                 .with_inner_tray_icon(|inner| inner.window_handle() as isize)
                                 .unwrap_or(0);
+                            if tray_hwnd != 0 {
+                                if let Ok(mut guard) = WIN32_TRAY_REG.lock() {
+                                    *guard = Some((tray_hwnd, 1, 0));
+                                }
+                                save_tray_hwnd_marker(tray_hwnd, 1);
+                            }
                             let verify_app = app.handle().clone();
                             let _keep_tray = tray_icon;
                             tauri::async_runtime::spawn(async move {
@@ -815,6 +824,7 @@ fn main() {
         if let tauri::RunEvent::Exit = event {
             diagnostics::record("exit", "restoring native taskbar");
             SHUTTING_DOWN.store(true, Ordering::Relaxed);
+            let _ = app_handle.remove_tray_by_id("zenith-tray");
             cleanup_win32_tray_icon();
             crate::notifications::set_native_toast_suppressed(false);
             crate::notifications::unhook_toast_win_event_hooks();
@@ -980,6 +990,52 @@ fn ensure_win32_tray_icon_on_main(
     }
 }
 
+fn tray_hwnd_marker_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("zenith-tray-hwnd.txt")
+}
+
+fn save_tray_hwnd_marker(tray_hwnd: isize, tray_id: u32) {
+    if tray_hwnd == 0 {
+        return;
+    }
+    let _ = std::fs::write(tray_hwnd_marker_path(), format!("{tray_hwnd}:{tray_id}"));
+}
+
+fn cleanup_stale_tray_icon_from_marker() {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    let path = tray_hwnd_marker_path();
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&path);
+    let Some((hwnd_s, id_s)) = content.trim().split_once(':') else {
+        return;
+    };
+    let (Ok(hwnd_raw), Ok(tray_id)) = (hwnd_s.parse::<isize>(), id_s.parse::<u32>()) else {
+        return;
+    };
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+    // Only delete if the previous tray window no longer exists (dead/killed process).
+    if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return;
+    }
+    let nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: tray_id,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+}
+
 pub(crate) fn cleanup_win32_tray_icon() {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
@@ -1001,4 +1057,5 @@ pub(crate) fn cleanup_win32_tray_icon() {
             }
         }
     }
+    let _ = std::fs::remove_file(tray_hwnd_marker_path());
 }

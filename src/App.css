@@ -250,7 +250,6 @@ img {
 	height: 6px;
 	border-radius: 50%;
 	background: #30d158;
-	box-shadow: 0 0 6px rgba(48, 209, 88, 0.75);
 	flex-shrink: 0;
 }
 
@@ -1652,15 +1651,15 @@ img {
 	height: 7px;
 	border-radius: 50%;
 	background: #22c55e;
-	box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
 }
 
 .shelf-landrop-ttl {
 	font-size: 11px;
+	font-weight: 600;
 	font-variant-numeric: tabular-nums;
-	color: #93c5fd;
-	background: rgba(59, 130, 246, 0.16);
-	padding: 3px 9px;
+	color: #ffffff;
+	background: #2563eb;
+	padding: 3px 10px;
 	border-radius: 999px;
 }
 
@@ -1699,38 +1698,66 @@ img {
 }
 
 .shelf-landrop-btn {
+	position: relative;
 	flex: 1;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 5px;
 	padding: 7px 10px;
 	border-radius: 10px;
-	border: 1px solid rgba(255, 255, 255, 0.14);
-	background: rgba(255, 255, 255, 0.08);
+	border: none;
+	background: transparent;
 	color: #f1f5f9;
 	font-size: 11.5px;
 	font-weight: 600;
 	cursor: pointer;
+	transition: background 150ms ease, color 150ms ease;
+}
+
+.shelf-landrop-btn-label {
+	transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.shelf-landrop-btn-icon {
+	position: absolute;
+	inset: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	opacity: 0;
+	transform: scale(0.75);
+	pointer-events: none;
+	transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.shelf-landrop-btn:hover .shelf-landrop-btn-label {
+	opacity: 0;
+	transform: scale(0.9);
+}
+
+.shelf-landrop-btn:hover .shelf-landrop-btn-icon {
+	opacity: 1;
+	transform: scale(1);
 }
 
 .shelf-landrop-btn.is-primary {
-	background: rgba(59, 130, 246, 0.22);
-	border-color: rgba(96, 165, 250, 0.45);
-	color: #e0f2fe;
+	background: #2563eb;
+	color: #ffffff;
 }
 
 .shelf-landrop-btn.is-primary:hover {
-	background: rgba(59, 130, 246, 0.34);
+	background: #1d4ed8;
 }
 
-.shelf-landrop-btn:hover {
-	background: rgba(255, 255, 255, 0.15);
+.shelf-landrop-btn.is-stop {
+	background: transparent;
+	border: none;
+	color: rgba(255, 255, 255, 0.78);
 }
 
 .shelf-landrop-btn.is-stop:hover {
-	background: rgba(239, 68, 68, 0.25);
-	border-color: rgba(248, 113, 113, 0.5);
+	background: transparent;
+	color: #ef4444;
 }
 
 .shelf-items-grid {
