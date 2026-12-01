@@ -89,6 +89,46 @@ pub struct WindowsNotificationItem {
     pub is_test: bool,
 }
 
+#[tauri::command]
+pub fn get_windows_notification_duration_secs() -> u32 {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_DWORD, REG_VALUE_TYPE,
+    };
+
+    let subkey = HSTRING::from("Control Panel\\Accessibility");
+    let mut hkey = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_READ, &mut hkey) }.is_err()
+    {
+        return 5;
+    }
+
+    let val_name = HSTRING::from("MessageDuration");
+    let mut val_type = REG_VALUE_TYPE::default();
+    let mut val: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            &val_name,
+            None,
+            Some(&mut val_type),
+            Some((&mut val as *mut u32).cast::<u8>()),
+            Some(&mut size),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+
+    if status.is_ok() && val_type == REG_DWORD && size == 4 && val > 0 {
+        val.clamp(3, 300)
+    } else {
+        5
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedToast {
     pub title: String,

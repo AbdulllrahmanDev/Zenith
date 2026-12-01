@@ -18,6 +18,7 @@ interface CardPayload {
 }
 
 const currentWin = getCurrentWebviewWindow();
+const CARD_TIMEOUT_SECS = 5;
 
 function TranslatorCardApp() {
 	const [data, setData] = useState<CardPayload>({
@@ -31,7 +32,7 @@ function TranslatorCardApp() {
 	});
 	const [copied, setCopied] = useState(false);
 	const [hovered, setHovered] = useState(false);
-	const [remainingPct, setRemainingPct] = useState(100);
+	const [remainingMs, setRemainingMs] = useState(CARD_TIMEOUT_SECS * 1000);
 
 	useEffect(() => {
 		return initTheme();
@@ -44,7 +45,7 @@ function TranslatorCardApp() {
 			liveReceived = true;
 			setData(ev.payload);
 			setCopied(false);
-			setRemainingPct(100);
+			setRemainingMs(CARD_TIMEOUT_SECS * 1000);
 		})
 			.then((fn) => {
 				unlisten = fn;
@@ -56,7 +57,7 @@ function TranslatorCardApp() {
 				if (!liveReceived && initial) {
 					setData(initial);
 					setCopied(false);
-					setRemainingPct(100);
+					setRemainingMs(CARD_TIMEOUT_SECS * 1000);
 				}
 			})
 			.catch(() => {});
@@ -75,22 +76,22 @@ function TranslatorCardApp() {
 
 	useEffect(() => {
 		if (!data.text || hovered) return;
-		const totalMs = Math.max(3, data.timeout_sec) * 1000;
 		const tickMs = 200;
-		let elapsed = 0;
 
 		const timer = window.setInterval(() => {
-			elapsed += tickMs;
-			const pct = Math.max(0, 100 - (elapsed / totalMs) * 100);
-			setRemainingPct(pct);
-			if (elapsed >= totalMs) {
-				window.clearInterval(timer);
-				invoke("translator_close_card").catch(() => {});
-			}
+			setRemainingMs((prev) => {
+				const next = prev - tickMs;
+				if (next <= 0) {
+					window.clearInterval(timer);
+					invoke("translator_close_card").catch(() => {});
+					return 0;
+				}
+				return next;
+			});
 		}, tickMs);
 
 		return () => window.clearInterval(timer);
-	}, [data.text, data.timeout_sec, hovered]);
+	}, [data.text, hovered]);
 
 	const handleCopy = async () => {
 		if (!data.text) return;
@@ -116,6 +117,9 @@ function TranslatorCardApp() {
 		>
 			<div className={`tr-card ${data.error ? "is-error" : ""}`}>
 				<div className="tr-card-topbar" dir="ltr" onMouseDown={startDrag}>
+					<span className={`tr-card-timer ${hovered ? "is-paused" : ""}`}>
+						{data.text ? `${Math.max(1, Math.ceil(remainingMs / 1000))}s` : ""}
+					</span>
 					<div className="tr-card-actions">
 						<button
 							type="button"
@@ -146,10 +150,6 @@ function TranslatorCardApp() {
 					>
 						{data.text}
 					</div>
-				</div>
-
-				<div className="tr-card-footer-bar">
-					<div className="tr-card-footer-fill" style={{ width: `${remainingPct}%` }} />
 				</div>
 			</div>
 		</div>

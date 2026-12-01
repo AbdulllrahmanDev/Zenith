@@ -34,7 +34,7 @@ export interface UseWindowsNotificationsOptions {
 	triggerEventPeek: (duration?: number) => void;
 }
 
-const BANNER_TIMEOUT_MS = 6000;
+const BANNER_TIMEOUT_MS = 5000;
 const MAX_QUEUED_BANNERS = 5;
 
 function playNotificationChime(): void {
@@ -85,10 +85,12 @@ export function useWindowsNotifications({
 	const [notifications, setNotifications] = useState<WindowsNotificationItem[]>([]);
 	const [activeBanner, setActiveBanner] = useState<WindowsNotificationItem | null>(null);
 	const [bannerDurationMs, setBannerDurationMs] = useState<number>(BANNER_TIMEOUT_MS);
+	const [bannerRemainingMs, setBannerRemainingMs] = useState<number>(BANNER_TIMEOUT_MS);
 
 	const bannerQueueRef = useRef<WindowsNotificationItem[]>([]);
 	const activeBannerRef = useRef<WindowsNotificationItem | null>(null);
 	activeBannerRef.current = activeBanner;
+	const bannerDefaultMsRef = useRef<number>(BANNER_TIMEOUT_MS);
 	const bannerRemainingMsRef = useRef<number>(BANNER_TIMEOUT_MS);
 
 	const enabledRef = useRef(notificationsEnabled);
@@ -105,6 +107,17 @@ export function useWindowsNotifications({
 	triggerEventPeekRef.current = triggerEventPeek;
 
 	const isPrimaryNotch = windowLabel === "main";
+
+	useEffect(() => {
+		if (!isPrimaryNotch) return;
+		invoke<number>("get_windows_notification_duration_secs")
+			.then((secs) => {
+				if (typeof secs === "number" && secs >= 3) {
+					bannerDefaultMsRef.current = secs * 1000;
+				}
+			})
+			.catch(() => {});
+	}, [isPrimaryNotch]);
 
 	// Sync delivery & suppression mode to Rust backend.
 	useEffect(() => {
@@ -150,10 +163,12 @@ export function useWindowsNotifications({
 		}
 		const next = bannerQueueRef.current.shift() ?? null;
 		if (next) {
-			bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
-			setBannerDurationMs(BANNER_TIMEOUT_MS);
+			const dur = bannerDefaultMsRef.current;
+			bannerRemainingMsRef.current = dur;
+			setBannerDurationMs(dur);
+			setBannerRemainingMs(dur);
 			setActiveBanner(next);
-			triggerEventPeekRef.current(BANNER_TIMEOUT_MS + 500);
+			triggerEventPeekRef.current(dur + 500);
 		}
 	}, [
 		isPrimaryNotch,
@@ -213,10 +228,12 @@ export function useWindowsNotifications({
 				}
 
 				if (canShowBannerRef.current && activeBannerRef.current === null) {
-					bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
-					setBannerDurationMs(BANNER_TIMEOUT_MS);
+					const dur = bannerDefaultMsRef.current;
+					bannerRemainingMsRef.current = dur;
+					setBannerDurationMs(dur);
+					setBannerRemainingMs(dur);
 					setActiveBanner(item);
-					triggerEventPeekRef.current(BANNER_TIMEOUT_MS + 500);
+					triggerEventPeekRef.current(dur + 500);
 				} else {
 					const filtered = bannerQueueRef.current.filter((q) => q.id !== item.id);
 					filtered.push(item);
@@ -241,26 +258,31 @@ export function useWindowsNotifications({
 	}, [isPrimaryNotch]);
 
 	const dismissBanner = useCallback(() => {
-		bannerRemainingMsRef.current = BANNER_TIMEOUT_MS;
-		setBannerDurationMs(BANNER_TIMEOUT_MS);
+		const dur = bannerDefaultMsRef.current;
+		bannerRemainingMsRef.current = dur;
+		setBannerDurationMs(dur);
+		setBannerRemainingMs(dur);
 		setActiveBanner(null);
 	}, []);
 
-	// Auto-dismiss active banner after ~6s, pausing while hovered.
+	// Auto-dismiss active banner after Windows' configured duration, pausing while hovered.
 	useEffect(() => {
 		if (!activeBanner || !canShowBanner || isHovered || isNotchHovered) {
 			return;
 		}
-		const remaining = Math.max(0, bannerRemainingMsRef.current);
-		const startedAt = Date.now();
-		const timer = window.setTimeout(() => {
-			bannerRemainingMsRef.current = 0;
-			dismissBanner();
-		}, remaining);
+		const tickMs = 200;
+		const timer = window.setInterval(() => {
+			const next = Math.max(0, bannerRemainingMsRef.current - tickMs);
+			bannerRemainingMsRef.current = next;
+			setBannerRemainingMs(next);
+			if (next <= 0) {
+				window.clearInterval(timer);
+				dismissBanner();
+			}
+		}, tickMs);
 
 		return () => {
-			window.clearTimeout(timer);
-			bannerRemainingMsRef.current = Math.max(0, remaining - (Date.now() - startedAt));
+			window.clearInterval(timer);
 		};
 	}, [activeBanner?.id, canShowBanner, isHovered, isNotchHovered, dismissBanner]);
 
@@ -318,6 +340,7 @@ export function useWindowsNotifications({
 		notifications,
 		activeBanner,
 		bannerDurationMs,
+		bannerRemainingMs,
 		dismissBanner,
 		dismissNotification,
 		clearAllNotifications,

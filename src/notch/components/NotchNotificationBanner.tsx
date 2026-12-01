@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
-import { Bell, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { NotificationAppIcon } from "./NotificationAppIcon";
 import type {
 	WindowsNotificationAction,
 	WindowsNotificationItem
@@ -27,6 +28,7 @@ export function formatNotificationRelativeTime(
 export interface NotchNotificationBannerProps {
 	item: WindowsNotificationItem;
 	durationMs?: number;
+	remainingMs?: number;
 	isPaused: boolean;
 	onDismiss: () => void;
 	onActivate: (item: WindowsNotificationItem, action?: WindowsNotificationAction) => void;
@@ -34,7 +36,8 @@ export interface NotchNotificationBannerProps {
 
 export function NotchNotificationBanner({
 	item,
-	durationMs = 6000,
+	durationMs = 5000,
+	remainingMs,
 	isPaused,
 	onDismiss,
 	onActivate
@@ -42,6 +45,8 @@ export function NotchNotificationBanner({
 	const { t, dir } = useI18n();
 	const n = t.quickPanels.notifications;
 	const relTime = formatNotificationRelativeTime(item.arrivalTimeMs, n);
+	const effectiveRemainingMs = remainingMs ?? durationMs;
+	const remainingSecs = Math.max(1, Math.ceil(effectiveRemainingMs / 1000));
 
 	return (
 		<motion.div
@@ -65,7 +70,7 @@ export function NotchNotificationBanner({
 			<div className="notification-notch-header">
 				<div className="notification-notch-app">
 					<span className="notification-notch-badge">
-						<Bell size={12} strokeWidth={2.2} />
+						<NotificationAppIcon appId={item.appId} appName={item.appName} />
 					</span>
 					<span className="notification-notch-app-name" dir="auto">
 						{item.appName}
@@ -77,6 +82,9 @@ export function NotchNotificationBanner({
 					)}
 				</div>
 				<div className="notification-notch-header-right">
+					<span className={`notification-notch-countdown ${isPaused ? "is-paused" : ""}`}>
+						{remainingSecs}s
+					</span>
 					<span className="notification-notch-time">{relTime}</span>
 					<button
 						type="button"
@@ -129,16 +137,6 @@ export function NotchNotificationBanner({
 				</div>
 			)}
 
-			<div className="notification-notch-progress">
-				<div
-					key={item.id}
-					className="notification-notch-progress-fill"
-					style={{
-						animationDuration: `${Math.max(200, durationMs)}ms`,
-						animationPlayState: isPaused ? "paused" : "running"
-					}}
-				/>
-			</div>
 		</motion.div>
 	);
 }

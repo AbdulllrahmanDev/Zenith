@@ -375,6 +375,7 @@ fn main() {
             voice::voice_toggle_recording,
             voice::voice_test_engine,
             notifications::get_windows_notifications,
+            notifications::get_windows_notification_duration_secs,
             notifications::dismiss_windows_notification,
             notifications::clear_all_windows_notifications,
             notifications::activate_windows_notification,

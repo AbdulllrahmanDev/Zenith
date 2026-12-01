@@ -51,10 +51,23 @@ body,
 .tr-card-topbar {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
+	justify-content: space-between;
 	padding: 8px 10px 2px;
 	cursor: move;
 	flex-shrink: 0;
+}
+
+.tr-card-timer {
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.58));
+	padding-inline-start: 4px;
+	transition: opacity 150ms ease;
+}
+
+.tr-card-timer.is-paused {
+	opacity: 0.45;
 }
 
 .tr-card-actions {

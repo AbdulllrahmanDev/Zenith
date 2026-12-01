@@ -5072,6 +5072,7 @@ function App() {
 											key={`notif-slot-${winNotifications.activeBanner.id}`}
 											item={winNotifications.activeBanner}
 											durationMs={winNotifications.bannerDurationMs}
+											remainingMs={winNotifications.bannerRemainingMs}
 											isPaused={isHovered || isNotchHovered}
 											onDismiss={winNotifications.dismissBanner}
 											onActivate={winNotifications.activateNotification}

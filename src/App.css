@@ -3891,3 +3891,36 @@ img {
 [dir="rtl"] .cc-pill-more svg {
 	transform: scaleX(-1);
 }
+
+.notification-app-icon-img {
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	object-fit: contain;
+	display: block;
+}
+
+.notification-app-icon-fallback {
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.14);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.notification-notch-countdown {
+	font-size: 10.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: rgba(255, 255, 255, 0.58);
+	transition: opacity 150ms ease;
+}
+
+.notification-notch-countdown.is-paused {
+	opacity: 0.45;
+}
