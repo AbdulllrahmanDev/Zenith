@@ -24,9 +24,12 @@ const LOCAL_ONLY_KEYS = new Set([
 ]);
 
 // What this window's first render saw: useState initializers read localStorage.
-const mirroredAtStartup = Object.keys(localStorage).filter(
-	(key) => key.startsWith("bloom-") || key.startsWith("zenith-")
-);
+const mirroredAtStartup =
+	typeof localStorage !== "undefined"
+		? Object.keys(localStorage).filter(
+				(key) => key.startsWith("bloom-") || key.startsWith("zenith-")
+			)
+		: [];
 
 function getAlternateKey(key: string): string | null {
 	if (key.startsWith("zenith-")) return "bloom-" + key.slice("zenith-".length);

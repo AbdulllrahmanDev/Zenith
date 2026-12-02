@@ -15,6 +15,7 @@ mod online_share;
 mod services;
 mod shelf;
 mod shelf_preview;
+mod side_huds;
 mod state;
 mod tasks;
 mod translator;
@@ -50,6 +51,7 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
+        crate::side_huds::restore_screen_warmth();
     }
     BOOL(0)
 }
@@ -262,6 +264,11 @@ fn main() {
             get_volume_state,
             get_brightness,
             set_volume,
+            side_huds::get_mic_state,
+            side_huds::set_mic_volume,
+            side_huds::toggle_mic_mute_hud,
+            side_huds::get_screen_warmth,
+            side_huds::set_screen_warmth,
             get_audio_sessions,
             set_app_volume,
             set_app_mute,
@@ -750,6 +757,7 @@ fn main() {
             setup_thumbnail_capture(app.handle().clone());
             trigger_app_scan();
             let tx = setup_system_worker(app.handle().clone());
+            side_huds::start_side_huds_worker(app.handle().clone());
             let _ = COMMAND_SENDER.set(tx.clone());
             services::setup_keyboard_hook(app.handle().clone());
             setup_taskbar_hook();

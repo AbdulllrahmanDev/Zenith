@@ -363,7 +363,13 @@ export const ar: TranslationDict = {
 		volumeEdgeDesc: "ينزلق من الحافة اليسرى للشاشة",
 		brightnessHud: "مؤشر السطوع",
 		brightnessHudDesc: "شريط التحكم بالسطوع الخاص بـ Zenith",
-		brightnessEdgeDesc: "ينزلق من الحافة اليمنى للشاشة"
+		brightnessEdgeDesc: "ينزلق من الحافة اليمنى للشاشة",
+		keyboardHud: "مؤشر لغة الكتابة والأقفال",
+		keyboardHudDesc: "يعرض تبديل اللغة و Caps Lock و Num Lock على الحافة",
+		micHud: "مؤشر الميكروفون",
+		micHudDesc: "شريط التحكم بكتم ومستوى الميكروفون على الحافة اليسرى",
+		warmthHud: "شريط الوضع الليلي",
+		warmthHudDesc: "شريط التحكم بدفء ألوان الشاشة على الحافة اليمنى"
 	},
 	about: {
 		title: "Zenith",
@@ -986,7 +992,14 @@ export const ar: TranslationDict = {
 		mute: "كتم",
 		mixerLoading: "جارٍ التحميل...",
 		mixerError: "تعذّر قراءة جلسات الصوت",
-		mixerEmpty: "لا توجد تطبيقات تصدر صوتاً"
+		mixerEmpty: "لا توجد تطبيقات تصدر صوتاً",
+		micMute: "كتم الميكروفون",
+		micUnmute: "إلغاء كتم الميكروفون",
+		switchToMic: "التبديل إلى الميكروفون",
+		switchToVolume: "التبديل إلى الصوت",
+		switchToWarmth: "التبديل إلى الوضع الليلي",
+		switchToBrightness: "التبديل إلى السطوع",
+		nightLightToggle: "تبديل الوضع الليلي"
 	},
 	translatorTab: {
 		activationGroup: "الاختصار والتقاط النص المحدّد",

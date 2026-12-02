@@ -1,4 +1,4 @@
-import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine } from "lucide-react";
+import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine, Keyboard, Mic, Moon } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { useI18n } from "../i18n";
 
@@ -11,6 +11,12 @@ interface OverlaysTabProps {
 	toggleBrightnessOverlay: () => void;
 	brightnessEdgeEnabled: boolean;
 	toggleBrightnessEdge: () => void;
+	keyboardOverlayEnabled: boolean;
+	toggleKeyboardOverlay: () => void;
+	micOverlayEnabled: boolean;
+	toggleMicOverlay: () => void;
+	warmthOverlayEnabled: boolean;
+	toggleWarmthOverlay: () => void;
 }
 
 export function OverlaysTab({
@@ -21,7 +27,13 @@ export function OverlaysTab({
 	brightnessOverlayEnabled,
 	toggleBrightnessOverlay,
 	brightnessEdgeEnabled,
-	toggleBrightnessEdge
+	toggleBrightnessEdge,
+	keyboardOverlayEnabled,
+	toggleKeyboardOverlay,
+	micOverlayEnabled,
+	toggleMicOverlay,
+	warmthOverlayEnabled,
+	toggleWarmthOverlay
 }: OverlaysTabProps) {
 	const { t } = useI18n();
 	const ov = t.overlays;
@@ -66,7 +78,6 @@ export function OverlaysTab({
 						icon={ArrowRightToLine}
 						label={ov.showOnEdgeHover}
 						desc={ov.brightnessEdgeDesc}
-						divider={false}
 					>
 						<label className="toggle-switch">
 							<input
@@ -78,6 +89,31 @@ export function OverlaysTab({
 						</label>
 					</SettingRow>
 				)}
+
+				<SettingRow icon={Keyboard} label={ov.keyboardHud} desc={ov.keyboardHudDesc}>
+					<label className="toggle-switch">
+						<input
+							type="checkbox"
+							checked={keyboardOverlayEnabled}
+							onChange={toggleKeyboardOverlay}
+						/>
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+
+				<SettingRow icon={Mic} label={ov.micHud} desc={ov.micHudDesc}>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={micOverlayEnabled} onChange={toggleMicOverlay} />
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+
+				<SettingRow icon={Moon} label={ov.warmthHud} desc={ov.warmthHudDesc} divider={false}>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={warmthOverlayEnabled} onChange={toggleWarmthOverlay} />
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
 			</div>
 		</>
 	);

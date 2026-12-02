@@ -3,17 +3,20 @@ import { createRoot } from "react-dom/client";
 import { motion, AnimatePresence } from "framer-motion";
 import { listen, emit } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { useSettingsSync } from "./hooks/useSettingsSync";
+import {
+	hydrateSettingsFromBackend,
+	subscribeTauriSettingsSync,
+	useSetting
+} from "./settings/settingsStore";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { getVersion } from "@tauri-apps/api/app";
-import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { MixerIcon, SpeakerIcon } from "./icons";
 import "./Overlay.css";
 import { ConverterDonut, type ConverterPhase } from "./components/ConverterDonut";
 import { EdgeSurface } from "./components/EdgeSurface";
 import { RadialMenu } from "./components/RadialMenu";
 import { LanguageProvider, useI18n } from "./i18n";
-import { DEFAULT_WHEEL_CONFIG, DEFAULT_WORKSPACES, type RadialWheelConfig } from "./radial/types";
+import { type RadialWheelConfig } from "./radial/types";
 import { initTheme } from "./theme";
 import { createRegionSender, measureElements, type RegionRect } from "./windowRegion";
 
@@ -189,13 +192,17 @@ function VolumeNotch({
 	isMuted,
 	onVolumeChange,
 	mixerExpanded,
-	onMixerExpandedChange
+	onMixerExpandedChange,
+	canSwitchToMic,
+	onSwitchToMic
 }: {
 	volume: number;
 	isMuted: boolean;
 	onVolumeChange: (vol: number) => void;
 	mixerExpanded: boolean;
 	onMixerExpandedChange: (expanded: boolean) => void;
+	canSwitchToMic?: boolean;
+	onSwitchToMic?: () => void;
 }) {
 	const { t, dir } = useI18n();
 	const percentage = Math.round(volume * 100);
@@ -419,6 +426,22 @@ function VolumeNotch({
 					exit={{ opacity: 0, x: -5, transition: { duration: 0.15 } }}
 					transition={{ delay: 0.05, duration: 0.2, ease: "easeOut" }}
 				>
+					{canSwitchToMic && onSwitchToMic && (
+						<button
+							className="hud-mode-flip-btn"
+							onClick={(e) => {
+								e.stopPropagation();
+								onSwitchToMic();
+							}}
+							title={t.overlayUi.switchToMic}
+						>
+							<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+								<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+								<path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+								<line x1="12" y1="19" x2="12" y2="22" />
+							</svg>
+						</button>
+					)}
 					<div
 						ref={barRef}
 						className="volume-notch-bar"
@@ -523,11 +546,16 @@ const SunIcon = ({ brightness }: { brightness: number }) => (
 
 function BrightnessNotch({
 	brightness,
-	onBrightnessChange
+	onBrightnessChange,
+	canSwitchToWarmth,
+	onSwitchToWarmth
 }: {
 	brightness: number;
 	onBrightnessChange: (val: number) => void;
+	canSwitchToWarmth?: boolean;
+	onSwitchToWarmth?: () => void;
 }) {
+	const { t } = useI18n();
 	const barRef = useRef<HTMLDivElement>(null);
 
 	const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
@@ -575,6 +603,20 @@ function BrightnessNotch({
 					exit={{ opacity: 0, x: 5, transition: { duration: 0.15 } }}
 					transition={{ delay: 0.05, duration: 0.2, ease: "easeOut" }}
 				>
+					{canSwitchToWarmth && onSwitchToWarmth && (
+						<button
+							className="hud-mode-flip-btn"
+							onClick={(e) => {
+								e.stopPropagation();
+								onSwitchToWarmth();
+							}}
+							title={t.overlayUi.switchToWarmth}
+						>
+							<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+								<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+							</svg>
+						</button>
+					)}
 					<div
 						ref={barRef}
 						className="brightness-notch-bar"
@@ -598,6 +640,336 @@ function BrightnessNotch({
 	);
 }
 
+// ─── Mic Notch (Left Edge, Monochrome) ──────────────────────────────────────
+
+function MicNotch({
+	volume,
+	isMuted,
+	onMicVolumeChange,
+	onMicMuteToggle,
+	canSwitchToVolume,
+	onSwitchToVolume
+}: {
+	volume: number;
+	isMuted: boolean;
+	onMicVolumeChange: (vol: number) => void;
+	onMicMuteToggle: () => void;
+	canSwitchToVolume?: boolean;
+	onSwitchToVolume?: () => void;
+}) {
+	const { t } = useI18n();
+	const percentage = Math.round(volume * 100);
+	const barRef = useRef<HTMLDivElement>(null);
+	const [showPercentage, setShowPercentage] = useState(false);
+	const percentageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const lastPctRef = useRef<number | null>(null);
+
+	useEffect(() => {
+		const prev = lastPctRef.current;
+		lastPctRef.current = percentage;
+		if (prev === null || prev === percentage) return;
+		setShowPercentage(true);
+		if (percentageTimeoutRef.current) clearTimeout(percentageTimeoutRef.current);
+		percentageTimeoutRef.current = setTimeout(() => setShowPercentage(false), 1200);
+		return () => {
+			if (percentageTimeoutRef.current) clearTimeout(percentageTimeoutRef.current);
+		};
+	}, [percentage]);
+
+	const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
+		if (!barRef.current) return;
+		const rect = barRef.current.getBoundingClientRect();
+		const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
+		const relativeY = rect.bottom - clientY;
+		onMicVolumeChange(Math.max(0, Math.min(1, relativeY / rect.height)));
+	};
+
+	const startDrag = useMouseSliderDrag((clientY) => {
+		if (!barRef.current) return;
+		const rect = barRef.current.getBoundingClientRect();
+		const relativeY = rect.bottom - clientY;
+		onMicVolumeChange(Math.max(0, Math.min(1, relativeY / rect.height)));
+	});
+
+	return (
+		<motion.div
+			className="mic-notch-wrapper"
+			style={{ transformOrigin: "left center" }}
+			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
+			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
+			exit={{
+				scaleX: 0,
+				scaleY: 0.8,
+				opacity: 0,
+				filter: "blur(12px)",
+				y: "-50%",
+				transition: { duration: 0.2, ease: [0.32, 0.72, 0, 1] }
+			}}
+			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
+		>
+			<EdgeSurface edge="left" />
+			<div className="mic-notch">
+				<motion.div
+					className="mic-notch-content-group"
+					initial={{ opacity: 0, x: -10 }}
+					animate={{ opacity: 1, x: 0 }}
+					exit={{ opacity: 0, x: -5, transition: { duration: 0.15 } }}
+					transition={{ delay: 0.05, duration: 0.2, ease: "easeOut" }}
+				>
+					{canSwitchToVolume && onSwitchToVolume && (
+						<button
+							className="hud-mode-flip-btn"
+							onClick={(e) => {
+								e.stopPropagation();
+								onSwitchToVolume();
+							}}
+							title={t.overlayUi.switchToVolume}
+						>
+							<SpeakerIcon size={13} muted={false} />
+						</button>
+					)}
+					<div
+						ref={barRef}
+						className="mic-notch-bar"
+						onMouseDown={(e) => startDrag(e.clientY)}
+						onTouchStart={handleBarInteraction}
+						style={{ cursor: "pointer" }}
+					>
+						<motion.div
+							className="mic-notch-fill"
+							initial={false}
+							animate={{ height: isMuted ? "0%" : `${percentage}%` }}
+							transition={{ type: "spring", stiffness: 300, damping: 35 }}
+						/>
+					</div>
+					<button
+						className={`mic-notch-action ${isMuted ? "muted" : ""} ${
+							showPercentage ? "showing-percent" : ""
+						}`}
+						onClick={(e) => {
+							e.stopPropagation();
+							onMicMuteToggle();
+						}}
+						title={isMuted ? t.overlayUi.micUnmute : t.overlayUi.micMute}
+					>
+						<span className="mic-notch-action-icon">
+							{isMuted ? (
+								<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+									<line x1="2" y1="2" x2="22" y2="22" />
+									<path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
+									<path d="M5 10v2a7 7 0 0 0 12 5" />
+									<path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+									<path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+									<line x1="12" y1="19" x2="12" y2="22" />
+								</svg>
+							) : (
+								<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+									<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+									<path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+									<line x1="12" y1="19" x2="12" y2="22" />
+								</svg>
+							)}
+						</span>
+						<span className="mic-notch-action-percent">{isMuted ? "0%" : `${percentage}%`}</span>
+					</button>
+				</motion.div>
+			</div>
+		</motion.div>
+	);
+}
+
+// ─── Warmth / Night Light Notch (Right Edge, Monochrome) ─────────────────────
+
+function WarmthNotch({
+	warmth,
+	onWarmthChange,
+	onWarmthToggle,
+	canSwitchToBrightness,
+	onSwitchToBrightness
+}: {
+	warmth: number;
+	onWarmthChange: (val: number) => void;
+	onWarmthToggle: () => void;
+	canSwitchToBrightness?: boolean;
+	onSwitchToBrightness?: () => void;
+}) {
+	const { t } = useI18n();
+	const barRef = useRef<HTMLDivElement>(null);
+	const [showPercentage, setShowPercentage] = useState(false);
+	const percentageTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const lastWarmthRef = useRef<number | null>(null);
+	const pct = Math.round(warmth);
+
+	useEffect(() => {
+		const prev = lastWarmthRef.current;
+		lastWarmthRef.current = pct;
+		if (prev === null || prev === pct) return;
+		setShowPercentage(true);
+		if (percentageTimeoutRef.current) clearTimeout(percentageTimeoutRef.current);
+		percentageTimeoutRef.current = setTimeout(() => setShowPercentage(false), 1200);
+		return () => {
+			if (percentageTimeoutRef.current) clearTimeout(percentageTimeoutRef.current);
+		};
+	}, [pct]);
+
+	const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
+		if (!barRef.current) return;
+		const rect = barRef.current.getBoundingClientRect();
+		const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
+		const relativeY = rect.bottom - clientY;
+		onWarmthChange(Math.max(0, Math.min(100, (relativeY / rect.height) * 100)));
+	};
+
+	const startDrag = useMouseSliderDrag((clientY) => {
+		if (!barRef.current) return;
+		const rect = barRef.current.getBoundingClientRect();
+		const relativeY = rect.bottom - clientY;
+		onWarmthChange(Math.max(0, Math.min(100, (relativeY / rect.height) * 100)));
+	});
+
+	return (
+		<motion.div
+			className="warmth-notch-wrapper"
+			style={{ transformOrigin: "right center" }}
+			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
+			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
+			exit={{
+				scaleX: 0,
+				scaleY: 0.8,
+				opacity: 0,
+				filter: "blur(12px)",
+				y: "-50%",
+				transition: { duration: 0.2, ease: [0.32, 0.72, 0, 1] }
+			}}
+			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
+		>
+			<div className="warmth-notch">
+				<EdgeSurface edge="right" />
+				<motion.div
+					className="warmth-notch-content-group"
+					initial={{ opacity: 0, x: 10 }}
+					animate={{ opacity: 1, x: 0 }}
+					exit={{ opacity: 0, x: 5, transition: { duration: 0.15 } }}
+					transition={{ delay: 0.05, duration: 0.2, ease: "easeOut" }}
+				>
+					{canSwitchToBrightness && onSwitchToBrightness && (
+						<button
+							className="hud-mode-flip-btn"
+							onClick={(e) => {
+								e.stopPropagation();
+								onSwitchToBrightness();
+							}}
+							title={t.overlayUi.switchToBrightness}
+						>
+							<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+								<circle cx="12" cy="12" r="4" />
+								<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+							</svg>
+						</button>
+					)}
+					<div
+						ref={barRef}
+						className="warmth-notch-bar"
+						onMouseDown={(e) => startDrag(e.clientY)}
+						onTouchStart={handleBarInteraction}
+						style={{ cursor: "pointer" }}
+					>
+						<motion.div
+							className="warmth-notch-fill"
+							initial={false}
+							animate={{ height: `${pct}%` }}
+							transition={{ type: "spring", stiffness: 300, damping: 35 }}
+						/>
+					</div>
+					<button
+						className={`warmth-notch-action ${pct === 0 ? "off" : ""} ${
+							showPercentage ? "showing-percent" : ""
+						}`}
+						onClick={(e) => {
+							e.stopPropagation();
+							onWarmthToggle();
+						}}
+						title={t.overlayUi.nightLightToggle}
+					>
+						<span className="warmth-notch-action-icon">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+								<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+							</svg>
+						</span>
+						<span className="warmth-notch-action-percent">{pct}%</span>
+					</button>
+				</motion.div>
+			</div>
+		</motion.div>
+	);
+}
+
+// ─── Keyboard Lock & Layout Notch (Right Edge, Monochrome) ──────────────────
+
+interface KeyboardHudState {
+	kind: "caps" | "num" | "layout";
+	active: boolean;
+	label: string;
+	lang: string;
+}
+
+function KeyboardNotch({ state }: { state: KeyboardHudState }) {
+	return (
+		<motion.div
+			className="keyboard-notch-wrapper"
+			style={{ transformOrigin: "right center" }}
+			initial={{ scaleX: 0, scaleY: 0.6, opacity: 0, filter: "blur(10px)", y: "-50%" }}
+			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
+			exit={{
+				scaleX: 0,
+				scaleY: 0.8,
+				opacity: 0,
+				filter: "blur(10px)",
+				y: "-50%",
+				transition: { duration: 0.18, ease: [0.32, 0.72, 0, 1] }
+			}}
+			transition={{ type: "spring", stiffness: 480, damping: 28, mass: 0.65 }}
+		>
+			<div className="keyboard-notch">
+				<EdgeSurface edge="right" />
+				<motion.div
+					className="keyboard-notch-content-group"
+					initial={{ opacity: 0, x: 8 }}
+					animate={{ opacity: 1, x: 0 }}
+					exit={{ opacity: 0, x: 4, transition: { duration: 0.14 } }}
+					transition={{ delay: 0.04, duration: 0.18, ease: "easeOut" }}
+				>
+					<div className="keyboard-notch-icon">
+						{state.kind === "layout" ? (
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+								<circle cx="12" cy="12" r="10" />
+								<path d="M2 12h20" />
+								<path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
+							</svg>
+						) : state.kind === "caps" ? (
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+								<path d="M12 4 4 12h5v4h6v-4h5Z" />
+								<line x1="6" y1="20" x2="18" y2="20" />
+							</svg>
+						) : (
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+								<line x1="4" y1="9" x2="20" y2="9" />
+								<line x1="4" y1="15" x2="20" y2="15" />
+								<line x1="10" y1="3" x2="8" y2="21" />
+								<line x1="16" y1="3" x2="14" y2="21" />
+							</svg>
+						)}
+					</div>
+					<span className="keyboard-notch-label">{state.label}</span>
+					{state.kind !== "layout" && (
+						<span className="keyboard-notch-state">{state.active ? "ON" : "OFF"}</span>
+					)}
+				</motion.div>
+			</div>
+		</motion.div>
+	);
+}
+
 // ─── Main Overlay Component ─────────────────────────────────────────────────
 
 function OverlayApp() {
@@ -606,7 +978,17 @@ function OverlayApp() {
 		return initTheme();
 	}, []);
 
-	type Mode = "idle" | "volume" | "brightness" | "splash" | "updating" | "radial" | "converter";
+	type Mode =
+		| "idle"
+		| "volume"
+		| "brightness"
+		| "keyboard"
+		| "mic"
+		| "warmth"
+		| "splash"
+		| "updating"
+		| "radial"
+		| "converter";
 	const [mode, setMode] = useState<Mode>("idle");
 	const [updateStatus, setUpdateStatus] = useState<string>("checking");
 	const [updateProgress, setUpdateProgress] = useState(0);
@@ -618,292 +1000,132 @@ function OverlayApp() {
 		width?: number;
 		height?: number;
 	}>({ x: 0, y: 0 });
-	const [mouseRadialEnabled, setMouseRadialEnabled] = useState(
-		() => localStorage.getItem("zenith-mouse-radial-enabled") !== "false"
+	const mouseRadialEnabled = useSetting("zenith-mouse-radial-enabled");
+	const mouseTriggerMode = useSetting("zenith-mouse-trigger-mode");
+	const mousePlacement = useSetting("zenith-mouse-placement");
+	const mouseSelectionMode = useSetting("zenith-mouse-selection-mode");
+	const mouseAreaWedges = useSetting("zenith-mouse-area-wedges");
+	const mouseInstantActivate = useSetting("zenith-mouse-instant-activate");
+	const mouseInstantDwellMs = useSetting("zenith-mouse-instant-dwell-ms");
+	const mouseInstantSensitivity = useSetting("zenith-mouse-instant-sensitivity");
+	const mouseNumberLaunch = useSetting("zenith-mouse-number-launch");
+	const mouseNumberLabels = useSetting("zenith-mouse-number-labels");
+	const mouseWorkspacePeek = useSetting("zenith-mouse-workspace-peek");
+	const mouseWorkspacePeekStyle = useSetting("zenith-mouse-workspace-peek-style");
+	const mouseWorkspacePeekDelayMs = useSetting("zenith-mouse-workspace-peek-delay-ms");
+	const mouseSoundEnabled = useSetting("zenith-mouse-sound-enabled");
+	const mouseSoundVolume = useSetting("zenith-mouse-sound-volume");
+	const mouseWorkspacesJson = useSetting("zenith-mouse-workspaces");
+	const mouseActiveWorkspaceId = useSetting("zenith-mouse-active-workspace");
+	const mouseMenuRadius = useSetting("zenith-mouse-menu-radius");
+	const mouseIconSize = useSetting("zenith-mouse-icon-size");
+	const mouseAppSpacing = useSetting("zenith-mouse-app-spacing");
+	const mouseBackdropOpacity = useSetting("zenith-mouse-backdrop-opacity");
+	const mouseHoverColor = useSetting("zenith-mouse-hover-color");
+	const mouseActivationThreshold = useSetting("zenith-mouse-activation-threshold");
+	const mouseShowLabels = useSetting("zenith-mouse-show-labels");
+	const mouseAlwaysShowLabels = useSetting("zenith-mouse-always-show-labels");
+	const mouseShowWorkspacePill = useSetting("zenith-mouse-show-workspace-pill");
+	const mouseOpenSound = useSetting("zenith-mouse-open-sound");
+	const mouseHoverSound = useSetting("zenith-mouse-hover-sound");
+
+	const mouseWheelConfig = useMemo<RadialWheelConfig>(
+		() => ({
+			menuRadius: mouseMenuRadius,
+			iconSize: mouseIconSize,
+			appSpacing: mouseAppSpacing,
+			backdropOpacity: mouseBackdropOpacity,
+			hoverColor: mouseHoverColor,
+			activationThreshold: mouseActivationThreshold,
+			showLabels: mouseShowLabels,
+			alwaysShowAppLabels: mouseAlwaysShowLabels,
+			showWorkspacePill: mouseShowWorkspacePill,
+			openSoundId: mouseOpenSound as RadialWheelConfig["openSoundId"],
+			hoverSoundId: mouseHoverSound as RadialWheelConfig["hoverSoundId"]
+		}),
+		[
+			mouseMenuRadius,
+			mouseIconSize,
+			mouseAppSpacing,
+			mouseBackdropOpacity,
+			mouseHoverColor,
+			mouseActivationThreshold,
+			mouseShowLabels,
+			mouseAlwaysShowLabels,
+			mouseShowWorkspacePill,
+			mouseOpenSound,
+			mouseHoverSound
+		]
 	);
-	const [mouseTriggerMode, setMouseTriggerMode] = useState<"hold" | "click">(
-		() => (localStorage.getItem("zenith-mouse-trigger-mode") === "click" ? "click" : "hold")
-	);
-	const [mousePlacement, setMousePlacement] = useState<"cursor" | "center">(
-		() => (localStorage.getItem("zenith-mouse-placement") === "center" ? "center" : "cursor")
-	);
-	const [mouseSelectionMode, setMouseSelectionMode] = useState<"area" | "cursor">(
-		() => (localStorage.getItem("zenith-mouse-selection-mode") === "cursor" ? "cursor" : "area")
-	);
-	const [mouseAreaWedges, setMouseAreaWedges] = useState(
-		() => localStorage.getItem("zenith-mouse-area-wedges") !== "false"
-	);
-	const [mouseInstantActivate, setMouseInstantActivate] = useState<"off" | "dwell">(
-		() => (localStorage.getItem("zenith-mouse-instant-activate") === "dwell" ? "dwell" : "off")
-	);
-	const [mouseInstantDwellMs, setMouseInstantDwellMs] = useState(
-		() => parseInt(localStorage.getItem("zenith-mouse-instant-dwell-ms") || "220", 10)
-	);
-	const [mouseInstantSensitivity, setMouseInstantSensitivity] = useState<"low" | "medium" | "high">(
-		() => {
-			const s = localStorage.getItem("zenith-mouse-instant-sensitivity");
-			return s === "low" || s === "high" ? s : "medium";
-		}
-	);
-	const [mouseNumberLaunch, setMouseNumberLaunch] = useState(
-		() => localStorage.getItem("zenith-mouse-number-launch") !== "false"
-	);
-	const [mouseNumberLabels, setMouseNumberLabels] = useState(
-		() => localStorage.getItem("zenith-mouse-number-labels") !== "false"
-	);
-	const [mouseWorkspacePeek, setMouseWorkspacePeek] = useState(
-		() => localStorage.getItem("zenith-mouse-workspace-peek") !== "false"
-	);
-	const [mouseWorkspacePeekStyle, setMouseWorkspacePeekStyle] = useState<"fan" | "ring">(
-		() => (localStorage.getItem("zenith-mouse-workspace-peek-style") === "ring" ? "ring" : "fan")
-	);
-	const [mouseWorkspacePeekDelayMs, setMouseWorkspacePeekDelayMs] = useState(
-		() => parseInt(localStorage.getItem("zenith-mouse-workspace-peek-delay-ms") || "220", 10)
-	);
-	const [mouseSoundEnabled, setMouseSoundEnabled] = useState(
-		() => localStorage.getItem("zenith-mouse-sound-enabled") !== "false"
-	);
-	const [mouseSoundVolume, setMouseSoundVolume] = useState(
-		() => parseInt(localStorage.getItem("zenith-mouse-sound-volume") || "70", 10)
-	);
-	const [mouseWorkspacesJson, setMouseWorkspacesJson] = useState<string>(
-		() => localStorage.getItem("zenith-mouse-workspaces") || JSON.stringify(DEFAULT_WORKSPACES)
-	);
-	const [mouseActiveWorkspaceId, setMouseActiveWorkspaceId] = useState<string>(
-		() => localStorage.getItem("zenith-mouse-active-workspace") || "main"
-	);
-	const [mouseWheelConfig, setMouseWheelConfig] = useState<RadialWheelConfig>(() => ({
-		menuRadius: parseInt(
-			localStorage.getItem("zenith-mouse-menu-radius") || String(DEFAULT_WHEEL_CONFIG.menuRadius),
-			10
-		),
-		iconSize: parseInt(
-			localStorage.getItem("zenith-mouse-icon-size") || String(DEFAULT_WHEEL_CONFIG.iconSize),
-			10
-		),
-		appSpacing: parseInt(
-			localStorage.getItem("zenith-mouse-app-spacing") || String(DEFAULT_WHEEL_CONFIG.appSpacing),
-			10
-		),
-		backdropOpacity: parseFloat(
-			localStorage.getItem("zenith-mouse-backdrop-opacity") ||
-				String(DEFAULT_WHEEL_CONFIG.backdropOpacity)
-		),
-		hoverColor:
-			localStorage.getItem("zenith-mouse-hover-color") || DEFAULT_WHEEL_CONFIG.hoverColor,
-		activationThreshold: parseInt(
-			localStorage.getItem("zenith-mouse-activation-threshold") ||
-				String(DEFAULT_WHEEL_CONFIG.activationThreshold),
-			10
-		),
-		showLabels: localStorage.getItem("zenith-mouse-show-labels") !== "false",
-		alwaysShowAppLabels: localStorage.getItem("zenith-mouse-always-show-labels") === "true",
-		showWorkspacePill: localStorage.getItem("zenith-mouse-show-workspace-pill") !== "false",
-		openSoundId:
-			(localStorage.getItem("zenith-mouse-open-sound") as RadialWheelConfig["openSoundId"]) ||
-			DEFAULT_WHEEL_CONFIG.openSoundId,
-		hoverSoundId:
-			(localStorage.getItem("zenith-mouse-hover-sound") as RadialWheelConfig["hoverSoundId"]) ||
-			DEFAULT_WHEEL_CONFIG.hoverSoundId
-	}));
 
 	// Volume state
 	const [volume, setVolume] = useState(0.5);
 	const [isMuted, setIsMuted] = useState(false);
 	const [mixerExpanded, setMixerExpanded] = useState(false);
-	const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(
-		() => localStorage.getItem("zenith-volume-overlay-enabled") !== "false"
-	);
-	const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(
-		() => localStorage.getItem("zenith-volume-edge-enabled") !== "false"
-	);
+	const volumeOverlayEnabled = useSetting("zenith-volume-overlay-enabled");
+	const volumeEdgeEnabled = useSetting("zenith-volume-edge-enabled");
 
 	// Brightness state
 	const [brightness, setBrightness] = useState(50);
-	const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(
-		() => localStorage.getItem("zenith-brightness-overlay-enabled") !== "false"
-	);
-	const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(
-		() => localStorage.getItem("zenith-brightness-edge-enabled") !== "false"
-	);
+	const brightnessOverlayEnabled = useSetting("zenith-brightness-overlay-enabled");
+	const brightnessEdgeEnabled = useSetting("zenith-brightness-edge-enabled");
+
+	// New Monochrome Side HUDs state
+	const keyboardOverlayEnabled = useSetting("zenith-keyboard-overlay-enabled");
+	const micOverlayEnabled = useSetting("zenith-mic-overlay-enabled");
+	const warmthOverlayEnabled = useSetting("zenith-warmth-overlay-enabled");
+	const [keyboardHud, setKeyboardHud] = useState<KeyboardHudState>({
+		kind: "layout",
+		active: true,
+		label: "EN",
+		lang: "EN"
+	});
+	const [micVolume, setMicVolume] = useState(1.0);
+	const [micMuted, setMicMuted] = useState(false);
+	const [warmth, setWarmth] = useState(0);
+	const lastNonZeroWarmthRef = useRef(45);
 
 	// Shared state
-	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("zenith-scale") || "1.0")
-	);
+	const scale = useSetting("zenith-scale");
 	const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const hideWindowTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const splashActiveRef = useRef(false);
 	const mixerExpandedRef = useRef(false);
 
 	// Converter overlay state (donut + install card lock HUDs until dismissed/started)
-	const [converterEnabled, setConverterEnabled] = useState(
-		() => localStorage.getItem("zenith-converter-enabled") !== "false"
-	);
-	const [converterBrowserDrag, setConverterBrowserDrag] = useState(
-		() => localStorage.getItem("zenith-converter-browser-drag") !== "false"
-	);
-	const [converterOutputMode, setConverterOutputMode] = useState<"next-to-source" | "folder">(() =>
-		localStorage.getItem("zenith-converter-output-mode") === "folder"
-			? "folder"
-			: "next-to-source"
-	);
-	const [converterOutputFolder, setConverterOutputFolder] = useState(
-		() => localStorage.getItem("zenith-converter-output-folder") || ""
-	);
+	const converterEnabled = useSetting("zenith-converter-enabled");
+	const converterBrowserDrag = useSetting("zenith-converter-browser-drag");
+	const converterOutputMode = useSetting("zenith-converter-output-mode");
+	const converterOutputFolder = useSetting("zenith-converter-output-folder");
 	const [converterPhase, setConverterPhase] = useState<ConverterPhase>("idle");
 	const converterLockRef = useRef(false);
 	const converterForceRegionRef = useRef(false);
 
-	const resetHideTimeout = useCallback(() => {
+	const resetHideTimeout = useCallback((durationMs = 2000) => {
 		// Keep the notch pinned while the mixer panel is open; it closes on
 		// mouse leave via the edge-hover timeout instead.
 		if (mixerExpandedRef.current) return;
 		if (timeoutRef.current) clearTimeout(timeoutRef.current);
 		timeoutRef.current = setTimeout(() => {
 			if (!splashActiveRef.current) {
-				setMode((prev) => (prev === "volume" || prev === "brightness" ? "idle" : prev));
+				setMode((prev) =>
+					prev === "volume" ||
+					prev === "brightness" ||
+					prev === "keyboard" ||
+					prev === "mic" ||
+					prev === "warmth"
+						? "idle"
+						: prev
+				);
 			}
-		}, 2000);
+		}, durationMs);
 	}, []);
 
-	// Load scale and radial settings from backend
+	// Hydrate and sync all overlay settings via the unified settingsStore
 	useEffect(() => {
-		const parseFiniteInt = (raw: string | undefined, fallback: number): number => {
-			if (raw === undefined) return fallback;
-			const parsed = parseInt(raw, 10);
-			return Number.isFinite(parsed) ? parsed : fallback;
-		};
-		invoke<Record<string, string>>("load_settings")
-			.then(async (settings) => {
-				if (await reloadIfMirrorWasStale(settings)) return;
-				if (!settings) return;
-				if (settings["zenith-scale"] !== undefined) {
-					setScale(parseFloat(settings["zenith-scale"]));
-				}
-				if (settings["zenith-brightness-overlay-enabled"] !== undefined) {
-					setBrightnessOverlayEnabled(settings["zenith-brightness-overlay-enabled"] === "true");
-				}
-				if (settings["zenith-brightness-edge-enabled"] !== undefined) {
-					setBrightnessEdgeEnabled(settings["zenith-brightness-edge-enabled"] !== "false");
-				}
-				if (settings["zenith-volume-overlay-enabled"] !== undefined) {
-					setVolumeOverlayEnabled(settings["zenith-volume-overlay-enabled"] === "true");
-				}
-				if (settings["zenith-volume-edge-enabled"] !== undefined) {
-					setVolumeEdgeEnabled(settings["zenith-volume-edge-enabled"] !== "false");
-				}
-				if (settings["zenith-mouse-radial-enabled"] !== undefined) {
-					setMouseRadialEnabled(settings["zenith-mouse-radial-enabled"] !== "false");
-				}
-				if (settings["zenith-mouse-trigger-mode"] !== undefined) {
-					setMouseTriggerMode(settings["zenith-mouse-trigger-mode"] === "click" ? "click" : "hold");
-				}
-				if (settings["zenith-mouse-placement"] !== undefined) {
-					setMousePlacement(settings["zenith-mouse-placement"] === "center" ? "center" : "cursor");
-				}
-				if (settings["zenith-mouse-selection-mode"] !== undefined) {
-					setMouseSelectionMode(settings["zenith-mouse-selection-mode"] === "cursor" ? "cursor" : "area");
-				}
-				if (settings["zenith-mouse-area-wedges"] !== undefined) {
-					setMouseAreaWedges(settings["zenith-mouse-area-wedges"] !== "false");
-				}
-				if (settings["zenith-mouse-instant-activate"] !== undefined) {
-					setMouseInstantActivate(settings["zenith-mouse-instant-activate"] === "dwell" ? "dwell" : "off");
-				}
-				if (settings["zenith-mouse-instant-dwell-ms"] !== undefined) {
-					setMouseInstantDwellMs(parseFiniteInt(settings["zenith-mouse-instant-dwell-ms"], 220));
-				}
-				if (settings["zenith-mouse-instant-sensitivity"] !== undefined) {
-					const s = settings["zenith-mouse-instant-sensitivity"];
-					setMouseInstantSensitivity(s === "low" || s === "high" ? s : "medium");
-				}
-				if (settings["zenith-mouse-number-launch"] !== undefined) {
-					setMouseNumberLaunch(settings["zenith-mouse-number-launch"] !== "false");
-				}
-				if (settings["zenith-mouse-number-labels"] !== undefined) {
-					setMouseNumberLabels(settings["zenith-mouse-number-labels"] !== "false");
-				}
-				if (settings["zenith-mouse-workspace-peek"] !== undefined) {
-					setMouseWorkspacePeek(settings["zenith-mouse-workspace-peek"] !== "false");
-				}
-				if (settings["zenith-mouse-workspace-peek-style"] !== undefined) {
-					setMouseWorkspacePeekStyle(settings["zenith-mouse-workspace-peek-style"] === "ring" ? "ring" : "fan");
-				}
-				if (settings["zenith-mouse-workspace-peek-delay-ms"] !== undefined) {
-					setMouseWorkspacePeekDelayMs(
-						parseFiniteInt(settings["zenith-mouse-workspace-peek-delay-ms"], 220)
-					);
-				}
-				if (settings["zenith-mouse-sound-enabled"] !== undefined) {
-					setMouseSoundEnabled(settings["zenith-mouse-sound-enabled"] !== "false");
-				}
-				if (settings["zenith-mouse-sound-volume"] !== undefined) {
-					setMouseSoundVolume(parseFiniteInt(settings["zenith-mouse-sound-volume"], 70));
-				}
-				if (typeof settings["zenith-mouse-workspaces"] === "string") {
-					setMouseWorkspacesJson(settings["zenith-mouse-workspaces"]);
-				}
-				if (typeof settings["zenith-mouse-active-workspace"] === "string") {
-					setMouseActiveWorkspaceId(settings["zenith-mouse-active-workspace"]);
-				}
-				setMouseWheelConfig((prev) => ({
-					...prev,
-					...(settings["zenith-mouse-menu-radius"] !== undefined
-						? { menuRadius: parseFiniteInt(settings["zenith-mouse-menu-radius"], prev.menuRadius) }
-						: null),
-					...(settings["zenith-mouse-icon-size"] !== undefined
-						? { iconSize: parseFiniteInt(settings["zenith-mouse-icon-size"], prev.iconSize) }
-						: null),
-					...(settings["zenith-mouse-app-spacing"] !== undefined
-						? { appSpacing: parseFiniteInt(settings["zenith-mouse-app-spacing"], prev.appSpacing) }
-						: null),
-					...(settings["zenith-mouse-backdrop-opacity"] !== undefined
-						? { backdropOpacity: parseFloat(settings["zenith-mouse-backdrop-opacity"]) }
-						: null),
-					...(settings["zenith-mouse-hover-color"] !== undefined
-						? { hoverColor: settings["zenith-mouse-hover-color"] }
-						: null),
-					...(settings["zenith-mouse-activation-threshold"] !== undefined
-						? {
-								activationThreshold: parseFiniteInt(
-									settings["zenith-mouse-activation-threshold"],
-									prev.activationThreshold
-								)
-							}
-						: null),
-					...(settings["zenith-mouse-show-labels"] !== undefined
-						? { showLabels: settings["zenith-mouse-show-labels"] !== "false" }
-						: null),
-					...(settings["zenith-mouse-always-show-labels"] !== undefined
-						? { alwaysShowAppLabels: settings["zenith-mouse-always-show-labels"] === "true" }
-						: null),
-					...(settings["zenith-mouse-show-workspace-pill"] !== undefined
-						? { showWorkspacePill: settings["zenith-mouse-show-workspace-pill"] !== "false" }
-						: null),
-					...(settings["zenith-mouse-open-sound"] !== undefined
-						? { openSoundId: settings["zenith-mouse-open-sound"] }
-						: null),
-					...(settings["zenith-mouse-hover-sound"] !== undefined
-						? { hoverSoundId: settings["zenith-mouse-hover-sound"] }
-						: null)
-				}));
-				if (settings["zenith-converter-enabled"] !== undefined) {
-					setConverterEnabled(settings["zenith-converter-enabled"] !== "false");
-				}
-				if (settings["zenith-converter-browser-drag"] !== undefined) {
-					setConverterBrowserDrag(settings["zenith-converter-browser-drag"] !== "false");
-				}
-				if (settings["zenith-converter-output-mode"] !== undefined) {
-					setConverterOutputMode(
-						settings["zenith-converter-output-mode"] === "folder" ? "folder" : "next-to-source"
-					);
-				}
-				if (typeof settings["zenith-converter-output-folder"] === "string") {
-					setConverterOutputFolder(settings["zenith-converter-output-folder"]);
-				}
-			})
-			.catch(console.error);
+		const unsub = subscribeTauriSettingsSync();
+		hydrateSettingsFromBackend();
+		return unsub;
 	}, []);
 
 	// Seed the HUD with the live system volume; the system worker's only
@@ -913,6 +1135,18 @@ function OverlayApp() {
 			.then((state) => {
 				setVolume(state.volume);
 				setIsMuted(state.is_muted);
+			})
+			.catch(() => {});
+		invoke<{ volume: number; is_muted: boolean }>("get_mic_state")
+			.then((state) => {
+				setMicVolume(state.volume);
+				setMicMuted(state.is_muted);
+			})
+			.catch(() => {});
+		invoke<number>("get_screen_warmth")
+			.then((w) => {
+				setWarmth(w);
+				if (w > 0) lastNonZeroWarmthRef.current = w;
 			})
 			.catch(() => {});
 	}, []);
@@ -980,14 +1214,21 @@ function OverlayApp() {
 		});
 
 		const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current) return;
+			const canShowLeft =
+				(volumeOverlayEnabled && volumeEdgeEnabled) || micOverlayEnabled;
+			if (!canShowLeft) return;
 			if (event.payload) {
-				setMode("volume");
+				setMode((prev) => {
+					if (prev === "mic" && micOverlayEnabled) return "mic";
+					if (volumeOverlayEnabled && volumeEdgeEnabled) return "volume";
+					return micOverlayEnabled ? "mic" : prev;
+				});
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 			} else {
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 				timeoutRef.current = setTimeout(
-					() => setMode((prev) => (prev === "volume" ? "idle" : prev)),
+					() => setMode((prev) => (prev === "volume" || prev === "mic" ? "idle" : prev)),
 					mixerExpandedRef.current ? 700 : 1500
 				);
 			}
@@ -1003,17 +1244,47 @@ function OverlayApp() {
 		});
 
 		const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current) return;
+			const canShowRight =
+				(brightnessOverlayEnabled && brightnessEdgeEnabled) || warmthOverlayEnabled;
+			if (!canShowRight) return;
 			if (event.payload) {
-				setMode("brightness");
+				setMode((prev) => {
+					if (prev === "warmth" && warmthOverlayEnabled) return "warmth";
+					if (brightnessOverlayEnabled && brightnessEdgeEnabled) return "brightness";
+					return warmthOverlayEnabled ? "warmth" : prev;
+				});
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 			} else {
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 				timeoutRef.current = setTimeout(
-					() => setMode((prev) => (prev === "brightness" ? "idle" : prev)),
+					() => setMode((prev) => (prev === "brightness" || prev === "warmth" ? "idle" : prev)),
 					1500
 				);
 			}
+		});
+
+		const keyboardHudPromise = listen<KeyboardHudState>("keyboard-hud-change", (event) => {
+			if (splashActiveRef.current || converterLockRef.current || !keyboardOverlayEnabled) return;
+			setKeyboardHud(event.payload);
+			setMode("keyboard");
+			resetHideTimeout(1400);
+		});
+
+		const micHudPromise = listen<{ volume: number; is_muted: boolean }>("mic-hud-change", (event) => {
+			if (splashActiveRef.current || converterLockRef.current || !micOverlayEnabled) return;
+			setMicVolume(event.payload.volume);
+			setMicMuted(event.payload.is_muted);
+			setMode("mic");
+			resetHideTimeout();
+		});
+
+		const warmthHudPromise = listen<{ warmth: number }>("warmth-hud-change", (event) => {
+			if (splashActiveRef.current || converterLockRef.current || !warmthOverlayEnabled) return;
+			setWarmth(event.payload.warmth);
+			if (event.payload.warmth > 0) lastNonZeroWarmthRef.current = event.payload.warmth;
+			setMode("warmth");
+			resetHideTimeout();
 		});
 
 		const autoUpdatePromise = listen<{ status: string; progress?: number }>(
@@ -1071,6 +1342,9 @@ function OverlayApp() {
 			volEdgePromise.then((fn) => fn());
 			brightPromise.then((fn) => fn());
 			brightEdgePromise.then((fn) => fn());
+			keyboardHudPromise.then((fn) => fn());
+			micHudPromise.then((fn) => fn());
+			warmthHudPromise.then((fn) => fn());
 			autoUpdatePromise.then((fn) => fn());
 			radialOpenPromise.then((fn) => fn());
 			radialClosePromise.then((fn) => fn());
@@ -1081,80 +1355,12 @@ function OverlayApp() {
 		volumeEdgeEnabled,
 		brightnessOverlayEnabled,
 		brightnessEdgeEnabled,
+		keyboardOverlayEnabled,
+		micOverlayEnabled,
+		warmthOverlayEnabled,
 		mouseRadialEnabled,
 		resetHideTimeout
 	]);
-
-	useSettingsSync({
-		"zenith-volume-overlay-enabled": setVolumeOverlayEnabled,
-		"zenith-volume-edge-enabled": setVolumeEdgeEnabled,
-		"zenith-brightness-overlay-enabled": setBrightnessOverlayEnabled,
-		"zenith-brightness-edge-enabled": setBrightnessEdgeEnabled,
-		"zenith-scale": setScale,
-		"zenith-mouse-radial-enabled": setMouseRadialEnabled,
-		"zenith-mouse-trigger-mode": (v: unknown) => setMouseTriggerMode(v === "click" ? "click" : "hold"),
-		"zenith-mouse-placement": (v: unknown) => setMousePlacement(v === "center" ? "center" : "cursor"),
-		"zenith-mouse-selection-mode": (v: unknown) => setMouseSelectionMode(v === "cursor" ? "cursor" : "area"),
-		"zenith-mouse-area-wedges": setMouseAreaWedges,
-		"zenith-mouse-instant-activate": (v: unknown) => setMouseInstantActivate(v === "dwell" ? "dwell" : "off"),
-		"zenith-mouse-instant-dwell-ms": setMouseInstantDwellMs,
-		"zenith-mouse-instant-sensitivity": (v: unknown) =>
-			setMouseInstantSensitivity(v === "low" || v === "high" ? v : "medium"),
-		"zenith-mouse-number-launch": setMouseNumberLaunch,
-		"zenith-mouse-number-labels": setMouseNumberLabels,
-		"zenith-mouse-workspace-peek": setMouseWorkspacePeek,
-		"zenith-mouse-workspace-peek-style": (v: unknown) =>
-			setMouseWorkspacePeekStyle(v === "ring" ? "ring" : "fan"),
-		"zenith-mouse-workspace-peek-delay-ms": setMouseWorkspacePeekDelayMs,
-		"zenith-mouse-sound-enabled": setMouseSoundEnabled,
-		"zenith-mouse-sound-volume": setMouseSoundVolume,
-		"zenith-mouse-workspaces": (v: unknown) => {
-			if (typeof v === "string") setMouseWorkspacesJson(v);
-		},
-		"zenith-mouse-active-workspace": (v: unknown) => {
-			if (typeof v === "string") setMouseActiveWorkspaceId(v);
-		},
-		"zenith-mouse-menu-radius": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, menuRadius: Number(v) || prev.menuRadius })),
-		"zenith-mouse-icon-size": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, iconSize: Number(v) || prev.iconSize })),
-		"zenith-mouse-app-spacing": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, appSpacing: Number(v) || prev.appSpacing })),
-		"zenith-mouse-backdrop-opacity": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({
-				...prev,
-				backdropOpacity: typeof v === "number" ? v : parseFloat(String(v)) || prev.backdropOpacity
-			})),
-		"zenith-mouse-hover-color": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, hoverColor: String(v || prev.hoverColor) })),
-		"zenith-mouse-activation-threshold": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({
-				...prev,
-				activationThreshold: Number(v) || prev.activationThreshold
-			})),
-		"zenith-mouse-show-labels": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, showLabels: Boolean(v) })),
-		"zenith-mouse-always-show-labels": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, alwaysShowAppLabels: Boolean(v) })),
-		"zenith-mouse-show-workspace-pill": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({ ...prev, showWorkspacePill: Boolean(v) })),
-		"zenith-mouse-open-sound": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({
-				...prev,
-				openSoundId: String(v || prev.openSoundId) as RadialWheelConfig["openSoundId"]
-			})),
-		"zenith-mouse-hover-sound": (v: unknown) =>
-			setMouseWheelConfig((prev) => ({
-				...prev,
-				hoverSoundId: String(v || prev.hoverSoundId) as RadialWheelConfig["hoverSoundId"]
-			})),
-		"zenith-converter-enabled": setConverterEnabled,
-		"zenith-converter-browser-drag": setConverterBrowserDrag,
-		"zenith-converter-output-mode": (v: unknown) =>
-			setConverterOutputMode(v === "folder" ? "folder" : "next-to-source"),
-		"zenith-converter-output-folder": (v: unknown) =>
-			setConverterOutputFolder(typeof v === "string" ? v : "")
-	});
 
 	// Side effects: reset overlay mode to idle when overlay is disabled
 	useEffect(() => {
@@ -1166,6 +1372,21 @@ function OverlayApp() {
 		if (splashActiveRef.current) return;
 		if (!brightnessOverlayEnabled && mode === "brightness") setMode("idle");
 	}, [brightnessOverlayEnabled, mode]);
+
+	useEffect(() => {
+		if (splashActiveRef.current) return;
+		if (!keyboardOverlayEnabled && mode === "keyboard") setMode("idle");
+	}, [keyboardOverlayEnabled, mode]);
+
+	useEffect(() => {
+		if (splashActiveRef.current) return;
+		if (!micOverlayEnabled && mode === "mic") setMode("idle");
+	}, [micOverlayEnabled, mode]);
+
+	useEffect(() => {
+		if (splashActiveRef.current) return;
+		if (!warmthOverlayEnabled && mode === "warmth") setMode("idle");
+	}, [warmthOverlayEnabled, mode]);
 
 	// ── Window Visibility Management ──
 	useEffect(() => {
@@ -1263,7 +1484,52 @@ function OverlayApp() {
 		[resetHideTimeout, sendBrightness]
 	);
 
-	const isLeft = mode === "volume";
+	// ── Mic Controls ──
+	const sendMicVolume = useTrailingThrottle((newVol: number) => {
+		invoke("set_mic_volume", { volume: newVol }).catch(() => {});
+	}, 50);
+	const handleMicVolumeChange = useCallback(
+		(newVol: number) => {
+			setMicVolume(newVol);
+			if (newVol > 0) setMicMuted(false);
+			setMode("mic");
+			resetHideTimeout();
+			sendMicVolume(newVol);
+		},
+		[resetHideTimeout, sendMicVolume]
+	);
+	const handleMicMuteToggle = useCallback(() => {
+		setMode("mic");
+		resetHideTimeout();
+		invoke<{ volume: number; is_muted: boolean }>("toggle_mic_mute_hud")
+			.then((res) => {
+				setMicVolume(res.volume);
+				setMicMuted(res.is_muted);
+			})
+			.catch(() => {});
+	}, [resetHideTimeout]);
+
+	// ── Warmth / Night Light Controls ──
+	const sendWarmth = useTrailingThrottle((newWarmth: number) => {
+		invoke("set_screen_warmth", { warmth: Math.round(newWarmth) }).catch(() => {});
+	}, 50);
+	const handleWarmthChange = useCallback(
+		(newWarmth: number) => {
+			const rounded = Math.round(newWarmth);
+			setWarmth(rounded);
+			if (rounded > 0) lastNonZeroWarmthRef.current = rounded;
+			setMode("warmth");
+			resetHideTimeout();
+			sendWarmth(rounded);
+		},
+		[resetHideTimeout, sendWarmth]
+	);
+	const handleWarmthToggle = useCallback(() => {
+		const next = warmth > 0 ? 0 : lastNonZeroWarmthRef.current || 45;
+		handleWarmthChange(next);
+	}, [warmth, handleWarmthChange]);
+
+	const isLeft = mode === "volume" || mode === "mic";
 
 	const sendOverlayRegion = useMemo(
 		() =>
@@ -1308,6 +1574,9 @@ function OverlayApp() {
 				[".volume-notch-wrapper", 24],
 				[".volume-mixer-panel", 24],
 				[".brightness-notch-wrapper", 24],
+				[".mic-notch-wrapper", 24],
+				[".warmth-notch-wrapper", 24],
+				[".keyboard-notch-wrapper", 24],
 				[".converter-progress-ring", 24],
 				[".converter-install-card", 24],
 				[".converter-crop-modal", 24]
@@ -1481,16 +1750,55 @@ function OverlayApp() {
 								onVolumeChange={handleVolumeChange}
 								mixerExpanded={mixerExpanded}
 								onMixerExpandedChange={handleMixerExpandedChange}
+								canSwitchToMic={micOverlayEnabled}
+								onSwitchToMic={() => {
+									if (mixerExpandedRef.current) collapseMixer();
+									setMode("mic");
+									resetHideTimeout();
+								}}
 								key="volume-island"
+							/>
+						)}
+						{mode === "mic" && (
+							<MicNotch
+								volume={micVolume}
+								isMuted={micMuted}
+								onMicVolumeChange={handleMicVolumeChange}
+								onMicMuteToggle={handleMicMuteToggle}
+								canSwitchToVolume={volumeOverlayEnabled}
+								onSwitchToVolume={() => {
+									setMode("volume");
+									resetHideTimeout();
+								}}
+								key="mic-island"
 							/>
 						)}
 						{mode === "brightness" && (
 							<BrightnessNotch
 								brightness={brightness}
 								onBrightnessChange={handleBrightnessChange}
+								canSwitchToWarmth={warmthOverlayEnabled}
+								onSwitchToWarmth={() => {
+									setMode("warmth");
+									resetHideTimeout();
+								}}
 								key="brightness-island"
 							/>
 						)}
+						{mode === "warmth" && (
+							<WarmthNotch
+								warmth={warmth}
+								onWarmthChange={handleWarmthChange}
+								onWarmthToggle={handleWarmthToggle}
+								canSwitchToBrightness={brightnessOverlayEnabled}
+								onSwitchToBrightness={() => {
+									setMode("brightness");
+									resetHideTimeout();
+								}}
+								key="warmth-island"
+							/>
+						)}
+						{mode === "keyboard" && <KeyboardNotch state={keyboardHud} key="keyboard-island" />}
 					</AnimatePresence>
 				</div>
 			)}

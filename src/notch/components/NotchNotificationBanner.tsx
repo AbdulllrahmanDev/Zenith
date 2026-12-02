@@ -46,7 +46,10 @@ export function NotchNotificationBanner({
 	const n = t.quickPanels.notifications;
 	const relTime = formatNotificationRelativeTime(item.arrivalTimeMs, n);
 	const effectiveRemainingMs = remainingMs ?? durationMs;
-	const remainingSecs = Math.max(1, Math.ceil(effectiveRemainingMs / 1000));
+	const countdownLabel =
+		durationMs <= 2000
+			? `${Math.max(0.1, effectiveRemainingMs / 1000).toFixed(1)}s`
+			: `${Math.max(1, Math.ceil(effectiveRemainingMs / 1000))}s`;
 
 	return (
 		<motion.div
@@ -83,7 +86,7 @@ export function NotchNotificationBanner({
 				</div>
 				<div className="notification-notch-header-right">
 					<span className={`notification-notch-countdown ${isPaused ? "is-paused" : ""}`}>
-						{remainingSecs}s
+						{countdownLabel}
 					</span>
 					<span className="notification-notch-time">{relTime}</span>
 					<button

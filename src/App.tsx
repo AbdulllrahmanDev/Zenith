@@ -664,12 +664,13 @@ function App() {
 
 	useEffect(() => {
 		if (isReady && prevChargingRef.current !== null && prevChargingRef.current !== isCharging) {
+			const dur = notchMode === "work" ? 1000 : 4000;
 			setShowPowerPulse(true);
-			if (notchMode === "peek") triggerEventPeek(4000);
+			if (notchMode === "peek" || notchMode === "work") triggerEventPeek(dur);
 			if (powerPulseTimeoutRef.current) clearTimeout(powerPulseTimeoutRef.current);
 			powerPulseTimeoutRef.current = setTimeout(() => {
 				setShowPowerPulse(false);
-			}, 4000);
+			}, dur);
 		}
 		prevChargingRef.current = isCharging;
 	}, [isCharging, isReady, notchMode, triggerEventPeek]);
@@ -682,10 +683,11 @@ function App() {
 			!isCharging &&
 			!lowBatteryPulseShownRef.current
 		) {
+			const dur = notchMode === "work" ? 1000 : 5000;
 			setShowLowBatteryPulse(true);
-			if (notchMode === "peek") triggerEventPeek(5000);
+			if (notchMode === "peek" || notchMode === "work") triggerEventPeek(dur);
 			lowBatteryPulseShownRef.current = true;
-			setTimeout(() => setShowLowBatteryPulse(false), 5000);
+			setTimeout(() => setShowLowBatteryPulse(false), dur);
 		}
 
 		// Reset the "shown" state if battery is charged or threshold is lowered
@@ -761,12 +763,13 @@ function App() {
 				if (updatePulseTimerRef.current) clearTimeout(updatePulseTimerRef.current);
 				return;
 			}
+			const dur = notchMode === "work" ? 1000 : 6000;
 			setShowUpdatePulse(true);
-			if (notchMode === "peek") triggerEventPeek(6000);
+			if (notchMode === "peek" || notchMode === "work") triggerEventPeek(dur);
 			if (updatePulseTimerRef.current) clearTimeout(updatePulseTimerRef.current);
 			updatePulseTimerRef.current = setTimeout(() => {
 				setShowUpdatePulse(false);
-			}, 6000);
+			}, dur);
 		}).then((fn) => {
 			if (disposed) fn();
 			else unlisten = fn;
@@ -899,11 +902,18 @@ function App() {
 
 	const NOTCH_EDGE_INSET = 24;
 	isOverlappedRef.current = isOverlapped;
+	const [clipboardPulseOpen, setClipboardPulseOpen] = useState(false);
 	const isWorkNeverOverlapped =
-		notchMode === "work" && notchWorkDelay === "never" && isOverlapped;
+		notchMode === "work" &&
+		notchWorkDelay === "never" &&
+		isOverlapped &&
+		!notificationBannerOpen &&
+		!clipboardPulseOpen &&
+		!notchTranslationOpen &&
+		!notchConverterOpen &&
+		!showAthanBanner;
 	isWorkNeverOverlappedRef.current = isWorkNeverOverlapped;
 	const effectiveEdgeHovered = isEdgeHovered && !isWorkNeverOverlapped;
-	const [clipboardPulseOpen, setClipboardPulseOpen] = useState(false);
 	const isAnyInteraction =
 		isHovered ||
 		isNotchHovered ||
@@ -913,6 +923,9 @@ function App() {
 		notchConverterOpen ||
 		notificationBannerOpen ||
 		clipboardPulseOpen ||
+		showPowerPulse ||
+		showLowBatteryPulse ||
+		showUpdatePulse ||
 		voiceOpen;
 	const isHidden =
 		!startupAnimating &&
@@ -921,6 +934,9 @@ function App() {
 		!notchConverterOpen &&
 		!notificationBannerOpen &&
 		!clipboardPulseOpen &&
+		!showPowerPulse &&
+		!showLowBatteryPulse &&
+		!showUpdatePulse &&
 		!voiceOpen &&
 		(notchMode === "smart" || notchMode === "work") &&
 		isOverlapped &&
@@ -1742,6 +1758,7 @@ function App() {
 		isNotchHovered,
 		isVisible,
 		canShowBanner: canShowNotificationBanner,
+		notchMode,
 		triggerEventPeek
 	});
 	const showNotificationBanner = Boolean(winNotifications.activeBanner) && canShowNotificationBanner;
@@ -3761,13 +3778,14 @@ function App() {
 	const [meetingRecording, setMeetingRecording] = useState(false);
 
 	useEffect(() => {
-		if (!clipboardPulse || isHovered) return;
-		const delay = clipboardPulse.kind === "foreign-text" ? 3000 : 7000;
+		if (!clipboardPulse || isHovered || isNotchHovered) return;
+		const delay =
+			notchMode === "work" ? 1000 : clipboardPulse.kind === "foreign-text" ? 3000 : 7000;
 		const timer = window.setTimeout(() => {
 			setClipboardPulse(null);
 		}, delay);
 		return () => window.clearTimeout(timer);
-	}, [clipboardPulse, isHovered]);
+	}, [clipboardPulse, isHovered, isNotchHovered, notchMode]);
 
 	useEffect(() => {
 		if (windowLabel !== "main") return;
@@ -3785,7 +3803,13 @@ function App() {
 				if (!e.payload) return;
 				setClipboardPulse(e.payload);
 				if (notchMode === "peek" || notchMode === "smart" || notchMode === "work") {
-					triggerEventPeek(e.payload.kind === "foreign-text" ? 3000 : 7000);
+					triggerEventPeek(
+						notchMode === "work"
+							? 1000
+							: e.payload.kind === "foreign-text"
+								? 3000
+								: 7000
+					);
 				}
 			})
 		];

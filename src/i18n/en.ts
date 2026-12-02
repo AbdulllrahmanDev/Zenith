@@ -363,7 +363,13 @@ export const en = {
 		volumeEdgeDesc: "Slide in from left edge",
 		brightnessHud: "Brightness HUD",
 		brightnessHudDesc: "Zenith brightness overlay",
-		brightnessEdgeDesc: "Slide in from right edge"
+		brightnessEdgeDesc: "Slide in from right edge",
+		keyboardHud: "Keyboard & Lock HUD",
+		keyboardHudDesc: "Shows input language, Caps Lock, and Num Lock on the edge",
+		micHud: "Microphone HUD",
+		micHudDesc: "Side bar for microphone mute and gain on the left edge",
+		warmthHud: "Night Light HUD",
+		warmthHudDesc: "Side bar for screen color warmth on the right edge"
 	},
 	about: {
 		title: "Zenith",
@@ -985,7 +991,14 @@ export const en = {
 		mute: "Mute",
 		mixerLoading: "Loading...",
 		mixerError: "Couldn't read audio sessions",
-		mixerEmpty: "No apps with audio"
+		mixerEmpty: "No apps with audio",
+		micMute: "Mute microphone",
+		micUnmute: "Unmute microphone",
+		switchToMic: "Switch to microphone",
+		switchToVolume: "Switch to volume",
+		switchToWarmth: "Switch to night light",
+		switchToBrightness: "Switch to brightness",
+		nightLightToggle: "Toggle night light"
 	},
 	translatorTab: {
 		activationGroup: "Shortcut & Selection Capture",

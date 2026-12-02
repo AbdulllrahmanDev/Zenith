@@ -518,6 +518,12 @@ function SettingsApp() {
 							toggleBrightnessOverlay={settings.toggleBrightnessOverlay}
 							brightnessEdgeEnabled={settings.brightnessEdgeEnabled}
 							toggleBrightnessEdge={settings.toggleBrightnessEdge}
+							keyboardOverlayEnabled={settings.keyboardOverlayEnabled}
+							toggleKeyboardOverlay={settings.toggleKeyboardOverlay}
+							micOverlayEnabled={settings.micOverlayEnabled}
+							toggleMicOverlay={settings.toggleMicOverlay}
+							warmthOverlayEnabled={settings.warmthOverlayEnabled}
+							toggleWarmthOverlay={settings.toggleWarmthOverlay}
 						/>
 					)}
 					{activeTab === "mouse-compass" && (

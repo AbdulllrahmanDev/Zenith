@@ -31,10 +31,12 @@ export interface UseWindowsNotificationsOptions {
 	isNotchHovered: boolean;
 	isVisible: boolean;
 	canShowBanner: boolean;
+	notchMode: string;
 	triggerEventPeek: (duration?: number) => void;
 }
 
 const BANNER_TIMEOUT_MS = 5000;
+const WORK_MODE_BANNER_TIMEOUT_MS = 1000;
 const MAX_QUEUED_BANNERS = 5;
 
 function playNotificationChime(): void {
@@ -80,6 +82,7 @@ export function useWindowsNotifications({
 	isNotchHovered,
 	isVisible,
 	canShowBanner,
+	notchMode,
 	triggerEventPeek
 }: UseWindowsNotificationsOptions) {
 	const [notifications, setNotifications] = useState<WindowsNotificationItem[]>([]);
@@ -105,6 +108,12 @@ export function useWindowsNotifications({
 	canShowBannerRef.current = canShowBanner;
 	const triggerEventPeekRef = useRef(triggerEventPeek);
 	triggerEventPeekRef.current = triggerEventPeek;
+	const notchModeRef = useRef(notchMode);
+	notchModeRef.current = notchMode;
+	const effectiveBannerDurationMs = useCallback(
+		() => (notchModeRef.current === "work" ? WORK_MODE_BANNER_TIMEOUT_MS : bannerDefaultMsRef.current),
+		[]
+	);
 
 	const isPrimaryNotch = windowLabel === "main";
 
@@ -163,12 +172,12 @@ export function useWindowsNotifications({
 		}
 		const next = bannerQueueRef.current.shift() ?? null;
 		if (next) {
-			const dur = bannerDefaultMsRef.current;
+			const dur = effectiveBannerDurationMs();
 			bannerRemainingMsRef.current = dur;
 			setBannerDurationMs(dur);
 			setBannerRemainingMs(dur);
 			setActiveBanner(next);
-			triggerEventPeekRef.current(dur + 500);
+			triggerEventPeekRef.current(dur + 200);
 		}
 	}, [
 		isPrimaryNotch,
@@ -228,12 +237,12 @@ export function useWindowsNotifications({
 				}
 
 				if (canShowBannerRef.current && activeBannerRef.current === null) {
-					const dur = bannerDefaultMsRef.current;
+					const dur = effectiveBannerDurationMs();
 					bannerRemainingMsRef.current = dur;
 					setBannerDurationMs(dur);
 					setBannerRemainingMs(dur);
 					setActiveBanner(item);
-					triggerEventPeekRef.current(dur + 500);
+					triggerEventPeekRef.current(dur + 200);
 				} else {
 					const filtered = bannerQueueRef.current.filter((q) => q.id !== item.id);
 					filtered.push(item);
@@ -258,12 +267,12 @@ export function useWindowsNotifications({
 	}, [isPrimaryNotch]);
 
 	const dismissBanner = useCallback(() => {
-		const dur = bannerDefaultMsRef.current;
+		const dur = effectiveBannerDurationMs();
 		bannerRemainingMsRef.current = dur;
 		setBannerDurationMs(dur);
 		setBannerRemainingMs(dur);
 		setActiveBanner(null);
-	}, []);
+	}, [effectiveBannerDurationMs]);
 
 	// Auto-dismiss active banner after Windows' configured duration, pausing while hovered.
 	useEffect(() => {

@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { reloadIfMirrorWasStale } from "../hooks/settingsMirror";
+import { parseSetting, type SettingKey, type SettingValue } from "./schema";
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -210,4 +213,34 @@ export function useSettingNumber(
 	if (raw === null || raw.trim() === "") return fallback;
 	const parsed = Number(raw);
 	return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+export function readSetting<K extends SettingKey>(
+	key: K,
+	store: SettingsStore = settingsStore
+): SettingValue<K> {
+	return parseSetting(key, store.get(key));
+}
+
+export function useSetting<K extends SettingKey>(
+	key: K,
+	store: SettingsStore = settingsStore
+): SettingValue<K> {
+	const raw = useSettingRaw(key, store);
+	return parseSetting(key, raw);
+}
+
+export async function hydrateSettingsFromBackend(
+	store: SettingsStore = settingsStore
+): Promise<Record<string, string> | null> {
+	try {
+		const settings = await invoke<Record<string, string>>("load_settings");
+		if (await reloadIfMirrorWasStale(settings)) return null;
+		if (settings) {
+			store.hydrate(settings);
+		}
+		return settings ?? null;
+	} catch {
+		return null;
+	}
 }

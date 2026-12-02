@@ -8,7 +8,11 @@ import "./Dock.css";
 const currentWindow = getCurrentWebviewWindow();
 import { EdgeSurface } from "./components/EdgeSurface";
 import { initTheme } from "./theme";
-import { useSettingsSync } from "./hooks/useSettingsSync";
+import {
+	settingsStore,
+	subscribeTauriSettingsSync,
+	useSetting
+} from "./settings/settingsStore";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { useI18n } from "./i18n";
 
@@ -175,38 +179,22 @@ const Dock = memo(function Dock() {
 	const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
 	const iconsRef = useRef<Record<string, string>>({});
 	const [, setIconsTick] = useState(0);
-	const [dockMode, setDockMode] = useState(() => {
-		const raw = localStorage.getItem("zenith-dock-mode") || "smart";
-		if (raw === "auto-hide") return "smart";
-		return raw;
-	});
-	const [dockPreviewEnabled, setDockPreviewEnabled] = useState(
-		() => localStorage.getItem("zenith-dock-preview-enabled") !== "false"
-	);
-	const [dockIconOnly, setDockIconOnly] = useState(
-		() => localStorage.getItem("zenith-dock-icon-only") === "true"
-	);
-	const [dockSeparatorEnabled, setDockSeparatorEnabled] = useState(
-		() => localStorage.getItem("zenith-dock-separator-enabled") !== "false"
-	);
-	const [dockAdaptive, setDockAdaptive] = useState(
-		() => localStorage.getItem("zenith-dock-adaptive") === "true"
-	);
-	const [dockIsolation, setDockIsolation] = useState(
-		() => localStorage.getItem("zenith-dock-isolation") === "true"
-	);
+	const dockMode = useSetting("zenith-dock-mode");
+	const dockPreviewEnabled = useSetting("zenith-dock-preview-enabled");
+	const dockIconOnly = useSetting("zenith-dock-icon-only");
+	const dockSeparatorEnabled = useSetting("zenith-dock-separator-enabled");
+	const dockAdaptive = useSetting("zenith-dock-adaptive");
+	const dockIsolation = useSetting("zenith-dock-isolation");
 	const [currentMonitorId, setCurrentMonitorId] = useState<string | null>(null);
-	const [dockTaskView, setDockTaskView] = useState(
-		() => localStorage.getItem("zenith-dock-task-view") === "true"
-	);
-	const [startIcon, setStartIcon] = useState(
-		() => localStorage.getItem("zenith-start-icon") || "default"
-	);
-	const [dockExtrasPosition, setDockExtrasPosition] = useState(
-		() => localStorage.getItem("zenith-dock-extras-position") || "off"
-	);
+	const dockTaskView = useSetting("zenith-dock-task-view");
+	const startIcon = useSetting("zenith-start-icon");
+	const dockExtrasPosition = useSetting("zenith-dock-extras-position");
+	const dockExtrasDrives = useSetting("zenith-dock-extras-drives");
+	const dockExtrasRecycleBin = useSetting("zenith-dock-extras-recycle-bin");
+	const dockExtrasHiddenDrives = useSetting("zenith-dock-extras-hidden-drives");
+	const dockExtrasFolders = useSetting("zenith-dock-extras-folders");
+	const dockExtrasCustomFolders = useSetting("zenith-dock-extras-custom-folders");
 	const [dockExtras, setDockExtras] = useState<DockExtra[]>([]);
-	const [dockExtrasRevision, setDockExtrasRevision] = useState(0);
 	const [isMaximized, setIsMaximized] = useState(false);
 	const [previewData, setPreviewData] = useState<{
 		id: string;
@@ -243,9 +231,7 @@ const Dock = memo(function Dock() {
 	const [popupBottom, setPopupBottom] = useState(56);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
-	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("zenith-scale") || "1.0")
-	);
+	const scale = useSetting("zenith-scale");
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
 
 	useEffect(() => {
@@ -400,46 +386,13 @@ const Dock = memo(function Dock() {
 	}, [pinnedApps, activeApps, isHidden, previewData, scale]);
 
 	useEffect(() => {
+		const unsubStoreSync = subscribeTauriSettingsSync();
 		const init = async () => {
 			const settings: any = await invoke("load_settings").catch(() => ({}));
 			if (await reloadIfMirrorWasStale(settings)) return;
-			const getVal = (key: string, fallback: string | null = null) => {
-				const val = settings[key];
-				if (val !== undefined && val !== null) return String(val);
-				const local = localStorage.getItem(key);
-				if (local !== null) return local;
-				return fallback;
-			};
-
-			const dMode = getVal("zenith-dock-mode", "smart");
-			if (dMode) {
-				const mapped = dMode === "auto-hide" ? "smart" : dMode;
-				setDockMode(mapped);
+			if (settings) {
+				settingsStore.hydrate(settings);
 			}
-
-			const preview = getVal("zenith-dock-preview-enabled", "true");
-			setDockPreviewEnabled(preview === "true");
-
-			const iconOnly = getVal("zenith-dock-icon-only", "false");
-			setDockIconOnly(iconOnly === "true");
-
-			const separator = getVal("zenith-dock-separator-enabled", "true");
-			setDockSeparatorEnabled(separator === "true");
-
-			const adaptive = getVal("zenith-dock-adaptive", "false");
-			setDockAdaptive(adaptive === "true");
-			const isolation = getVal("zenith-dock-isolation", "false");
-			setDockIsolation(isolation === "true");
-			setDockTaskView(getVal("zenith-dock-task-view", "false") === "true");
-
-			const startIconVal = getVal("zenith-start-icon", "default") || "default";
-			setStartIcon(startIconVal);
-
-			const extrasPosition = getVal("zenith-dock-extras-position", "off");
-			if (extrasPosition) setDockExtrasPosition(extrasPosition);
-
-			const scaleVal = getVal("zenith-scale");
-			if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
 			const pinned = await invoke<AppInfo[]>("load_pinned_apps");
 			setPinnedApps(pinned.map((a) => ({ ...a, is_pinned: true })));
@@ -500,6 +453,7 @@ const Dock = memo(function Dock() {
 		});
 
 		return () => {
+			unsubStoreSync();
 			unlistenOverlap.then((f) => f());
 			unlistenInstalledApps.then((f) => f());
 			unlistenEdgeHover.then((f) => f());
@@ -507,24 +461,6 @@ const Dock = memo(function Dock() {
 			unlistenMaximized.then((f) => f());
 		};
 	}, []);
-
-	useSettingsSync({
-		"zenith-dock-mode": setDockMode,
-		"zenith-dock-preview-enabled": setDockPreviewEnabled,
-		"zenith-dock-icon-only": setDockIconOnly,
-		"zenith-dock-separator-enabled": setDockSeparatorEnabled,
-		"zenith-dock-adaptive": setDockAdaptive,
-		"zenith-dock-isolation": setDockIsolation,
-		"zenith-dock-task-view": setDockTaskView,
-		"zenith-start-icon": setStartIcon,
-		"zenith-scale": setScale,
-		"zenith-dock-extras-position": setDockExtrasPosition,
-		"zenith-dock-extras-drives": () => setDockExtrasRevision((r) => r + 1),
-		"zenith-dock-extras-recycle-bin": () => setDockExtrasRevision((r) => r + 1),
-		"zenith-dock-extras-hidden-drives": () => setDockExtrasRevision((r) => r + 1),
-		"zenith-dock-extras-folders": () => setDockExtrasRevision((r) => r + 1),
-		"zenith-dock-extras-custom-folders": () => setDockExtrasRevision((r) => r + 1)
-	});
 
 	useEffect(() => {
 		if (dockExtrasPosition === "off") {
@@ -552,7 +488,14 @@ const Dock = memo(function Dock() {
 			stopped = true;
 			clearInterval(interval);
 		};
-	}, [dockExtrasPosition, dockExtrasRevision]);
+	}, [
+		dockExtrasPosition,
+		dockExtrasDrives,
+		dockExtrasRecycleBin,
+		dockExtrasHiddenDrives,
+		dockExtrasFolders,
+		dockExtrasCustomFolders
+	]);
 
 	useEffect(() => {
 		let pollSeq = 0;
@@ -868,7 +811,7 @@ const Dock = memo(function Dock() {
 
 	// Like the taskbar's "Hide Task View button"; Settings turns it back on.
 	const hideTaskView = () => {
-		setDockTaskView(false);
+		settingsStore.setLocal("zenith-dock-task-view", "false");
 		localStorage.setItem("zenith-dock-task-view", "false");
 		invoke("save_setting", { key: "zenith-dock-task-view", value: "false" }).catch(
 			showActionError

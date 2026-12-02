@@ -8,9 +8,7 @@ import { reloadIfMirrorWasStale } from "../hooks/settingsMirror";
 import {
 	settingsStore,
 	subscribeTauriSettingsSync,
-	useSettingBool,
-	useSettingNumber,
-	useSettingString
+	useSetting
 } from "./settingsStore";
 import { getStoredLanguage, getTranslations } from "../i18n";
 import { hexToHsl } from "../theme";
@@ -45,18 +43,18 @@ export function useSettings() {
 	const [autostart, setAutostart] = useState(false);
 	const [weatherEnabled, setWeatherEnabled] = useState(true);
 	const [calendarEnabled, setCalendarEnabled] = useState(true);
-	const clipboardEnabled = useSettingBool("zenith-clipboard-enabled", true);
-	const clipboardMaxItems = useSettingString("zenith-clipboard-max-items", "40");
-	const clipboardSaveImages = useSettingBool("zenith-clipboard-save-images", true);
-	const clipboardIgnorePasswords = useSettingBool("zenith-clipboard-ignore-passwords", true);
-	const clipboardClearOnExit = useSettingBool("zenith-clipboard-clear-on-exit", false);
-	const shareProvider = useSettingString("zenith-share-provider", "tunnel");
-	const shareTempExpiry = useSettingString("zenith-share-temp-expiry", "24h");
-	const shareCustomUrl = useSettingString("zenith-share-custom-url", "");
-	const shareCustomField = useSettingString("zenith-share-custom-field", "file");
-	const shareCustomHeaders = useSettingString("zenith-share-custom-headers", "");
-	const shareCustomJsonPath = useSettingString("zenith-share-custom-json-path", "");
-	const shareAutoCopy = useSettingBool("zenith-share-auto-copy", true);
+	const clipboardEnabled = useSetting("zenith-clipboard-enabled");
+	const clipboardMaxItems = useSetting("zenith-clipboard-max-items");
+	const clipboardSaveImages = useSetting("zenith-clipboard-save-images");
+	const clipboardIgnorePasswords = useSetting("zenith-clipboard-ignore-passwords");
+	const clipboardClearOnExit = useSetting("zenith-clipboard-clear-on-exit");
+	const shareProvider = useSetting("zenith-share-provider");
+	const shareTempExpiry = useSetting("zenith-share-temp-expiry");
+	const shareCustomUrl = useSetting("zenith-share-custom-url");
+	const shareCustomField = useSetting("zenith-share-custom-field");
+	const shareCustomHeaders = useSetting("zenith-share-custom-headers");
+	const shareCustomJsonPath = useSetting("zenith-share-custom-json-path");
+	const shareAutoCopy = useSetting("zenith-share-auto-copy");
 	const [prayerEnabled, setPrayerEnabled] = useState(
 		() => localStorage.getItem("zenith-prayer-enabled") !== "false"
 	);
@@ -119,19 +117,22 @@ export function useSettings() {
 	const [shelfPersist, setShelfPersist] = useState(
 		() => localStorage.getItem("zenith-shelf-persist") === "true"
 	);
-	const volumeOverlayEnabled = useSettingBool("zenith-volume-overlay-enabled", true);
-	const volumeEdgeEnabled = useSettingBool("zenith-volume-edge-enabled", true);
-	const brightnessOverlayEnabled = useSettingBool("zenith-brightness-overlay-enabled", true);
-	const brightnessEdgeEnabled = useSettingBool("zenith-brightness-edge-enabled", true);
+	const volumeOverlayEnabled = useSetting("zenith-volume-overlay-enabled");
+	const volumeEdgeEnabled = useSetting("zenith-volume-edge-enabled");
+	const brightnessOverlayEnabled = useSetting("zenith-brightness-overlay-enabled");
+	const brightnessEdgeEnabled = useSetting("zenith-brightness-edge-enabled");
+	const keyboardOverlayEnabled = useSetting("zenith-keyboard-overlay-enabled");
+	const micOverlayEnabled = useSetting("zenith-mic-overlay-enabled");
+	const warmthOverlayEnabled = useSetting("zenith-warmth-overlay-enabled");
 	const [mediaAmbienceEnabled, setMediaAmbienceEnabled] = useState(true);
 	const [mediaCompactGlowEnabled, setMediaCompactGlowEnabled] = useState(true);
 	const [mediaLayout, setMediaLayout] = useState<"classic" | "compact">(
 		() => (localStorage.getItem("zenith-media-layout") as "classic" | "compact") || "classic"
 	);
-	const cornersEnabled = useSettingBool("zenith-corners-enabled", false);
-	const notchFloating = useSettingBool("zenith-notch-floating", true);
-	const showUpdateIndicator = useSettingBool("zenith-show-update-indicator", true);
-	const timeFormat24h = useSettingBool("zenith-time-format-24h", false);
+	const cornersEnabled = useSetting("zenith-corners-enabled");
+	const notchFloating = useSetting("zenith-notch-floating");
+	const showUpdateIndicator = useSetting("zenith-show-update-indicator");
+	const timeFormat24h = useSetting("zenith-time-format-24h");
 	const [tempUnitFahrenheit, setTempUnitFahrenheit] = useState(false);
 	const [cityName, setCityName] = useState("");
 	const [citySearchResults, setCitySearchResults] = useState<
@@ -332,17 +333,7 @@ export function useSettings() {
 		const k = localStorage.getItem("zenith-converter-trigger-key");
 		return k === "alt" || k === "shift" || k === "right-drag" ? k : "ctrl";
 	});
-	const rawConverterFlipKey = useSettingString("zenith-converter-flip-key", "trigger");
-	const converterFlipKey: "trigger" | "tab" | "space" | "ctrl" | "alt" | "shift" | "right-click" | "off" =
-		rawConverterFlipKey === "tab" ||
-		rawConverterFlipKey === "space" ||
-		rawConverterFlipKey === "ctrl" ||
-		rawConverterFlipKey === "alt" ||
-		rawConverterFlipKey === "shift" ||
-		rawConverterFlipKey === "right-click" ||
-		rawConverterFlipKey === "off"
-			? rawConverterFlipKey
-			: "trigger";
+	const converterFlipKey = useSetting("zenith-converter-flip-key");
 	const [converterBrowserDrag, setConverterBrowserDrag] = useState(
 		() => localStorage.getItem("zenith-converter-browser-drag") !== "false"
 	);
@@ -356,7 +347,7 @@ export function useSettings() {
 		() => localStorage.getItem("zenith-converter-explorer-menu") === "true"
 	);
 
-	const lowBatteryThreshold = useSettingNumber("zenith-low-battery-threshold", 20);
+	const lowBatteryThreshold = useSetting("zenith-low-battery-threshold");
 
 	// ── Translator state ──
 	const [translatorEnabled, setTranslatorEnabled] = useState(
@@ -1518,6 +1509,21 @@ export function useSettings() {
 		saveSetting("zenith-brightness-edge-enabled", String(next));
 	};
 
+	const toggleKeyboardOverlay = () => {
+		const next = !keyboardOverlayEnabled;
+		saveSetting("zenith-keyboard-overlay-enabled", String(next));
+	};
+
+	const toggleMicOverlay = () => {
+		const next = !micOverlayEnabled;
+		saveSetting("zenith-mic-overlay-enabled", String(next));
+	};
+
+	const toggleWarmthOverlay = () => {
+		const next = !warmthOverlayEnabled;
+		saveSetting("zenith-warmth-overlay-enabled", String(next));
+	};
+
 	const toggleAmbience = () => {
 		const next = !mediaAmbienceEnabled;
 		setMediaAmbienceEnabled(next);
@@ -2495,6 +2501,12 @@ export function useSettings() {
 		toggleBrightnessOverlay,
 		brightnessEdgeEnabled,
 		toggleBrightnessEdge,
+		keyboardOverlayEnabled,
+		toggleKeyboardOverlay,
+		micOverlayEnabled,
+		toggleMicOverlay,
+		warmthOverlayEnabled,
+		toggleWarmthOverlay,
 
 		// Mouse & Radial Menu
 		mouseRadialEnabled,
