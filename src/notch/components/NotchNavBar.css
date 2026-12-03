@@ -1,0 +1,141 @@
+.notch-nav-integrated {
+	position: absolute;
+	top: 36px;
+	left: 0;
+	right: 0;
+	height: 30px;
+	padding: 0 16px;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	z-index: 6;
+	border-bottom: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	pointer-events: auto;
+}
+
+.notch-nav-rail {
+	background: var(--zenith-bg, rgba(10, 10, 12, 0.88));
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.1));
+	backdrop-filter: blur(18px);
+	-webkit-backdrop-filter: blur(18px);
+	border-radius: 14px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: auto;
+	z-index: 8;
+}
+
+.notch-nav-rail--right {
+	flex-direction: column;
+	padding: 10px 5px;
+	gap: 8px;
+	position: absolute;
+	left: calc(100% + 8px);
+}
+
+.notch-nav-rail--left {
+	flex-direction: column;
+	padding: 10px 5px;
+	gap: 8px;
+	position: absolute;
+	right: calc(100% + 8px);
+}
+
+.notch-nav-btn {
+	position: relative;
+	width: 24px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--zenith-text, #ffffff);
+	opacity: 0.42;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition:
+		opacity 0.15s ease,
+		transform 0.15s ease;
+}
+
+.notch-nav-btn:hover {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	opacity: 0.85;
+	transform: scale(1.06);
+}
+
+.notch-nav-btn.active {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	opacity: 1;
+}
+
+.notch-nav-btn.active::after {
+	content: "";
+	position: absolute;
+	background: var(--zenith-text, #ffffff);
+	border-radius: 2px;
+}
+
+.notch-nav-integrated .notch-nav-btn.active::after {
+	bottom: 0;
+	left: 50%;
+	transform: translateX(-50%);
+	width: 12px;
+	height: 1.5px;
+}
+
+.notch-nav-rail--right .notch-nav-btn.active::after {
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 1.5px;
+	height: 12px;
+}
+
+.notch-nav-rail--left .notch-nav-btn.active::after {
+	right: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 1.5px;
+	height: 12px;
+}
+
+.notch-nav-ai-mark {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: -0.02em;
+	line-height: 1;
+	font-family:
+		"Inter",
+		-apple-system,
+		BlinkMacSystemFont,
+		"Segoe UI",
+		sans-serif;
+}
+
+/* Offset all expanded Notch panels cleanly below the 36px clock row + 30px integrated nav bar */
+.zenith-notch.has-integrated-nav .qp,
+.zenith-notch.has-integrated-nav .calendar-timer-content,
+.zenith-notch.has-integrated-nav .command-center-content-minimal,
+.zenith-notch.has-integrated-nav .prayer-content-wrapper,
+.zenith-notch.has-integrated-nav .tasks-notch-wrapper,
+.zenith-notch.has-integrated-nav .ai-chat-notch-wrapper,
+.zenith-notch.has-integrated-nav .shelf-content,
+.zenith-notch.has-integrated-nav .clipboard-panel-wrapper {
+	position: absolute;
+	top: 66px;
+	left: 0;
+	width: 100%;
+	height: calc(100% - 66px);
+	box-sizing: border-box;
+}

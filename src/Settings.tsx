@@ -329,6 +329,16 @@ function SettingsApp() {
 					)}
 					{activeTab === "notch" && (
 						<NotchTab
+							notchEnabled={settings.notchEnabled}
+							toggleNotch={settings.toggleNotch}
+							notchFixedWings={settings.notchFixedWings}
+							toggleNotchFixedWings={settings.toggleNotchFixedWings}
+							notchWingActiveApp={settings.notchWingActiveApp}
+							toggleNotchWingActiveApp={settings.toggleNotchWingActiveApp}
+							notchWingWindowControls={settings.notchWingWindowControls}
+							toggleNotchWingWindowControls={settings.toggleNotchWingWindowControls}
+							notchWingStatus={settings.notchWingStatus}
+							toggleNotchWingStatus={settings.toggleNotchWingStatus}
 							notchMode={settings.notchMode}
 							setNotchModeValue={settings.setNotchModeValue}
 							notchEdgeDelay={settings.notchEdgeDelay}
@@ -338,6 +348,8 @@ function SettingsApp() {
 							handleNotchWorkDelayChange={settings.handleNotchWorkDelayChange}
 							notchPosition={settings.notchPosition}
 							setNotchPositionValue={settings.setNotchPositionValue}
+							notchNavPosition={settings.notchNavPosition}
+							handleNotchNavPositionChange={settings.handleNotchNavPositionChange}
 							notchDisplay={settings.notchDisplay}
 							setNotchDisplayValue={settings.setNotchDisplayValue}
 							displays={settings.displays}
@@ -486,6 +498,20 @@ function SettingsApp() {
 							toggleDockSeparator={settings.toggleDockSeparator}
 							dockAdaptive={settings.dockAdaptive}
 							toggleDockAdaptive={settings.toggleDockAdaptive}
+							dockFixedWings={settings.dockFixedWings}
+							toggleDockFixedWings={settings.toggleDockFixedWings}
+							dockWingTray={settings.dockWingTray}
+							toggleDockWingTray={settings.toggleDockWingTray}
+							dockWingMedia={settings.dockWingMedia}
+							toggleDockWingMedia={settings.toggleDockWingMedia}
+							dockFullWidth={settings.dockFullWidth}
+							toggleDockFullWidth={settings.toggleDockFullWidth}
+							dockStacksEnabled={settings.dockStacksEnabled}
+							toggleDockStacksEnabled={settings.toggleDockStacksEnabled}
+							dockDragDropOpen={settings.dockDragDropOpen}
+							toggleDockDragDropOpen={settings.toggleDockDragDropOpen}
+							dockWindowActions={settings.dockWindowActions}
+							toggleDockWindowActions={settings.toggleDockWindowActions}
 							dockWinNumberEnabled={settings.dockWinNumberEnabled}
 							toggleDockWinNumber={settings.toggleDockWinNumber}
 							dockExtrasPosition={settings.dockExtrasPosition}

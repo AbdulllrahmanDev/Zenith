@@ -61,7 +61,11 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
 
     if key == "zenith-language" || key == "bloom-language" {
         apply_language(&app, value.as_str());
-    } else if key == "zenith-scale" || key == "bloom-scale" || key == "zenith-notch-floating" {
+    } else if key == "zenith-scale"
+        || key == "bloom-scale"
+        || key == "zenith-notch-floating"
+        || key == "zenith-notch-fixed-wings"
+    {
         re_register_appbars(&app, &settings);
     } else if key == "zenith-notch-mode" || key == "bloom-notch-mode" {
         let mode_val = settings

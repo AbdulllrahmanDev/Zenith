@@ -1,0 +1,170 @@
+.notch-fixed-topbar {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 36px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 18px;
+	background: var(--zenith-bg-expanded, var(--zenith-bg, rgba(0, 0, 0, 0.92)));
+	border-bottom: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px);
+	color: var(--zenith-text, #ffffff);
+	font-size: 11.5px;
+	font-weight: 500;
+	pointer-events: auto;
+	z-index: 1;
+	box-sizing: border-box;
+	user-select: none;
+}
+
+.notch-fixed-wing {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 100%;
+	min-width: 0;
+}
+
+.notch-fixed-wing--left {
+	max-width: 260px;
+}
+
+.notch-fixed-wing--right {
+	gap: 8px;
+}
+
+.notch-wing-app-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	opacity: 0.9;
+	letter-spacing: -0.01em;
+}
+
+.notch-wing-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding-inline-start: 4px;
+	border-inline-start: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.1));
+}
+
+.notch-wing-btn {
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--zenith-text, #ffffff);
+	opacity: 0.55;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	transition:
+		opacity 0.14s ease,
+		background 0.14s ease;
+}
+
+.notch-wing-btn:hover {
+	opacity: 1;
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.notch-wing-btn.is-active {
+	opacity: 1;
+	background: rgba(255, 255, 255, 0.14);
+}
+
+.notch-wing-status-group {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	cursor: default;
+	pointer-events: none;
+}
+
+.notch-topbar-center-clock {
+	position: absolute;
+	left: 50%;
+	transform: translateX(-50%);
+	height: 26px;
+	padding: 0 10px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--zenith-text, #ffffff);
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.01em;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition: background 0.14s ease;
+}
+
+.notch-topbar-center-clock:hover {
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.notch-wing-controls-trigger {
+	height: 24px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--zenith-text, #ffffff);
+	opacity: 0.82;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	cursor: pointer;
+	transition:
+		opacity 0.14s ease,
+		background 0.14s ease;
+}
+
+.notch-wing-controls-trigger:hover,
+.notch-wing-controls-trigger.is-active {
+	opacity: 1;
+	background: rgba(255, 255, 255, 0.12);
+}
+
+/* Merge the centered Notch seamlessly into the full-width top bar */
+.zenith-notch.is-topbar-merged {
+	border-top: none;
+	z-index: 5;
+}
+
+.zenith-notch.is-topbar-merged:not(.is-open) {
+	background: transparent !important;
+	border-color: transparent !important;
+	box-shadow: none !important;
+}
+
+.zenith-notch.is-topbar-merged:not(.is-open) > .edge-surface {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.zenith-notch.is-topbar-merged.is-open {
+	--notch-bg: var(--zenith-bg-expanded, var(--zenith-bg, rgba(0, 0, 0, 0.92)));
+}
+
+/* Right-anchored Command Center card below the Ubuntu-style top bar */
+.zenith-notch.is-right-cc .main-row {
+	display: none;
+}
+
+.zenith-notch.is-right-cc .command-center-content-minimal,
+.zenith-notch.is-right-cc .qp {
+	top: 0;
+	height: 100%;
+}

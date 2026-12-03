@@ -3268,7 +3268,6 @@ img {
 
 .cc-pill-tile:hover {
 	background: var(--zenith-border, rgba(255, 255, 255, 0.08));
-	transform: translateY(-0.5px);
 }
 
 .cc-pill-tile:active {
@@ -3395,7 +3394,6 @@ img {
 .cc-circular-btn:hover {
 	background: var(--zenith-border, rgba(255, 255, 255, 0.1));
 	color: var(--zenith-text, #fff);
-	transform: translateY(-1px);
 }
 
 .cc-circular-btn:active {

@@ -823,3 +823,164 @@ body {
 	left: auto;
 	right: -20px;
 }
+
+/* Phase 3: Custom Spacers, App Stacks, Drag-Drop Highlight, Preview Window Actions */
+.dock-custom-spacer {
+	width: 1px;
+	height: 24px;
+	margin: 0 5px;
+	background: var(--zenith-border, rgba(255, 255, 255, 0.16));
+	align-self: center;
+	flex-shrink: 0;
+}
+
+.dock-icon-wrapper.is-drop-target {
+	transform: translateY(-4px) scale(1.08);
+	filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.35));
+}
+
+.dock-stack-tile {
+	width: 40px;
+	height: 40px;
+	padding: 4px;
+	border-radius: 12px;
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.12));
+	background: rgba(255, 255, 255, 0.06);
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	grid-template-rows: repeat(2, 1fr);
+	gap: 2px;
+	cursor: pointer;
+	box-sizing: border-box;
+}
+
+.dock-stack-tile img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: 3px;
+}
+
+.dock-stack-popover {
+	position: absolute;
+	bottom: calc(100% + 12px);
+	left: 50%;
+	transform: translateX(-50%);
+	min-width: 180px;
+	max-width: 260px;
+	padding: 8px;
+	border-radius: 14px;
+	background: var(--zenith-bg-expanded, rgba(14, 14, 18, 0.94));
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.12));
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px);
+	color: var(--zenith-text, #fff);
+	z-index: 30;
+}
+
+.dock-stack-popover-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 11px;
+	font-weight: 600;
+	opacity: 0.8;
+	margin-bottom: 6px;
+	padding: 0 2px;
+}
+
+.dock-stack-delete-btn,
+.dock-stack-item-remove {
+	border: none;
+	background: transparent;
+	color: inherit;
+	opacity: 0.6;
+	cursor: pointer;
+	font-size: 13px;
+	line-height: 1;
+	padding: 2px 4px;
+}
+
+.dock-stack-delete-btn:hover,
+.dock-stack-item-remove:hover {
+	opacity: 1;
+}
+
+.dock-stack-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px;
+}
+
+.dock-stack-item {
+	position: relative;
+}
+
+.dock-stack-item-btn {
+	width: 100%;
+	padding: 6px 4px;
+	border: none;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.04);
+	color: inherit;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	cursor: pointer;
+	font-size: 10px;
+}
+
+.dock-stack-item-btn:hover {
+	background: rgba(255, 255, 255, 0.1);
+}
+
+.dock-stack-item-btn img {
+	width: 24px;
+	height: 24px;
+	object-fit: contain;
+}
+
+.dock-stack-item-btn span {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dock-stack-item-remove {
+	position: absolute;
+	top: 1px;
+	right: 2px;
+	font-size: 11px;
+}
+
+.preview-action-btn {
+	position: absolute;
+	top: 6px;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	border: none;
+	background: rgba(0, 0, 0, 0.65);
+	color: #fff;
+	font-size: 10px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	opacity: 0.8;
+}
+
+.preview-action-btn:hover {
+	opacity: 1;
+	background: rgba(0, 0, 0, 0.85);
+}
+
+.preview-pin-btn {
+	right: 28px;
+}
+
+.preview-move-btn {
+	right: 48px;
+}

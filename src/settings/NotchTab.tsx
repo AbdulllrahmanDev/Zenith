@@ -60,6 +60,16 @@ import type { DisplayInfo } from "../dockApps";
 import { POPULAR_PRAYER_COUNTRIES, findCountry } from "../utils/prayerLocations";
 
 interface NotchTabProps {
+	notchEnabled: boolean;
+	toggleNotch: () => void;
+	notchFixedWings: boolean;
+	toggleNotchFixedWings: () => void;
+	notchWingActiveApp: boolean;
+	toggleNotchWingActiveApp: () => void;
+	notchWingWindowControls: boolean;
+	toggleNotchWingWindowControls: () => void;
+	notchWingStatus: boolean;
+	toggleNotchWingStatus: () => void;
 	notchMode: string;
 	setNotchModeValue: (mode: string) => void;
 	notchEdgeDelay: number;
@@ -69,6 +79,8 @@ interface NotchTabProps {
 	handleNotchWorkDelayChange: (ms: number) => void;
 	notchPosition: "left" | "center" | "right";
 	setNotchPositionValue: (pos: "left" | "center" | "right") => void;
+	notchNavPosition: "integrated" | "right" | "left" | "off";
+	handleNotchNavPositionChange: (pos: "integrated" | "right" | "left" | "off") => void;
 	notchDisplay: string;
 	setNotchDisplayValue: (val: string) => void;
 	displays: DisplayInfo[];
@@ -162,6 +174,16 @@ interface NotchTabProps {
 }
 
 export function NotchTab({
+	notchEnabled,
+	toggleNotch,
+	notchFixedWings,
+	toggleNotchFixedWings,
+	notchWingActiveApp,
+	toggleNotchWingActiveApp,
+	notchWingWindowControls,
+	toggleNotchWingWindowControls,
+	notchWingStatus,
+	toggleNotchWingStatus,
 	notchMode,
 	setNotchModeValue,
 	notchEdgeDelay,
@@ -171,6 +193,8 @@ export function NotchTab({
 	handleNotchWorkDelayChange,
 	notchPosition,
 	setNotchPositionValue,
+	notchNavPosition,
+	handleNotchNavPositionChange,
 	notchDisplay,
 	setNotchDisplayValue,
 	displays,
@@ -395,8 +419,17 @@ export function NotchTab({
 		<>
 			<div className="setting-group-label">{n.notchGroup}</div>
 			<div className="setting-group">
-				<SettingRow
-					icon={Monitor}
+				<SettingRow icon={PanelTop} label={n.enableNotch} desc={n.enableNotchDesc}>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={notchEnabled} onChange={toggleNotch} />
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+
+				{notchEnabled && (
+					<>
+						<SettingRow
+							icon={Monitor}
 					label={n.display}
 					desc={displays.length > 1 ? n.displayMultiDesc : n.displaySingleDesc}
 				>
@@ -431,6 +464,64 @@ export function NotchTab({
 						<option value="peek">{n.modePeek}</option>
 					</ZenithSelect>
 				</SettingRow>
+
+				{notchMode === "fixed" && (
+					<>
+						<SettingRow icon={Layers} label={n.fixedWings} desc={n.fixedWingsDesc}>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={notchFixedWings}
+									onChange={toggleNotchFixedWings}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						{notchFixedWings && (
+							<>
+								<SettingRow icon={Monitor} label={n.wingActiveApp} desc={n.wingActiveAppDesc}>
+									<label className="toggle-switch">
+										<input
+											type="checkbox"
+											checked={notchWingActiveApp}
+											onChange={toggleNotchWingActiveApp}
+										/>
+										<span className="slider"></span>
+									</label>
+								</SettingRow>
+
+								{notchWingActiveApp && (
+									<SettingRow
+										icon={Square}
+										label={n.wingWindowControls}
+										desc={n.wingWindowControlsDesc}
+									>
+										<label className="toggle-switch">
+											<input
+												type="checkbox"
+												checked={notchWingWindowControls}
+												onChange={toggleNotchWingWindowControls}
+											/>
+											<span className="slider"></span>
+										</label>
+									</SettingRow>
+								)}
+
+								<SettingRow icon={Sparkles} label={n.wingStatus} desc={n.wingStatusDesc}>
+									<label className="toggle-switch">
+										<input
+											type="checkbox"
+											checked={notchWingStatus}
+											onChange={toggleNotchWingStatus}
+										/>
+										<span className="slider"></span>
+									</label>
+								</SettingRow>
+							</>
+						)}
+					</>
+				)}
 
 				{(notchMode === "smart" || notchMode === "peek") && (
 					<SettingRow
@@ -523,6 +614,23 @@ export function NotchTab({
 						<option value="center">{n.positionCenter}</option>
 						<option value="left">{n.positionLeft}</option>
 						<option value="right">{n.positionRight}</option>
+					</ZenithSelect>
+				</SettingRow>
+
+				<SettingRow icon={PanelTop} label={n.navBarPosition} desc={n.navBarPositionDesc}>
+					<ZenithSelect
+						className="settings-select"
+						value={notchNavPosition}
+						onChange={(e) =>
+							handleNotchNavPositionChange(
+								e.target.value as "integrated" | "right" | "left" | "off"
+							)
+						}
+					>
+						<option value="integrated">{n.navIntegrated}</option>
+						<option value="right">{n.navRight}</option>
+						<option value="left">{n.navLeft}</option>
+						<option value="off">{n.navOff}</option>
 					</ZenithSelect>
 				</SettingRow>
 
@@ -646,9 +754,13 @@ export function NotchTab({
 						</SettingRow>
 					</>
 				)}
+					</>
+				)}
 			</div>
 
-			<div className="setting-group-label">{n.notificationsGroup}</div>
+			{notchEnabled && (
+				<>
+					<div className="setting-group-label">{n.notificationsGroup}</div>
 			<div className="setting-group">
 				<SettingRow
 					icon={notificationsEnabled ? Bell : BellOff}
@@ -1441,6 +1553,8 @@ export function NotchTab({
 			<div className="setting-group">
 				<StatusWidgetConfig value={statusWidgets} onChange={handleWidgetsChange} />
 			</div>
+				</>
+			)}
 		</>
 	);
 }

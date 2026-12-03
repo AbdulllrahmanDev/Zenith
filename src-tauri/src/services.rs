@@ -5066,7 +5066,15 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
             crate::utils::notch_scale_for(crate::utils::get_zenith_scale(window.app_handle()), &monitor);
         let ph = ((420.0 * zenith_scale) * scale) as i32;
         // Scale the reserved top screen space; a floating notch sits lower.
-        let reserved = crate::utils::notch_reserved_height(crate::utils::notch_floating(window.app_handle()));
+        let fixed_wings =
+            crate::utils::get_setting_str(window.app_handle(), "zenith-notch-fixed-wings")
+                .map(|v| v == "true")
+                .unwrap_or(false);
+        let reserved = if fixed_wings {
+            36.0
+        } else {
+            crate::utils::notch_reserved_height(crate::utils::notch_floating(window.app_handle()))
+        };
         let pr = ((reserved * zenith_scale) * scale) as i32;
 
         unsafe {

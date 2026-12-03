@@ -31,6 +31,13 @@ import {
 import { CompactMediaPlayer } from "./CompactMediaPlayer";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
+import {
+	settingsStore,
+	subscribeTauriSettingsSync,
+	useSetting
+} from "./settings/settingsStore";
+import { NotchNavBar, type NotchNavItem, type NotchNavTabId } from "./notch/components/NotchNavBar";
+import { NotchFixedWings } from "./notch/components/NotchFixedWings";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { useVoiceNotch } from "./hooks/useVoiceNotch";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
@@ -97,8 +104,8 @@ import {
  */
 type NotchPanel = "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat" | "clipboard";
 const NOTCH_PANELS: readonly NotchPanel[] = [
-	"calendar",
 	"command-center",
+	"calendar",
 	"prayer",
 	"tasks",
 	"ai-chat",
@@ -580,7 +587,12 @@ function App() {
 	const nu = t.notchUi;
 
 	useEffect(() => {
-		return initTheme();
+		const unsubTheme = initTheme();
+		const unsubStore = subscribeTauriSettingsSync();
+		return () => {
+			unsubTheme();
+			unsubStore();
+		};
 	}, []);
 
 	const [time, setTime] = useState("");
@@ -844,6 +856,26 @@ function App() {
 	const timeCenterRef = useRef<HTMLDivElement>(null);
 	const musicBubbleRef = useRef<HTMLButtonElement>(null);
 	const shelfBubbleRef = useRef<HTMLButtonElement>(null);
+	const navRailRef = useRef<HTMLDivElement>(null);
+	const notchEnabled = useSetting("zenith-notch-enabled");
+	const notchEnabledRef = useRef(notchEnabled);
+	notchEnabledRef.current = notchEnabled;
+	const showFixedWingsRef = useRef(false);
+	const [rightCcClosing, setRightCcClosing] = useState(false);
+	const rightCcCloseTimerRef = useRef<number | null>(null);
+	const startRightCcClose = () => {
+		setRightCcClosing(true);
+		if (rightCcCloseTimerRef.current) window.clearTimeout(rightCcCloseTimerRef.current);
+		rightCcCloseTimerRef.current = window.setTimeout(() => {
+			rightCcCloseTimerRef.current = null;
+			setRightCcClosing(false);
+		}, 240);
+	};
+	const notchFixedWings = useSetting("zenith-notch-fixed-wings");
+	const notchWingActiveApp = useSetting("zenith-notch-wing-active-app");
+	const notchWingWindowControls = useSetting("zenith-notch-wing-window-controls");
+	const notchWingStatus = useSetting("zenith-notch-wing-status");
+	const notchNavPosition = useSetting("zenith-notch-nav-position");
 	const reportNotchRect = useRef<() => void>(() => {});
 	const lastReportedNotchRectRef = useRef("");
 	const targetBoxRef = useRef({ width: 34, height: 34, y: 250, visible: false });
@@ -862,6 +894,10 @@ function App() {
 	// floating parts drawn around it, and sends it if it changed. Reads only
 	// refs and the DOM, so it is safe to call from any callback.
 	const updateNotchRegion = () => {
+		if (!notchEnabledRef.current) {
+			sendNotchRegion(measureElements([[".screen-corner", 0]]));
+			return;
+		}
 		const wanted: RegionRect[] = [];
 		if (pillTargetRef.current) wanted.push(pillTargetRef.current);
 		if (
@@ -887,6 +923,8 @@ function App() {
 			...measureElements([
 				[".activity-bubble", 16],
 				[".status-tooltip", 28],
+				[".notch-nav-rail", 16],
+				[".notch-fixed-topbar", 0],
 				[".screen-corner", 0]
 			])
 		);
@@ -958,20 +996,34 @@ function App() {
 		}
 	}, [isNotchHovered, windowLabel]);
 
+	useEffect(() => {
+		if (!notchEnabled) {
+			setIsOpen(false);
+			setIsHovered(false);
+			setIsNotchHovered(false);
+			setIsEdgeHovered(false);
+		}
+	}, [notchEnabled]);
+
 	// Tell the backend whether the notch is actually on screen so a hidden
 	// notch (smart/peek mode) stays click-through instead of swallowing clicks
 	// in its footprint.
 	useEffect(() => {
 		if (windowLabel) {
-			invoke("set_notch_visible", { visible: isVisible && !isHidden }).catch(() => {});
+			invoke("set_notch_visible", { visible: notchEnabled && isVisible && !isHidden }).catch(() => {});
 		}
-	}, [isVisible, isHidden, windowLabel]);
+	}, [notchEnabled, isVisible, isHidden, windowLabel]);
 
 	useEffect(() => {
 		const updateRect = () => {
 			if (notchRef.current && windowLabel) {
 				// Activity bubbles sit beside the pill and must stay clickable too.
-				const rects = [notchRef.current, musicBubbleRef.current, shelfBubbleRef.current]
+				const rects = [
+					notchRef.current,
+					musicBubbleRef.current,
+					shelfBubbleRef.current,
+					navRailRef.current
+				]
 					.filter((el): el is NonNullable<typeof el> => el !== null)
 					.map((el) => el.getBoundingClientRect());
 				let left = Math.min(...rects.map((r) => r.left));
@@ -996,6 +1048,13 @@ function App() {
 					top = Math.min(Math.max(0, top), targetTop);
 					right = Math.max(right, targetLeft + targetW);
 					bottom = Math.max(bottom, targetTop + targetH);
+				}
+
+				if (showFixedWingsRef.current) {
+					left = 0;
+					top = 0;
+					right = Math.max(right, window.innerWidth);
+					bottom = Math.max(bottom, Math.round(36 * scale));
 				}
 
 				const payload = {
@@ -1303,6 +1362,7 @@ function App() {
 		invoke<Record<string, string>>("load_settings")
 			.then(async (settings) => {
 				if (await reloadIfMirrorWasStale(settings)) return;
+		if (settings) settingsStore.hydrate(settings);
 				if (cancelled) return;
 				const getVal = (key: string, fallback: string | null = null) => {
 					const altKey = key.startsWith("bloom-")
@@ -1678,9 +1738,10 @@ function App() {
 							appliedDock.current = { enabled: false, mode: dockMode };
 						}
 						if (cancelled) return;
-						if (appliedNotchMode.current !== notchMode) {
-							await invoke("change_notch_mode", { mode: notchMode });
-							appliedNotchMode.current = notchMode;
+						const effectiveNotchMode = notchEnabled ? notchMode : "peek";
+						if (appliedNotchMode.current !== effectiveNotchMode) {
+							await invoke("change_notch_mode", { mode: effectiveNotchMode });
+							appliedNotchMode.current = effectiveNotchMode;
 						}
 						if (cancelled) return;
 						await invoke("sync_appbar");
@@ -1689,10 +1750,11 @@ function App() {
 						initialSystemSyncDone.current = true;
 						if (wasInitialSync) {
 							if (
-								notchMode === "peek" ||
-								notchMode === "smart" ||
-								(notchMode === "work" &&
-									!(notchWorkDelayRef.current === "never" && isOverlappedRef.current))
+								notchEnabled &&
+								(notchMode === "peek" ||
+									notchMode === "smart" ||
+									(notchMode === "work" &&
+										!(notchWorkDelayRef.current === "never" && isOverlappedRef.current)))
 							) {
 								triggerEventPeek(4000);
 							}
@@ -1742,7 +1804,7 @@ function App() {
 			}
 			unlistenSplash?.();
 		};
-	}, [windowLabel, systemSettingsReady, waitForStartupSplash, dockEnabled, dockMode, notchMode]);
+	}, [windowLabel, systemSettingsReady, waitForStartupSplash, dockEnabled, dockMode, notchMode, notchEnabled]);
 
 	// Notch panel mode state: 'music', 'calendar', 'command-center', 'shelf', or 'status'
 	const [notchPanelMode, setNotchPanelMode] = useState<NotchPanelMode>("status");
@@ -2203,6 +2265,15 @@ function App() {
 		if (isOpenRef.current) {
 			const panel = asNotchPanel(notchPanelModeRef.current);
 			if (panel && rememberPanelEnabledRef.current) rememberPanelRef.current(panel);
+			if (
+				showFixedWingsRef.current &&
+				(notchPanelModeRef.current === "command-center" ||
+					notchPanelModeRef.current === "wifi" ||
+					notchPanelModeRef.current === "bluetooth" ||
+					notchPanelModeRef.current === "notifications")
+			) {
+				startRightCcClose();
+			}
 			setIsOpen(false);
 		}
 		if (showAthanBanner) {
@@ -2695,6 +2766,7 @@ function App() {
 	};
 
 	function panelAvailable(panel: NotchPanel) {
+		if (panel === "command-center") return !showFixedWingsRef.current;
 		if (panel === "calendar") return settingsCalendarEnabled;
 		if (panel === "prayer") return settingsPrayerEnabled;
 		if (panel === "tasks") return tasksConfig.enabled;
@@ -2952,7 +3024,7 @@ function App() {
 	// selected default. The controls panel is always available as a fallback.
 	const openingPanel = (): NotchPanel => {
 		const preferred = rememberPanelEnabled ? lastPanel ?? defaultPanel : defaultPanel;
-		return panelAvailable(preferred) ? preferred : "command-center";
+		return panelAvailable(preferred) ? preferred : NOTCH_PANELS.find(panelAvailable) ?? "command-center";
 	};
 
 	// Expands the notch into a panel, or into an activity's own view.
@@ -4073,23 +4145,105 @@ function App() {
 	// The pill's target geometry: the animation springs toward it, and the
 	// window region below is cut from it, so the region is already at the
 	// final size while the pill animates.
+	const showFixedWings =
+		notchEnabled &&
+		notchMode === "fixed" &&
+		notchFixedWings &&
+		isVisible &&
+		!isHidden &&
+		isReady;
+	showFixedWingsRef.current = showFixedWings;
+
+	const isRightCommandCenter =
+		showFixedWings &&
+		isOpen &&
+		(notchPanelMode === "command-center" ||
+			notchPanelMode === "wifi" ||
+			notchPanelMode === "bluetooth" ||
+			notchPanelMode === "notifications");
+	const holdRightAnchor = isRightCommandCenter || rightCcClosing;
+
+	const effectiveNotchAnchorPos: "left" | "center" | "right" = holdRightAnchor
+		? "right"
+		: showFixedWings
+			? "center"
+			: notchPosition;
+
 	const pillTargetY = !isReady
 		? 250
-		: isVisible
-			? isHidden
-				? -100
-				: notchFloating && isImpacted
-					? NOTCH_FLOAT_GAP
-					: 0
-			: -150;
+		: !notchEnabled
+			? -150
+			: isVisible
+				? isHidden
+					? -100
+					: holdRightAnchor
+						? 35
+						: showFixedWings
+							? 0
+							: notchFloating && isImpacted
+								? NOTCH_FLOAT_GAP
+								: 0
+				: -150;
+	const showNotchNav =
+		notchEnabled &&
+		isOpen &&
+		!isRightCommandCenter &&
+		notchNavPosition !== "off" &&
+		!showAthanBanner &&
+		!showClipboardPulse &&
+		!showMeetingBar &&
+		notchPanelMode !== "voice" &&
+		notchPanelMode !== "translator" &&
+		notchPanelMode !== "converter" &&
+		!(isMusicMode && !isCalendarMode);
+
+	const isIntegratedNav = showNotchNav && notchNavPosition === "integrated";
+
 	const pillTargetWidth = !isReady
 		? 34
 		: (isExpanded && isVisible && !isHidden) || showAthanBanner
-			? getDynamicWidth()
+			? getDynamicWidth() + (isIntegratedNav ? 36 : 0)
 			: isImpacted
 				? 39.1
 				: 30.6;
-	const pillTargetHeight = !isReady ? 34 : getDynamicHeight();
+	const navItems = useMemo<NotchNavItem[]>(() => {
+		const list: NotchNavItem[] = [];
+		if (!showFixedWings) list.push({ id: "command-center", label: nu.navHome });
+		if (settingsCalendarEnabled) list.push({ id: "calendar", label: nu.navCalendar });
+		if (settingsPrayerEnabled) list.push({ id: "prayer", label: nu.navPrayer });
+		if (tasksConfig.enabled) list.push({ id: "tasks", label: nu.navTasks });
+		if (aiChatConfig.enabled) list.push({ id: "ai-chat", label: nu.navAi });
+		if (settingsClipboardEnabled) list.push({ id: "clipboard", label: nu.navClipboard });
+		return list;
+	}, [
+		showFixedWings,
+		settingsCalendarEnabled,
+		settingsPrayerEnabled,
+		tasksConfig.enabled,
+		aiChatConfig.enabled,
+		settingsClipboardEnabled,
+		nu.navHome,
+		nu.navCalendar,
+		nu.navPrayer,
+		nu.navTasks,
+		nu.navAi,
+		nu.navClipboard
+	]);
+
+	const handleNavSelect = useCallback((panel: NotchNavTabId) => {
+		setNotchPanelMode(panel);
+		const remembered = asNotchPanel(panel);
+		if (remembered !== null) {
+			rememberPanel(remembered);
+		}
+		setIsOpen(true);
+	}, []);
+
+	const pillTargetHeight = !isReady
+		? 34
+		: rightCcClosing && !isOpen
+			? 0
+			: Math.max(36, getDynamicHeight() + (isIntegratedNav ? 30 : 0) - (isRightCommandCenter ? 36 : 0));
 	const pillBottomRadius =
 		isCalendarMode ||
 		notchPanelMode === "prayer" ||
@@ -4106,7 +4260,7 @@ function App() {
 		width: pillTargetWidth,
 		height: pillTargetHeight,
 		y: pillTargetY,
-		visible: isVisible && !isHidden
+		visible: notchEnabled && isVisible && !isHidden
 	};
 	// Shadow and the edge flares beside the pill.
 	pillTargetRef.current = notchPillBox(
@@ -4116,7 +4270,7 @@ function App() {
 		pillTargetWidth,
 		pillTargetHeight,
 		24,
-		notchPosition,
+		effectiveNotchAnchorPos,
 		NOTCH_EDGE_INSET
 	);
 
@@ -4127,6 +4281,11 @@ function App() {
 		if (windowLabel) reportNotchRect.current();
 	}, [
 		windowLabel,
+		notchEnabled,
+		showFixedWings,
+		notchWingActiveApp,
+		notchWingWindowControls,
+		notchWingStatus,
 		isReady,
 		isVisible,
 		isHidden,
@@ -4157,7 +4316,7 @@ function App() {
 	]);
 
 	const renderShelfBubble = (clustered: boolean) =>
-		showShelfBubble ? (
+		notchEnabled && showShelfBubble ? (
 			<motion.button
 				key="shelf-bubble"
 				ref={shelfBubbleRef}
@@ -4208,7 +4367,7 @@ function App() {
 		) : null;
 
 	const renderMusicBubble = (clustered: boolean) =>
-		showMusicBubble ? (
+		notchEnabled && showMusicBubble ? (
 			<motion.button
 				key="music-bubble"
 				ref={musicBubbleRef}
@@ -4282,18 +4441,74 @@ function App() {
 					position: "relative"
 				}}
 			>
+				{showFixedWings && (
+					<NotchFixedWings
+						notchPosition={notchPosition}
+						showActiveApp={notchWingActiveApp}
+						showWindowControls={notchWingWindowControls}
+						showStatus={notchWingStatus}
+						statusContent={
+							notchWingStatus
+								? [...statusWidgets.left, ...statusWidgets.right]
+										.map(renderStatusWidget)
+										.filter(Boolean)
+								: null
+						}
+						showCenterClock={!isOpen || holdRightAnchor}
+						centerClockText={time}
+						onOpenCenter={() => {
+							if (isOpen && !isRightCommandCenter) {
+								setIsOpen(false);
+							} else {
+								if (rightCcCloseTimerRef.current) {
+									window.clearTimeout(rightCcCloseTimerRef.current);
+									rightCcCloseTimerRef.current = null;
+								}
+								setRightCcClosing(false);
+								openNotch(openingPanel());
+							}
+						}}
+						onToggleRightControls={() => {
+							if (isRightCommandCenter) {
+								startRightCcClose();
+								setIsOpen(false);
+								setNotchPanelMode(restingModeRef.current);
+							} else {
+								if (rightCcCloseTimerRef.current) {
+									window.clearTimeout(rightCcCloseTimerRef.current);
+									rightCcCloseTimerRef.current = null;
+								}
+								setRightCcClosing(false);
+								setNotchPanelMode("command-center");
+								setIsOpen(true);
+							}
+						}}
+						isRightControlsOpen={isRightCommandCenter}
+						wifiEnabled={true}
+						bluetoothEnabled={bluetoothEnabled}
+						controlsAriaLabel={nu.navHome}
+						labels={{
+							pinTitle: t.notch.wingPinTitle,
+							unpinTitle: t.notch.wingUnpinTitle,
+							snapLeft: t.notch.wingSnapLeft,
+							snapRight: t.notch.wingSnapRight
+						}}
+						onMouseEnter={() => setIsNotchHovered(true)}
+						onMouseLeave={() => setIsNotchHovered(false)}
+					/>
+				)}
 				<div
 					className="notch-anchor"
 					style={{
-						marginLeft: notchPosition === "left" ? NOTCH_EDGE_INSET : "auto",
-						marginRight: notchPosition === "right" ? NOTCH_EDGE_INSET : "auto"
+						marginLeft: effectiveNotchAnchorPos === "left" ? NOTCH_EDGE_INSET : "auto",
+						marginRight: effectiveNotchAnchorPos === "right" ? 12 : "auto"
 					}}
 				>
 				<motion.div
 					ref={notchRef}
-					className={`zenith-notch ${isHovered ? "expanded" : ""} ${isImpacted ? "is-impacted" : ""} ${isDragHovering ? "drag-hover" : ""} ${notchPanelMode === "translator" && notchTranslation ? "is-translator" : ""} ${notchPanelMode === "converter" && notchConverterToast ? `is-converter is-converter-${notchConverterToast.status}` : ""} ${showNotificationBanner ? "is-notification-banner" : ""}`}
+					className={`zenith-notch ${isHovered ? "expanded" : ""} ${isImpacted ? "is-impacted" : ""} ${isDragHovering ? "drag-hover" : ""} ${showFixedWings ? "is-topbar-merged" : ""} ${holdRightAnchor ? "is-right-cc" : ""} ${isOpen ? "is-open" : ""} ${showNotchNav && notchNavPosition === "integrated" ? "has-integrated-nav" : ""} ${notchPanelMode === "translator" && notchTranslation ? "is-translator" : ""} ${notchPanelMode === "converter" && notchConverterToast ? `is-converter is-converter-${notchConverterToast.status}` : ""} ${showNotificationBanner ? "is-notification-banner" : ""}`}
 					onMouseEnter={() => {
-						if (notchMode === "work" && isHidden) return;
+						if (!notchEnabled || (notchMode === "work" && isHidden)) return;
 						setIsNotchHovered(true);
 					}}
 					onMouseLeave={() => setIsNotchHovered(false)}
@@ -4314,18 +4529,19 @@ function App() {
 						y: pillTargetY,
 						width: pillTargetWidth,
 						height: pillTargetHeight,
-						opacity: isVisible ? 1 : 0,
+						opacity: notchEnabled && isVisible && !rightCcClosing && (!showFixedWings || isOpen) ? 1 : 0,
 						scaleX: 1,
 						scaleY: 1,
-						borderTopLeftRadius: isImpacted && !notchFloating ? 0 : pillBottomRadius,
-						borderTopRightRadius: isImpacted && !notchFloating ? 0 : pillBottomRadius,
+						borderTopLeftRadius: (isImpacted && !notchFloating) || showFixedWings ? 0 : pillBottomRadius,
+						borderTopRightRadius: (isImpacted && !notchFloating) || showFixedWings ? 0 : pillBottomRadius,
 						borderBottomLeftRadius: pillBottomRadius,
 						borderBottomRightRadius: pillBottomRadius,
-						filter: isVisible ? "blur(0px)" : "blur(8px)",
-						pointerEvents: isVisible ? "auto" : "none"
+						filter: notchEnabled && isVisible && !rightCcClosing && (!showFixedWings || isOpen) ? "blur(0px)" : "blur(8px)",
+						pointerEvents: notchEnabled && isVisible && !rightCcClosing && (!showFixedWings || isOpen) ? "auto" : "none"
 					}}
 					onClick={(e) => {
 						e.stopPropagation();
+						if (!notchEnabled) return;
 						if (showAthanBanner) {
 							if (!isOpen) setIsOpen(true);
 							return;
@@ -4360,7 +4576,7 @@ function App() {
 						default: { type: "spring", stiffness: 500, damping: 30, mass: 1 }
 					}}
 				>
-					<EdgeSurface edge="top" flares={isImpacted && !notchFloating} />
+					<EdgeSurface edge="top" flares={isImpacted && !notchFloating && !showFixedWings} />
 					<AnimatePresence>
 						{isMusicMode && settingsAmbienceEnabled && albumArtUrl && isOpen && !isCalendarMode && (
 							<motion.div
@@ -4844,7 +5060,7 @@ function App() {
 																			</motion.div>
 																		)}
 																	</AnimatePresence>
-																) : !showCompactMusicIcons && isHovered && statusWidgets.left.length > 0 ? (
+																) : !showCompactMusicIcons && (isHovered || isOpen) && !(showFixedWings && notchWingStatus) && statusWidgets.left.length > 0 ? (
 																	<motion.div
 																		key="left-widgets"
 																		ref={leftWidgetsRef}
@@ -5021,7 +5237,7 @@ function App() {
 																			</button>
 																		</motion.div>
 																	</AnimatePresence>
-																) : !showCompactMusicIcons && isHovered && statusWidgets.right.length > 0 ? (
+																) : !showCompactMusicIcons && (isHovered || isOpen) && !(showFixedWings && notchWingStatus) && statusWidgets.right.length > 0 ? (
 																	<motion.div
 																		key="right-widgets"
 																		ref={rightWidgetsRef}
@@ -6208,11 +6424,36 @@ function App() {
 											)}
 										</motion.div>
 									)}
+								{showNotchNav && notchNavPosition === "integrated" && (
+									<NotchNavBar
+										position="integrated"
+										activeMode={notchPanelMode}
+										items={navItems}
+										onSelect={handleNavSelect}
+										dir={dir}
+									/>
+								)}
 								</AnimatePresence>
 							</motion.div>
 						)}
 					</AnimatePresence>
 				</motion.div>
+				{showNotchNav && notchNavPosition !== "integrated" && (
+					<NotchNavBar
+						position={notchNavPosition}
+						activeMode={notchPanelMode}
+						items={navItems}
+						onSelect={handleNavSelect}
+						dir={dir}
+						railRef={navRailRef}
+						onMouseEnter={() => setIsNotchHovered(true)}
+						onMouseLeave={() => setIsNotchHovered(false)}
+						style={{
+							top: pillTargetY + pillTargetHeight / 2,
+							transform: "translateY(-50%)"
+						}}
+					/>
+				)}
 				{notchPosition === "center" ? (
 					<>
 						{/* The shelf's items, as a bubble on the left of the collapsed pill */}

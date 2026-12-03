@@ -1558,3 +1558,120 @@ pub async fn get_installed_apps() -> Vec<AppInfo> {
     }
 }
 
+fn quote_shell_args(paths: &[String]) -> String {
+    paths
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| format!("\"{}\"", p.replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn build_double_null_utf16(paths: &[String]) -> Vec<u16> {
+    let mut buf = Vec::new();
+    for p in paths {
+        let trimmed = p.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        buf.extend(trimmed.encode_utf16());
+        buf.push(0);
+    }
+    buf.push(0);
+    if buf.len() == 1 {
+        buf.push(0);
+    }
+    buf
+}
+
+#[tauri::command]
+pub async fn open_files_with_app(app_path: String, file_paths: Vec<String>) -> Result<(), String> {
+    let valid_files: Vec<String> = file_paths
+        .into_iter()
+        .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).exists())
+        .collect();
+    if valid_files.is_empty() {
+        return Err("No valid files to open".into());
+    }
+    if !app_path.to_lowercase().ends_with(".lnk") && std::path::Path::new(&app_path).is_file() {
+        let mut cmd = std::process::Command::new(&app_path);
+        cmd.args(&valid_files);
+        cmd.spawn().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    use windows::core::HSTRING;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let params = quote_shell_args(&valid_files);
+    unsafe {
+        let res = ShellExecuteW(
+            None,
+            &HSTRING::from("open"),
+            &HSTRING::from(app_path),
+            &HSTRING::from(params),
+            None,
+            SW_SHOWNORMAL,
+        );
+        if (res.0 as isize) <= 32 {
+            return Err("Failed to launch app with files".into());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn move_paths_to_recycle_bin(file_paths: Vec<String>) -> Result<usize, String> {
+    let valid_files: Vec<String> = file_paths
+        .into_iter()
+        .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).exists())
+        .collect();
+    let count = valid_files.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    let wide = build_double_null_utf16(&valid_files);
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: windows::Win32::Foundation::HWND::default(),
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(wide.as_ptr()),
+        pTo: windows::core::PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        fAnyOperationsAborted: windows::core::BOOL(0),
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: windows::core::PCWSTR::null(),
+    };
+    let status = unsafe { SHFileOperationW(&mut op) };
+    if status != 0 {
+        return Err(format!("SHFileOperationW failed with code {status}"));
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+mod phase3_tests {
+    use super::{build_double_null_utf16, quote_shell_args};
+
+    #[test]
+    fn quotes_shell_args_cleanly() {
+        let args = vec![
+            "C:\\Users\\Test\\a file.txt".to_string(),
+            "D:\\work\\img.png".to_string(),
+        ];
+        assert_eq!(
+            quote_shell_args(&args),
+            "\"C:\\Users\\Test\\a file.txt\" \"D:\\work\\img.png\""
+        );
+    }
+
+    #[test]
+    fn builds_double_null_utf16_buffer() {
+        let buf = build_double_null_utf16(&["C:\\a.txt".to_string(), "D:\\b.txt".to_string()]);
+        assert_eq!(buf[buf.len() - 2..], [0, 0]);
+        assert!(buf.contains(&0));
+    }
+}
+

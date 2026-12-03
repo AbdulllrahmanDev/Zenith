@@ -7,6 +7,7 @@ import "./Dock.css";
 
 const currentWindow = getCurrentWebviewWindow();
 import { EdgeSurface } from "./components/EdgeSurface";
+import { DockFixedWings } from "./dock/components/DockFixedWings";
 import { initTheme } from "./theme";
 import {
 	settingsStore,
@@ -24,6 +25,16 @@ import {
 	type TrayApp
 } from "./dockApps";
 import { driveLetter, hideDrive, removeCustomFolder, type DockExtra } from "./dockExtras";
+import {
+	addAppToStack,
+	deleteDockStack,
+	parseDockSpacers,
+	parseDockStacks,
+	removeAppFromStack,
+	serializeDockSpacers,
+	serializeDockStacks,
+	toggleDockSpacer
+} from "./dock/dockStacks";
 import { createRegionSender, measureElements, padRect, type RegionRect } from "./windowRegion";
 
 // Host processes (Edge/Chrome/Brave/ApplicationFrameHost) run every PWA/UWP
@@ -184,6 +195,19 @@ const Dock = memo(function Dock() {
 	const dockIconOnly = useSetting("zenith-dock-icon-only");
 	const dockSeparatorEnabled = useSetting("zenith-dock-separator-enabled");
 	const dockAdaptive = useSetting("zenith-dock-adaptive");
+	const dockFixedWings = useSetting("zenith-dock-fixed-wings");
+	const dockWingTray = useSetting("zenith-dock-wing-tray");
+	const dockWingMedia = useSetting("zenith-dock-wing-media");
+	const dockFullWidth = useSetting("zenith-dock-full-width");
+	const dockStacksEnabled = useSetting("zenith-dock-stacks-enabled");
+	const dockDragDropOpen = useSetting("zenith-dock-drag-drop-open");
+	const dockWindowActions = useSetting("zenith-dock-window-actions");
+	const dockStacksRaw = useSetting("zenith-dock-stacks");
+	const dockSpacersRaw = useSetting("zenith-dock-spacers");
+	const dockStacks = useMemo(() => parseDockStacks(dockStacksRaw), [dockStacksRaw]);
+	const dockSpacers = useMemo(() => parseDockSpacers(dockSpacersRaw), [dockSpacersRaw]);
+	const [openStackId, setOpenStackId] = useState<string | null>(null);
+	const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 	const dockIsolation = useSetting("zenith-dock-isolation");
 	const [currentMonitorId, setCurrentMonitorId] = useState<string | null>(null);
 	const dockTaskView = useSetting("zenith-dock-task-view");
@@ -296,7 +320,13 @@ const Dock = memo(function Dock() {
 	// standard maximized window is in the foreground, so the reserved strip no
 	// longer looks like a cut-out around the centered pill.
 	const isAdaptive =
-		dockAdaptive && dockMode === "fixed" && isMaximized && isExpanded && !isHidden && isVisible;
+		(dockFullWidth || (dockAdaptive && isMaximized)) &&
+		dockMode === "fixed" &&
+		isExpanded &&
+		!isHidden &&
+		isVisible;
+	const showDockWings =
+		dockMode === "fixed" && dockFixedWings && isExpanded && !isHidden && isVisible;
 	// Nearly full width — 24px margin per side at the visual (scaled) size.
 	// Pre-transform: visual = width * scale, so width = (viewport - 48*scale) / scale.
 	const adaptiveWidth = (viewportWidth - 48 * scale) / scale;
@@ -365,9 +395,11 @@ const Dock = memo(function Dock() {
 				const hasPreview = !!previewData;
 				invoke("update_dock_rect", {
 					rect: {
-						x: Math.round(rect.x) - (hasPreview ? 500 : 0),
+						x: showDockWings ? 0 : Math.round(rect.x) - (hasPreview ? 500 : 0),
 						y: Math.round(rect.y) - (hasPreview ? 320 : 0),
-						width: Math.round(rect.width) + (hasPreview ? 1000 : 0),
+						width: showDockWings
+							? window.innerWidth
+							: Math.round(rect.width) + (hasPreview ? 1000 : 0),
 						height: Math.round(rect.height) + (hasPreview ? 320 : 0)
 					}
 				}).catch(() => {});
@@ -383,7 +415,7 @@ const Dock = memo(function Dock() {
 			window.removeEventListener("resize", updateRect);
 			observer.disconnect();
 		};
-	}, [pinnedApps, activeApps, isHidden, previewData, scale]);
+	}, [pinnedApps, activeApps, isHidden, previewData, scale, showDockWings]);
 
 	useEffect(() => {
 		const unsubStoreSync = subscribeTauriSettingsSync();
@@ -895,6 +927,7 @@ const Dock = memo(function Dock() {
 				[".preview-tooltip", 40],
 				[".context-menu", 34],
 				[".submenu", 34],
+				[".dock-stack-popover", 24],
 				[".dock-toast", 20]
 			])
 		);
@@ -1180,6 +1213,71 @@ const Dock = memo(function Dock() {
 		};
 	}, [hoveredApp, isDragging, dockItems]);
 
+	useEffect(() => {
+		if (!dockDragDropOpen) {
+			setDropTargetKey(null);
+			return;
+		}
+		let cancelled = false;
+		let unlisten: (() => void) | undefined;
+		currentWindow
+			.onDragDropEvent(async (event) => {
+				if (cancelled) return;
+				const payload = event.payload;
+				if (payload.type === "leave") {
+					setDropTargetKey(null);
+					return;
+				}
+				const x = payload.position.x / scale;
+				const y = payload.position.y / scale;
+				const el = document.elementFromPoint(x, y) as HTMLElement | null;
+				const recycleEl = el?.closest("[data-drop-recycle-bin]") as HTMLElement | null;
+				const appEl = el?.closest("[data-drop-app-path]") as HTMLElement | null;
+				const targetKey = recycleEl
+					? "__recycle_bin__"
+					: appEl?.getAttribute("data-drop-app-path") ?? null;
+
+				if (payload.type === "over" || payload.type === "enter") {
+					setDropTargetKey(targetKey);
+					return;
+				}
+				if (payload.type === "drop") {
+					setDropTargetKey(null);
+					const paths = payload.paths ?? [];
+					if (paths.length === 0) return;
+					if (recycleEl) {
+						try {
+							const moved = await invoke<number>("move_paths_to_recycle_bin", {
+								filePaths: paths
+							});
+							if (moved > 0) showActionError(t.dockUi.movedToRecycleBin(moved));
+						} catch {
+							showActionError(t.dockUi.actionError);
+						}
+					} else if (appEl) {
+						const appPath = appEl.getAttribute("data-drop-app-path");
+						const appName = appEl.getAttribute("data-drop-app-name") || "";
+						if (!appPath) return;
+						try {
+							await invoke("open_files_with_app", { appPath, filePaths: paths });
+							if (appName) showActionError(t.dockUi.openedWithApp(appName));
+						} catch {
+							showActionError(t.dockUi.actionError);
+						}
+					}
+				}
+			})
+			.then((fn) => {
+				if (cancelled) fn();
+				else unlisten = fn;
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+			unlisten?.();
+		};
+	}, [dockDragDropOpen, scale, t]);
+
 	const iconVariants = {
 		idle: { y: 0, scale: 1 },
 		hover: { y: -5, scale: 1.1 },
@@ -1194,7 +1292,8 @@ const Dock = memo(function Dock() {
 			initial={{ opacity: 0, scale: 0 }}
 			animate={{ opacity: 1, scale: 1 }}
 			exit={{ opacity: 0, scale: 0, transition: { duration: 0.12 } }}
-			className="dock-icon-wrapper"
+			className={`dock-icon-wrapper${extra.kind === "recycle-bin" && dropTargetKey === "__recycle_bin__" ? " is-drop-target" : ""}`}
+			data-drop-recycle-bin={extra.kind === "recycle-bin" ? "true" : undefined}
 			onContextMenu={(e) => handleExtraContextMenu(e, extra)}
 			onMouseEnter={() => setHoveredApp(extra.id)}
 			onMouseLeave={() => {
@@ -1229,6 +1328,24 @@ const Dock = memo(function Dock() {
 
 	return (
 		<div className={`dock-container ${isDragging ? "dragging" : ""}`} onClick={closeMenu}>
+			{showDockWings && (
+				<DockFixedWings
+					showTray={dockWingTray}
+					showMedia={dockWingMedia}
+					fullWidth={isAdaptive}
+					scale={scale}
+					lang={dir === "rtl" ? "ar" : "en"}
+					labels={{
+						sound: t.dock.wingSound,
+						notifications: t.dock.wingNotifications,
+						tray: t.dock.wingTrayBtn,
+						playPause: t.dock.wingPlayPause,
+						next: t.dock.wingNext
+					}}
+					onMouseEnter={() => setIsDockHovered(true)}
+					onMouseLeave={() => setIsDockHovered(false)}
+				/>
+			)}
 			<div
 				style={{
 					width: "100%",
@@ -1409,7 +1526,13 @@ const Dock = memo(function Dock() {
 									onReorder={handleReorder}
 									className="dock-reorder-group"
 								>
-									{pinnedItems.map((app) => (
+									{pinnedItems
+										.filter(
+											(app) =>
+												!dockStacksEnabled ||
+												!dockStacks.some((s) => s.appKeys.includes(itemKey(app)))
+										)
+										.map((app) => (
 										<Reorder.Item
 											as="div"
 											key={itemKey(app)}
@@ -1432,7 +1555,9 @@ const Dock = memo(function Dock() {
 											}}
 										>
 											<motion.div
-												className="dock-icon-wrapper"
+												className={`dock-icon-wrapper${dropTargetKey === app.path ? " is-drop-target" : ""}`}
+												data-drop-app-path={app.path}
+												data-drop-app-name={app.name}
 												initial={ITEM_INITIAL}
 												animate={ITEM_ANIMATE}
 												exit={ITEM_EXIT}
@@ -1474,6 +1599,34 @@ const Dock = memo(function Dock() {
 																		>
 																			<img src={prev.image} alt={`Preview ${idx}`} />
 																			<div className="preview-label">{prev.title || app.name}</div>
+																			{dockWindowActions && (
+																				<>
+																					<button
+																						className="preview-action-btn preview-pin-btn"
+																						onClick={(e) => {
+																							e.stopPropagation();
+																							invoke("toggle_window_topmost", { hwnd: prev.hwnd }).catch(
+																								showActionError
+																							);
+																						}}
+																						title={t.dockUi.pinWindow}
+																					>
+																						📌
+																					</button>
+																					<button
+																						className="preview-action-btn preview-move-btn"
+																						onClick={(e) => {
+																							e.stopPropagation();
+																							invoke("move_window_to_next_display", { hwnd: prev.hwnd }).catch(
+																								showActionError
+																							);
+																						}}
+																						title={t.dockUi.moveToNextDisplay}
+																					>
+																						⇄
+																					</button>
+																				</>
+																			)}
 																			<button
 																				className="preview-close-btn"
 																				onClick={(e) => handleClosePreview(e, prev.hwnd)}
@@ -1564,9 +1717,100 @@ const Dock = memo(function Dock() {
 													/>
 												)}
 											</motion.div>
+											{dockStacksEnabled && dockSpacers.includes(itemKey(app)) && (
+												<div className="dock-custom-spacer" role="separator" aria-orientation="vertical" />
+											)}
 										</Reorder.Item>
 									))}
 								</Reorder.Group>
+								{dockStacksEnabled &&
+									dockStacks.map((stack) => {
+										const stackApps = stack.appKeys
+											.map((k) => pinnedItems.find((p) => itemKey(p) === k))
+											.filter((p): p is AppInfo => !!p);
+										if (stackApps.length === 0) return null;
+										const isStackOpen = openStackId === stack.id;
+										return (
+											<div key={stack.id} className="dock-icon-wrapper dock-stack-wrapper">
+												<button
+													type="button"
+													className={`dock-stack-tile${isStackOpen ? " is-open" : ""}`}
+													title={stack.name}
+													onClick={(e) => {
+														e.stopPropagation();
+														setOpenStackId(isStackOpen ? null : stack.id);
+													}}
+												>
+													{stackApps.slice(0, 4).map((sa) => (
+														<img
+															key={itemKey(sa)}
+															src={iconsRef.current[sa.path] || ""}
+															alt={sa.name}
+															draggable={false}
+														/>
+													))}
+												</button>
+												{isStackOpen && (
+													<div className="dock-stack-popover" onClick={(e) => e.stopPropagation()}>
+														<div className="dock-stack-popover-header">
+															<span>{stack.name}</span>
+															<button
+																type="button"
+																className="dock-stack-delete-btn"
+																title={t.dockUi.deleteStack}
+																onClick={() => {
+																	const next = serializeDockStacks(
+																		deleteDockStack(dockStacks, stack.id)
+																	);
+																	invoke("save_setting", {
+																		key: "zenith-dock-stacks",
+																		value: next
+																	}).catch(showActionError);
+																	setOpenStackId(null);
+																}}
+															>
+																×
+															</button>
+														</div>
+														<div className="dock-stack-grid">
+															{stackApps.map((sa) => (
+																<div key={itemKey(sa)} className="dock-stack-item">
+																	<button
+																		type="button"
+																		className="dock-stack-item-btn"
+																		onClick={() => {
+																			handleAppClick(sa);
+																			setOpenStackId(null);
+																		}}
+																		title={sa.name}
+																	>
+																		<img src={iconsRef.current[sa.path] || ""} alt={sa.name} draggable={false} />
+																		<span>{sa.name}</span>
+																	</button>
+																	<button
+																		type="button"
+																		className="dock-stack-item-remove"
+																		title={t.dockUi.removeFromStack}
+																		onClick={() => {
+																			const next = serializeDockStacks(
+																				removeAppFromStack(dockStacks, itemKey(sa))
+																			);
+																			invoke("save_setting", {
+																				key: "zenith-dock-stacks",
+																				value: next
+																			}).catch(showActionError);
+																		}}
+																	>
+																		×
+																	</button>
+																</div>
+															))}
+														</div>
+													</div>
+												)}
+											</div>
+										);
+									})}
 
 								{dockSeparatorEnabled &&
 									unpinnedItems.length > 0 &&
@@ -1962,6 +2206,72 @@ const Dock = memo(function Dock() {
 											>
 												{t.dockUi.menu.openNewInstance}
 											</div>
+										)}
+										{dockWindowActions && app.is_running && app.hwnd && (
+											<>
+												<div
+													className="menu-item"
+													onClick={() => {
+														invoke("toggle_window_topmost", { hwnd: app.hwnd }).catch(showActionError);
+														closeMenu();
+													}}
+												>
+													{t.dockUi.pinWindow}
+												</div>
+												<div
+													className="menu-item"
+													onClick={() => {
+														invoke("move_window_to_next_display", { hwnd: app.hwnd }).catch(
+															showActionError
+														);
+														closeMenu();
+													}}
+												>
+													{t.dockUi.moveToNextDisplay}
+												</div>
+											</>
+										)}
+										{dockStacksEnabled && app.is_pinned && app.path !== "start" && (
+											<>
+												<div className="menu-divider" />
+												<div
+													className="menu-item"
+													onClick={() => {
+														const next = serializeDockSpacers(
+															toggleDockSpacer(dockSpacers, itemKey(app))
+														);
+														invoke("save_setting", {
+															key: "zenith-dock-spacers",
+															value: next
+														}).catch(showActionError);
+														closeMenu();
+													}}
+												>
+													{dockSpacers.includes(itemKey(app))
+														? t.dockUi.removeSpacer
+														: t.dockUi.addSpacer}
+												</div>
+												<div
+													className="menu-item"
+													onClick={() => {
+														const next = serializeDockStacks(
+															addAppToStack(
+																dockStacks,
+																itemKey(app),
+																dockStacks[0]?.id ?? null,
+																t.dockUi.stackDefaultName
+															)
+														);
+														invoke("save_setting", {
+															key: "zenith-dock-stacks",
+															value: next
+														}).catch(showActionError);
+														closeMenu();
+													}}
+												>
+													{dockStacks.length > 0 ? t.dockUi.addToStack : t.dockUi.createStack}
+												</div>
+											</>
 										)}
 									</>
 								);

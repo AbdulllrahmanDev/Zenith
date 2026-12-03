@@ -123,6 +123,20 @@ interface DockTabProps {
 	toggleDockSeparator: () => void;
 	dockAdaptive: boolean;
 	toggleDockAdaptive: () => void;
+	dockFixedWings: boolean;
+	toggleDockFixedWings: () => void;
+	dockWingTray: boolean;
+	toggleDockWingTray: () => void;
+	dockWingMedia: boolean;
+	toggleDockWingMedia: () => void;
+	dockFullWidth: boolean;
+	toggleDockFullWidth: () => void;
+	dockStacksEnabled: boolean;
+	toggleDockStacksEnabled: () => void;
+	dockDragDropOpen: boolean;
+	toggleDockDragDropOpen: () => void;
+	dockWindowActions: boolean;
+	toggleDockWindowActions: () => void;
 	dockWinNumberEnabled: boolean;
 	toggleDockWinNumber: () => void;
 	dockExtrasPosition: string;
@@ -169,6 +183,20 @@ export function DockTab({
 	toggleDockSeparator,
 	dockAdaptive,
 	toggleDockAdaptive,
+	dockFixedWings,
+	toggleDockFixedWings,
+	dockWingTray,
+	toggleDockWingTray,
+	dockWingMedia,
+	toggleDockWingMedia,
+	dockFullWidth,
+	toggleDockFullWidth,
+	dockStacksEnabled,
+	toggleDockStacksEnabled,
+	dockDragDropOpen,
+	toggleDockDragDropOpen,
+	dockWindowActions,
+	toggleDockWindowActions,
 	dockWinNumberEnabled,
 	toggleDockWinNumber,
 	dockExtrasPosition,
@@ -335,7 +363,6 @@ export function DockTab({
 							icon={Keyboard}
 							label={d.winNumberShortcuts}
 							desc={d.winNumberShortcutsDesc}
-							divider={dockMode === "fixed"}
 						>
 							<label className="toggle-switch">
 								<input
@@ -347,18 +374,119 @@ export function DockTab({
 							</label>
 						</SettingRow>
 
+						<SettingRow icon={LayoutPanelLeft} label={d.stacksEnabled} desc={d.stacksEnabledDesc}>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={dockStacksEnabled}
+									onChange={toggleDockStacksEnabled}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow icon={FolderOpen} label={d.dragDropOpen} desc={d.dragDropOpenDesc}>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={dockDragDropOpen}
+									onChange={toggleDockDragDropOpen}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							icon={Maximize2}
+							label={d.windowActions}
+							desc={d.windowActionsDesc}
+							divider={dockMode === "fixed"}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									checked={dockWindowActions}
+									onChange={toggleDockWindowActions}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
 						{dockMode === "fixed" && (
-							<SettingRow
-								icon={Maximize2}
-								label={d.adaptiveMode}
-								desc={d.adaptiveModeDesc}
-								divider={false}
-							>
-								<label className="toggle-switch">
-									<input type="checkbox" checked={dockAdaptive} onChange={toggleDockAdaptive} />
-									<span className="slider"></span>
-								</label>
-							</SettingRow>
+							<>
+								<SettingRow
+									icon={Maximize2}
+									label={d.adaptiveMode}
+									desc={d.adaptiveModeDesc}
+								>
+									<label className="toggle-switch">
+										<input type="checkbox" checked={dockAdaptive} onChange={toggleDockAdaptive} />
+										<span className="slider"></span>
+									</label>
+								</SettingRow>
+
+								<SettingRow
+									icon={Maximize2}
+									label={d.alwaysFullWidth}
+									desc={d.alwaysFullWidthDesc}
+								>
+									<label className="toggle-switch">
+										<input
+											type="checkbox"
+											checked={dockFullWidth}
+											onChange={toggleDockFullWidth}
+										/>
+										<span className="slider"></span>
+									</label>
+								</SettingRow>
+
+								<SettingRow
+									icon={LayoutPanelLeft}
+									label={d.fixedWings}
+									desc={d.fixedWingsDesc}
+									divider={dockFixedWings}
+								>
+									<label className="toggle-switch">
+										<input
+											type="checkbox"
+											checked={dockFixedWings}
+											onChange={toggleDockFixedWings}
+										/>
+										<span className="slider"></span>
+									</label>
+								</SettingRow>
+
+								{dockFixedWings && (
+									<>
+										<SettingRow icon={Timer} label={d.wingTray} desc={d.wingTrayDesc}>
+											<label className="toggle-switch">
+												<input
+													type="checkbox"
+													checked={dockWingTray}
+													onChange={toggleDockWingTray}
+												/>
+												<span className="slider"></span>
+											</label>
+										</SettingRow>
+
+										<SettingRow
+											icon={Sparkles}
+											label={d.wingMedia}
+											desc={d.wingMediaDesc}
+											divider={false}
+										>
+											<label className="toggle-switch">
+												<input
+													type="checkbox"
+													checked={dockWingMedia}
+													onChange={toggleDockWingMedia}
+												/>
+												<span className="slider"></span>
+											</label>
+										</SettingRow>
+									</>
+								)}
+							</>
 						)}
 
 						<SettingRow

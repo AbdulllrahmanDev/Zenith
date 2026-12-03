@@ -131,6 +131,19 @@ export function useSettings() {
 	);
 	const cornersEnabled = useSetting("zenith-corners-enabled");
 	const notchFloating = useSetting("zenith-notch-floating");
+	const dockFixedWings = useSetting("zenith-dock-fixed-wings");
+	const dockWingTray = useSetting("zenith-dock-wing-tray");
+	const dockWingMedia = useSetting("zenith-dock-wing-media");
+	const dockFullWidth = useSetting("zenith-dock-full-width");
+	const dockStacksEnabled = useSetting("zenith-dock-stacks-enabled");
+	const dockDragDropOpen = useSetting("zenith-dock-drag-drop-open");
+	const dockWindowActions = useSetting("zenith-dock-window-actions");
+	const notchEnabled = useSetting("zenith-notch-enabled");
+	const notchFixedWings = useSetting("zenith-notch-fixed-wings");
+	const notchWingActiveApp = useSetting("zenith-notch-wing-active-app");
+	const notchWingWindowControls = useSetting("zenith-notch-wing-window-controls");
+	const notchWingStatus = useSetting("zenith-notch-wing-status");
+	const notchNavPosition = useSetting("zenith-notch-nav-position");
 	const showUpdateIndicator = useSetting("zenith-show-update-indicator");
 	const timeFormat24h = useSetting("zenith-time-format-24h");
 	const [tempUnitFahrenheit, setTempUnitFahrenheit] = useState(false);
@@ -1718,6 +1731,32 @@ export function useSettings() {
 		saveSetting("zenith-notch-floating", String(next));
 	};
 
+	const toggleNotch = () => {
+		saveSetting("zenith-notch-enabled", String(!notchEnabled));
+	};
+
+	const toggleNotchFixedWings = () => {
+		saveSetting("zenith-notch-fixed-wings", String(!notchFixedWings));
+	};
+
+	const toggleNotchWingActiveApp = () => {
+		saveSetting("zenith-notch-wing-active-app", String(!notchWingActiveApp));
+	};
+
+	const toggleNotchWingWindowControls = () => {
+		saveSetting("zenith-notch-wing-window-controls", String(!notchWingWindowControls));
+	};
+
+	const toggleNotchWingStatus = () => {
+		saveSetting("zenith-notch-wing-status", String(!notchWingStatus));
+	};
+
+	const handleNotchNavPositionChange = (
+		pos: "integrated" | "right" | "left" | "off"
+	) => {
+		saveSetting("zenith-notch-nav-position", pos);
+	};
+
 	const toggleUpdateIndicator = () => {
 		const next = !showUpdateIndicator;
 		saveSetting("zenith-show-update-indicator", String(next));
@@ -1761,6 +1800,34 @@ export function useSettings() {
 	const handleStartIconChange = (icon: string) => {
 		setStartIcon(icon);
 		saveSetting("zenith-start-icon", icon);
+	};
+
+	const toggleDockFixedWings = () => {
+		saveSetting("zenith-dock-fixed-wings", String(!dockFixedWings));
+	};
+
+	const toggleDockWingTray = () => {
+		saveSetting("zenith-dock-wing-tray", String(!dockWingTray));
+	};
+
+	const toggleDockWingMedia = () => {
+		saveSetting("zenith-dock-wing-media", String(!dockWingMedia));
+	};
+
+	const toggleDockFullWidth = () => {
+		saveSetting("zenith-dock-full-width", String(!dockFullWidth));
+	};
+
+	const toggleDockStacksEnabled = () => {
+		saveSetting("zenith-dock-stacks-enabled", String(!dockStacksEnabled));
+	};
+
+	const toggleDockDragDropOpen = () => {
+		saveSetting("zenith-dock-drag-drop-open", String(!dockDragDropOpen));
+	};
+
+	const toggleDockWindowActions = () => {
+		saveSetting("zenith-dock-window-actions", String(!dockWindowActions));
 	};
 
 	const toggleDockAdaptive = () => {
@@ -2358,6 +2425,18 @@ export function useSettings() {
 		toggleCorners,
 		notchFloating,
 		toggleNotchFloating,
+		notchEnabled,
+		toggleNotch,
+		notchFixedWings,
+		toggleNotchFixedWings,
+		notchWingActiveApp,
+		toggleNotchWingActiveApp,
+		notchWingWindowControls,
+		toggleNotchWingWindowControls,
+		notchWingStatus,
+		toggleNotchWingStatus,
+		notchNavPosition,
+		handleNotchNavPositionChange,
 
 		// Theme
 		themeMode,
@@ -2474,6 +2553,20 @@ export function useSettings() {
 		handleStartIconChange,
 		dockAdaptive,
 		toggleDockAdaptive,
+		dockFixedWings,
+		toggleDockFixedWings,
+		dockWingTray,
+		toggleDockWingTray,
+		dockWingMedia,
+		toggleDockWingMedia,
+		dockFullWidth,
+		toggleDockFullWidth,
+		dockStacksEnabled,
+		toggleDockStacksEnabled,
+		dockDragDropOpen,
+		toggleDockDragDropOpen,
+		dockWindowActions,
+		toggleDockWindowActions,
 		dockWinNumberEnabled,
 		toggleDockWinNumber,
 		dockExtrasPosition,

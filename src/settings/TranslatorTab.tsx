@@ -8,7 +8,7 @@ import {
 	PanelTop,
 	Power,
 	Sliders,
-	Sparkles,
+	TextSelect,
 	Type
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
@@ -72,16 +72,7 @@ const TARGET_LANGUAGE_KEYS = [
 export function TranslatorTab(props: TranslatorTabProps) {
 	const { t, dir } = useI18n();
 	const tr = t.translatorSettings;
-	const ai = t.aiSettings;
 	const [recordingField, setRecordingField] = useState<string | null>(null);
-
-	const activeAiSummary = (() => {
-		if (props.translatorEngine === "local") return ai.providerLocal;
-		if (props.translatorProvider === "groq") return ai.providerGroq;
-		if (props.translatorProvider === "openai") return ai.providerOpenai;
-		if (props.translatorProvider === "custom") return ai.providerCustom;
-		return ai.providerGemini;
-	})();
 
 	return (
 		<div className="tab-content translator-tab" dir={dir}>
@@ -104,7 +95,7 @@ export function TranslatorTab(props: TranslatorTabProps) {
 				<SettingRow
 					icon={ZenithAiIcon}
 					label={tr.aiManagedTitle}
-					desc={`${tr.aiManagedDesc} (${activeAiSummary})`}
+					desc={tr.aiManagedDesc}
 				>
 					<button
 						type="button"
@@ -190,7 +181,7 @@ export function TranslatorTab(props: TranslatorTabProps) {
 					</label>
 				</SettingRow>
 
-				<SettingRow icon={Sparkles} label={tr.selectAllFallback} desc={tr.selectAllFallbackDesc}>
+				<SettingRow icon={TextSelect} label={tr.selectAllFallback} desc={tr.selectAllFallbackDesc}>
 					<label className="toggle-switch">
 						<input
 							type="checkbox"

@@ -905,3 +905,339 @@ pub(super) fn toggle_start_menu(app: &AppHandle) {
     });
 }
 
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ActiveWindowInfo {
+    pub hwnd: isize,
+    pub app_name: String,
+    pub title: String,
+    pub is_topmost: bool,
+}
+
+fn format_app_display_name(exe_path: &str, title: &str) -> String {
+    let file = exe_path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let stem = file
+        .strip_suffix(".exe")
+        .or_else(|| file.strip_suffix(".EXE"))
+        .unwrap_or(file)
+        .trim();
+    if stem.is_empty() {
+        return title.trim().to_string();
+    }
+    if stem.chars().all(|c| !c.is_uppercase()) {
+        let mut chars = stem.chars();
+        if let Some(first) = chars.next() {
+            return format!("{}{}", first.to_uppercase(), chars.as_str());
+        }
+    }
+    stem.to_string()
+}
+
+fn compute_snap_rect(
+    work_left: i32,
+    work_top: i32,
+    work_right: i32,
+    work_bottom: i32,
+    side: &str,
+) -> (i32, i32, i32, i32) {
+    let total_w = (work_right - work_left).max(1);
+    let total_h = (work_bottom - work_top).max(1);
+    let half_w = (total_w / 2).max(1);
+    if side == "right" {
+        (work_left + half_w, work_top, total_w - half_w, total_h)
+    } else {
+        (work_left, work_top, half_w, total_h)
+    }
+}
+
+#[tauri::command]
+pub fn get_active_window_info() -> Option<ActiveWindowInfo> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
+        GWL_EXSTYLE, WS_EX_TOPMOST,
+    };
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+
+        let mut title_buf = [0u16; 256];
+        let title_len = GetWindowTextW(fg, &mut title_buf);
+        let title = if title_len > 0 {
+            String::from_utf16_lossy(&title_buf[..title_len as usize])
+        } else {
+            String::new()
+        };
+
+        let mut exe_path = String::new();
+        if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut buf = [0u16; 260];
+            let mut len = buf.len() as u32;
+            if QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok()
+            {
+                exe_path = String::from_utf16_lossy(&buf[..len as usize]);
+            }
+            let _ = CloseHandle(process);
+        }
+
+        let app_name = format_app_display_name(&exe_path, &title);
+        if app_name.is_empty() {
+            return None;
+        }
+        let ex_style = GetWindowLongW(fg, GWL_EXSTYLE) as u32;
+        let is_topmost = (ex_style & WS_EX_TOPMOST.0) != 0;
+
+        Some(ActiveWindowInfo {
+            hwnd: fg.0 as isize,
+            app_name,
+            title,
+            is_topmost,
+        })
+    }
+}
+
+#[tauri::command]
+pub fn toggle_window_topmost(hwnd: isize) -> Result<bool, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, IsWindow, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+    };
+
+    if hwnd == 0 {
+        return Err("Invalid window handle".into());
+    }
+    let handle = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(handle)).as_bool() {
+            return Err("Window no longer exists".into());
+        }
+        let ex_style = GetWindowLongW(handle, GWL_EXSTYLE) as u32;
+        let is_topmost = (ex_style & WS_EX_TOPMOST.0) != 0;
+        let next_topmost = !is_topmost;
+        let insert_after = if next_topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        SetWindowPos(
+            handle,
+            Some(insert_after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(next_topmost)
+    }
+}
+
+#[tauri::command]
+pub fn snap_active_window(hwnd: isize, side: String) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindow, IsZoomed, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
+    };
+
+    if hwnd == 0 {
+        return Err("Invalid window handle".into());
+    }
+    let handle = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(handle)).as_bool() {
+            return Err("Window no longer exists".into());
+        }
+        if IsZoomed(handle).as_bool() {
+            let _ = ShowWindow(handle, SW_RESTORE);
+        }
+        let monitor = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("Failed to query monitor work area".into());
+        }
+        let (x, y, w, h) = compute_snap_rect(
+            info.rcWork.left,
+            info.rcWork.top,
+            info.rcWork.right,
+            info.rcWork.bottom,
+            &side,
+        );
+        SetWindowPos(handle, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn compute_next_monitor_rect(
+    win_rect: (i32, i32, i32, i32),
+    src_work: (i32, i32, i32, i32),
+    dst_work: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    let win_w = (win_rect.2 - win_rect.0).max(200);
+    let win_h = (win_rect.3 - win_rect.1).max(150);
+    let dst_w = (dst_work.2 - dst_work.0).max(200);
+    let dst_h = (dst_work.3 - dst_work.1).max(150);
+    let w = win_w.min(dst_w);
+    let h = win_h.min(dst_h);
+    let rel_x = win_rect.0 - src_work.0;
+    let rel_y = win_rect.1 - src_work.1;
+    let x = (dst_work.0 + rel_x).clamp(dst_work.0, (dst_work.2 - w).max(dst_work.0));
+    let y = (dst_work.1 + rel_y).clamp(dst_work.1, (dst_work.3 - h).max(dst_work.1));
+    (x, y, w, h)
+}
+
+#[tauri::command]
+pub fn move_window_to_next_display(hwnd: isize) -> Result<(), String> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, IsWindow, IsZoomed, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER,
+        SW_MAXIMIZE, SW_RESTORE,
+    };
+
+    unsafe extern "system" fn enum_mon_cb(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rc: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let list = &mut *(data.0 as *mut Vec<HMONITOR>);
+        list.push(hmon);
+        BOOL(1)
+    }
+
+    if hwnd == 0 {
+        return Err("Invalid window handle".into());
+    }
+    let handle = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(handle)).as_bool() {
+            return Err("Window no longer exists".into());
+        }
+        let mut monitors: Vec<HMONITOR> = Vec::new();
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_mon_cb),
+            LPARAM(&mut monitors as *mut Vec<HMONITOR> as isize),
+        );
+        if monitors.len() <= 1 {
+            return Ok(());
+        }
+        let current = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
+        let idx = monitors.iter().position(|&m| m == current).unwrap_or(0);
+        let next_mon = monitors[(idx + 1) % monitors.len()];
+
+        let mut src_info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut dst_info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(current, &mut src_info).as_bool()
+            || !GetMonitorInfoW(next_mon, &mut dst_info).as_bool()
+        {
+            return Err("Failed to query monitor info".into());
+        }
+
+        let was_zoomed = IsZoomed(handle).as_bool();
+        if was_zoomed {
+            let _ = ShowWindow(handle, SW_RESTORE);
+        }
+        let mut wr = RECT::default();
+        if GetWindowRect(handle, &mut wr).is_err() {
+            return Err("Failed to read window rect".into());
+        }
+        let (x, y, w, h) = compute_next_monitor_rect(
+            (wr.left, wr.top, wr.right, wr.bottom),
+            (
+                src_info.rcWork.left,
+                src_info.rcWork.top,
+                src_info.rcWork.right,
+                src_info.rcWork.bottom,
+            ),
+            (
+                dst_info.rcWork.left,
+                dst_info.rcWork.top,
+                dst_info.rcWork.right,
+                dst_info.rcWork.bottom,
+            ),
+        );
+        SetWindowPos(handle, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+            .map_err(|e| e.to_string())?;
+        if was_zoomed {
+            let _ = ShowWindow(handle, SW_MAXIMIZE);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compute_next_monitor_rect, compute_snap_rect, format_app_display_name};
+
+    #[test]
+    fn formats_app_display_name_from_exe_or_title() {
+        assert_eq!(
+            format_app_display_name("C:\\Program Files\\Google\\Chrome\\chrome.exe", "Tab"),
+            "Chrome"
+        );
+        assert_eq!(
+            format_app_display_name("C:\\Tools\\Zenith.EXE", "Zenith"),
+            "Zenith"
+        );
+        assert_eq!(format_app_display_name("", "  Notepad  "), "Notepad");
+    }
+
+    #[test]
+    fn computes_left_and_right_snap_rects() {
+        assert_eq!(compute_snap_rect(0, 36, 1920, 1040, "left"), (0, 36, 960, 1004));
+        assert_eq!(
+            compute_snap_rect(0, 36, 1920, 1040, "right"),
+            (960, 36, 960, 1004)
+        );
+    }
+
+    #[test]
+    fn computes_next_monitor_rect_clamped_to_dst() {
+        assert_eq!(
+            compute_next_monitor_rect((100, 100, 900, 700), (0, 0, 1920, 1040), (1920, 0, 3840, 1040)),
+            (2020, 100, 800, 600)
+        );
+    }
+}
+
