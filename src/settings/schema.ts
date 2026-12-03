@@ -66,6 +66,7 @@ export const SETTINGS_SCHEMA = {
 	"zenith-show-update-indicator": boolSetting(true),
 	"zenith-time-format-24h": boolSetting(false),
 	"zenith-low-battery-threshold": numSetting(20, { int: true, min: 5, max: 50 }),
+	"zenith-notifications-muted-apps": strSetting("[]"),
 
 	// Overlays / Side HUDs
 	"zenith-volume-overlay-enabled": boolSetting(true),

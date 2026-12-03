@@ -13,10 +13,10 @@ import {
 	Link2,
 	Pin,
 	PinOff,
+	ScanText,
 	Search,
 	Share2,
 	ShieldCheck,
-	Sparkles,
 	Trash2,
 	X
 } from "lucide-react";
@@ -57,6 +57,8 @@ export function ClipboardNotchPanel({
 	const [query, setQuery] = useState("");
 	const [pastedId, setPastedId] = useState<string | null>(null);
 	const [translatingId, setTranslatingId] = useState<string | null>(null);
+	const [ocrBusyId, setOcrBusyId] = useState<string | null>(null);
+	const [ocrDoneId, setOcrDoneId] = useState<string | null>(null);
 	const [sharingId, setSharingId] = useState<string | null>(null);
 	const [shareResult, setShareResult] = useState<{
 		url: string;
@@ -147,6 +149,27 @@ export function ClipboardNotchPanel({
 			}, 700);
 		}
 	}, []);
+
+	const handleOcrImage = useCallback(
+		async (item: ClipboardItem) => {
+			if (!item.image_path || ocrBusyId) return;
+			setOcrBusyId(item.id);
+			setShareError(null);
+			try {
+				const text = await invoke<string>("context_ocr_image", { path: item.image_path });
+				await writeText(text);
+				setOcrDoneId(item.id);
+				window.setTimeout(() => {
+					setOcrDoneId((prev) => (prev === item.id ? null : prev));
+				}, 1600);
+			} catch {
+				setShareError(cb.extractTextEmpty);
+			} finally {
+				setOcrBusyId(null);
+			}
+		},
+		[ocrBusyId, cb.extractTextEmpty]
+	);
 
 	const handleSendAi = useCallback(
 		(item: ClipboardItem) => {
@@ -381,31 +404,17 @@ export function ClipboardNotchPanel({
 								key={item.id}
 								className={`clipboard-item ${item.pinned ? "is-pinned" : ""}`}
 							>
-								<div className="clipboard-item-main" onClick={() => void handlePaste(item)}>
-									{item.kind === "image" && item.image_data_url ? (
-										<img
-											src={item.image_data_url}
-											alt={item.preview}
-											className="clipboard-item-thumb"
-											draggable={false}
-										/>
-									) : (
-										<span className={`clipboard-kind-badge is-${item.kind}`}>
-											<KindIcon size={13} />
-										</span>
-									)}
-									<div className="clipboard-item-text">
-										<div className="clipboard-item-preview" dir="auto">
-											{item.preview || item.text}
-										</div>
-										<div className="clipboard-item-meta">
-											<span>{formatAge(item.created_at)}</span>
-											{item.pinned && <span className="clipboard-pin-tag">{cb.pinnedTag}</span>}
-										</div>
+								<div className="clipboard-item-top">
+									<div className="clipboard-item-meta">
+										<KindIcon size={12} />
+										<span>{formatAge(item.created_at)}</span>
+										{item.kind === "image" && item.preview && (
+											<span className="clipboard-item-dims">{item.preview}</span>
+										)}
+										{item.pinned && <span className="clipboard-pin-tag">{cb.pinnedTag}</span>}
 									</div>
-								</div>
 
-								<div className="clipboard-item-actions">
+									<div className="clipboard-item-actions" onClick={(e) => e.stopPropagation()}>
 									<button
 										type="button"
 										className={`clipboard-act-btn ${pastedId === item.id ? "is-done" : ""}`}
@@ -424,13 +433,24 @@ export function ClipboardNotchPanel({
 											<Languages size={12} />
 										</button>
 									)}
+									{item.kind === "image" && item.image_path && (
+										<button
+											type="button"
+											className={`clipboard-act-btn ${ocrDoneId === item.id ? "is-done" : ""}`}
+											disabled={ocrBusyId === item.id}
+											onClick={() => void handleOcrImage(item)}
+											title={cb.extractText}
+										>
+											{ocrDoneId === item.id ? <Check size={12} /> : <ScanText size={12} />}
+										</button>
+									)}
 									<button
 										type="button"
 										className="clipboard-act-btn"
 										onClick={() => handleSendAi(item)}
 										title={cb.sendToAi}
 									>
-										<Sparkles size={12} />
+										<span className="clipboard-ai-label">Ai</span>
 									</button>
 									<button
 										type="button"
@@ -457,6 +477,22 @@ export function ClipboardNotchPanel({
 									>
 										<X size={12} />
 									</button>
+								</div>
+								</div>
+
+								<div className="clipboard-item-body" onClick={() => void handlePaste(item)}>
+									{item.kind === "image" && item.image_data_url ? (
+										<img
+											src={item.image_data_url}
+											alt={item.preview}
+											className="clipboard-item-image"
+											draggable={false}
+										/>
+									) : (
+										<div className="clipboard-item-preview" dir={dir}>
+											{item.preview || item.text}
+										</div>
+									)}
 								</div>
 							</div>
 						);

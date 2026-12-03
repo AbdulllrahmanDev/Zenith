@@ -211,7 +211,9 @@ fn tokens_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn write_json_atomic<T: Serialize>(path: &std::path::Path, data: &T) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
-    crate::utils::atomic_write_file(path, &json)
+    crate::utils::atomic_write_file(path, &json)?;
+    crate::diagnostics::rotate_auto_backup(path);
+    Ok(())
 }
 
 fn record_task_sync_error(app: &AppHandle, task_id: &str, msg: &str) {

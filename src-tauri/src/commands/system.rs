@@ -55,6 +55,9 @@ pub fn persist_setting_and_emit(
 #[tauri::command]
 pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
     let settings = persist_setting_and_emit(&app, key.clone(), value.clone())?;
+    if let Ok(dir) = app.path().app_config_dir() {
+        crate::diagnostics::rotate_auto_backup(&dir.join("settings.json"));
+    }
 
     if key == "zenith-language" || key == "bloom-language" {
         apply_language(&app, value.as_str());
@@ -378,6 +381,47 @@ pub fn open_battery_saver_settings() {
             SW_SHOWNORMAL,
         );
     }
+}
+
+static KEEP_AWAKE_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static KEEP_AWAKE_TX: std::sync::OnceLock<std::sync::mpsc::Sender<bool>> =
+    std::sync::OnceLock::new();
+
+pub fn set_keep_awake_native(enabled: bool) {
+    KEEP_AWAKE_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    let tx = KEEP_AWAKE_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        std::thread::spawn(move || {
+            use windows::Win32::System::Power::{
+                SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+            };
+            while let Ok(active) = rx.recv() {
+                unsafe {
+                    if active {
+                        let _ = SetThreadExecutionState(
+                            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED,
+                        );
+                    } else {
+                        let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                    }
+                }
+            }
+        });
+        tx
+    });
+    let _ = tx.send(enabled);
+}
+
+#[tauri::command]
+pub fn get_keep_awake_state() -> bool {
+    KEEP_AWAKE_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[tauri::command]
+pub fn set_keep_awake_state(enabled: bool) -> bool {
+    set_keep_awake_native(enabled);
+    enabled
 }
 
 // --- System metrics for status widgets ---

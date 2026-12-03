@@ -52,6 +52,7 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
         crate::side_huds::restore_screen_warmth();
+        crate::commands::set_keep_awake_native(false);
     }
     BOOL(0)
 }
@@ -286,6 +287,8 @@ fn main() {
             set_brightness,
             get_battery_saver_state,
             open_battery_saver_settings,
+            get_keep_awake_state,
+            set_keep_awake_state,
             battery::get_battery_details,
             get_system_accent_color,
             get_cpu_usage,
@@ -297,6 +300,10 @@ fn main() {
             reset_settings,
             get_autostart_enabled,
             set_autostart_enabled,
+            diagnostics::list_auto_backups,
+            diagnostics::restore_auto_backup,
+            diagnostics::get_system_diagnostics,
+            diagnostics::reset_system_hooks,
             updater::check_for_updates,
             updater::install_update,
             updater::get_update_state,

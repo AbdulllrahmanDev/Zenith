@@ -1,7 +1,8 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronLeft, Bell, BellOff, Check, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronDown, Bell, BellOff, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n";
+import { settingsStore, useSetting } from "../settings/settingsStore";
 import type {
 	WindowsNotificationAction,
 	WindowsNotificationItem
@@ -40,12 +41,55 @@ export function NotificationPanel({
 }: NotificationPanelProps) {
 	const { t, dir } = useI18n();
 	const n = t.quickPanels.notifications;
-	const [testSent, setTestSent] = useState(false);
+	const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+	const mutedAppsJson = useSetting("zenith-notifications-muted-apps");
 
-	const handleTest = useCallback(() => {
-		invoke("trigger_test_windows_notification", {}).catch(() => {});
-		setTestSent(true);
-		setTimeout(() => setTestSent(false), 2500);
+	const mutedApps = useMemo(() => {
+		try {
+			const parsed = JSON.parse(mutedAppsJson);
+			return Array.isArray(parsed)
+				? parsed.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+				: [];
+		} catch {
+			return [] as string[];
+		}
+	}, [mutedAppsJson]);
+
+	const mutedSet = useMemo(() => new Set(mutedApps), [mutedApps]);
+
+	const toggleMuteApp = useCallback(
+		(appName: string) => {
+			const norm = appName.trim().toLowerCase();
+			if (!norm) return;
+			const next = mutedSet.has(norm)
+				? mutedApps.filter((a) => a !== norm)
+				: [...mutedApps, norm];
+			const serialized = JSON.stringify(next);
+			try {
+				localStorage.setItem("zenith-notifications-muted-apps", serialized);
+			} catch {}
+			settingsStore.setLocal("zenith-notifications-muted-apps", serialized);
+			invoke("save_setting", {
+				key: "zenith-notifications-muted-apps",
+				value: serialized
+			}).catch(() => {});
+		},
+		[mutedApps, mutedSet]
+	);
+
+	const groupedNotifications = useMemo(() => {
+		const map = new Map<string, WindowsNotificationItem[]>();
+		for (const item of notifications) {
+			const key = item.appName || "App";
+			const list = map.get(key);
+			if (list) list.push(item);
+			else map.set(key, [item]);
+		}
+		return Array.from(map.entries()).map(([appName, items]) => ({ appName, items }));
+	}, [notifications]);
+
+	const toggleGroup = useCallback((appName: string) => {
+		setCollapsedGroups((prev) => ({ ...prev, [appName]: !prev[appName] }));
 	}, []);
 
 	return (
@@ -74,7 +118,7 @@ export function NotificationPanel({
 			</div>
 
 			{/* Body */}
-			<div className="qp-body" style={{ gap: 6, padding: "2px 0 0" }}>
+			<div className="qp-body notif-scroll-body" style={{ gap: 6, padding: "2px 0 0" }}>
 				{!notificationsEnabled ? (
 					<div className="qp-empty">
 						<BellOff size={22} strokeWidth={1.5} />
@@ -119,32 +163,6 @@ export function NotificationPanel({
 									<span />
 								</button>
 							</div>
-
-							<button
-								className={`qp-btn ${testSent ? "" : "primary"}`}
-								onClick={handleTest}
-								style={{
-									width: "100%",
-									height: 22,
-									gap: 5,
-									fontSize: 10,
-									background: testSent ? "rgba(16, 185, 129, 0.25)" : undefined,
-									color: testSent ? "#34d399" : undefined,
-									borderColor: testSent ? "rgba(16, 185, 129, 0.4)" : undefined
-								}}
-							>
-								{testSent ? (
-									<>
-										<Check size={12} strokeWidth={2.5} />
-										<span>{n.testSent}</span>
-									</>
-								) : (
-									<>
-										<Bell size={12} strokeWidth={2} />
-										<span>{n.testBtn}</span>
-									</>
-								)}
-							</button>
 						</div>
 
 						{/* Windows Notifications Inbox */}
@@ -167,75 +185,142 @@ export function NotificationPanel({
 							)}
 						</div>
 
+						{mutedApps.length > 0 && (
+							<div className="notif-muted-bar">
+								{mutedApps.map((app) => (
+									<button
+										key={app}
+										type="button"
+										className="notif-muted-chip"
+										onClick={() => toggleMuteApp(app)}
+										title={n.enableTitle}
+									>
+										<BellOff size={9} strokeWidth={2.2} />
+										<span>{app}</span>
+										<X size={9} strokeWidth={2.2} />
+									</button>
+								))}
+							</div>
+						)}
+
 						{notifications.length === 0 ? (
 							<div className="notif-inbox-empty">{n.noNotifications}</div>
 						) : (
-							<ul className="notif-inbox-list">
-								{notifications.map((item) => (
-									<li key={item.id} className="notif-inbox-item">
-										<div
-											className="notif-inbox-card"
-											role="button"
-											tabIndex={0}
-											onClick={() => onActivateNotification(item)}
-											onKeyDown={(e) => {
-												if (e.key === "Enter" || e.key === " ") {
-													e.preventDefault();
-													onActivateNotification(item);
-												}
-											}}
-											title={n.openApp}
-										>
-											<div className="notif-inbox-meta">
-												<span className="notif-inbox-app" dir="auto">
-													{item.appName}
+							<div className="notif-groups-list">
+								{groupedNotifications.map(({ appName, items }) => {
+									const isCollapsed = Boolean(collapsedGroups[appName]);
+									const isAppMuted = mutedSet.has(appName.trim().toLowerCase());
+									return (
+										<div key={appName} className="notif-group">
+											<div
+												className="notif-group-header"
+												role="button"
+												tabIndex={0}
+												onClick={() => items.length > 1 && toggleGroup(appName)}
+												onKeyDown={(e) => {
+													if (items.length > 1 && (e.key === "Enter" || e.key === " ")) {
+														e.preventDefault();
+														toggleGroup(appName);
+													}
+												}}
+											>
+												<span className="notif-group-name" dir="auto">
+													{appName}
 												</span>
-												<span className="notif-inbox-time">
-													{formatNotificationRelativeTime(item.arrivalTimeMs, n)}
-												</span>
+												<span className="notif-group-count">{items.length}</span>
 												<button
 													type="button"
-													className="notif-inbox-dismiss"
+													className={`notif-group-mute ${isAppMuted ? "muted" : ""}`}
 													onClick={(e) => {
 														e.stopPropagation();
-														onDismissNotification(item.id);
+														toggleMuteApp(appName);
 													}}
-													aria-label={n.dismiss}
-													title={n.dismiss}
+													title={isAppMuted ? n.enableTitle : n.disableTitle}
+													aria-label={isAppMuted ? n.enableTitle : n.disableTitle}
 												>
-													<X size={11} strokeWidth={2.2} />
+													{isAppMuted ? (
+														<BellOff size={10} strokeWidth={2.2} />
+													) : (
+														<Bell size={10} strokeWidth={2.2} />
+													)}
 												</button>
+												{items.length > 1 && (
+													<ChevronDown
+														size={11}
+														strokeWidth={2.2}
+														className={`notif-group-chevron ${isCollapsed ? "collapsed" : ""}`}
+													/>
+												)}
 											</div>
-											<div className="notif-inbox-title" dir="auto">
-												{item.title}
-											</div>
-											{item.body && (
-												<div className="notif-inbox-body" dir="auto">
-													{item.body}
-												</div>
-											)}
-											{item.actions.length > 0 && (
-												<div className="notif-inbox-actions">
-													{item.actions.slice(0, 3).map((action, idx) => (
-														<button
-															key={`${item.id}-act-${idx}`}
-															type="button"
-															className="notif-inbox-action-btn"
-															onClick={(e) => {
-																e.stopPropagation();
-																onActivateNotification(item, action);
-															}}
-															dir="auto"
-														>
-															{action.label}
-														</button>
+											{!isCollapsed && (
+												<ul className="notif-inbox-list">
+													{items.map((item) => (
+														<li key={item.id} className="notif-inbox-item">
+															<div
+																className="notif-inbox-card"
+																role="button"
+																tabIndex={0}
+																onClick={() => onActivateNotification(item)}
+																onKeyDown={(e) => {
+																	if (e.key === "Enter" || e.key === " ") {
+																		e.preventDefault();
+																		onActivateNotification(item);
+																	}
+																}}
+																title={n.openApp}
+															>
+																<div className="notif-inbox-meta">
+																	<span className="notif-inbox-time">
+																		{formatNotificationRelativeTime(item.arrivalTimeMs, n)}
+																	</span>
+																	<button
+																		type="button"
+																		className="notif-inbox-dismiss"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			onDismissNotification(item.id);
+																		}}
+																		aria-label={n.dismiss}
+																		title={n.dismiss}
+																	>
+																		<X size={11} strokeWidth={2.2} />
+																	</button>
+																</div>
+																<div className="notif-inbox-title" dir="auto">
+																	{item.title}
+																</div>
+																{item.body && (
+																	<div className="notif-inbox-body" dir="auto">
+																		{item.body}
+																	</div>
+																)}
+																{item.actions.length > 0 && (
+																	<div className="notif-inbox-actions">
+																		{item.actions.slice(0, 3).map((action, idx) => (
+																			<button
+																				key={`${item.id}-act-${idx}`}
+																				type="button"
+																				className="notif-inbox-action-btn"
+																				onClick={(e) => {
+																					e.stopPropagation();
+																					onActivateNotification(item, action);
+																				}}
+																				dir="auto"
+																			>
+																				{action.label}
+																			</button>
+																		))}
+																	</div>
+																)}
+															</div>
+														</li>
 													))}
-												</div>
+												</ul>
 											)}
 										</div>
-									</li>
-								))}
-							</ul>
+									);
+								})}
+							</div>
 						)}
 					</>
 				)}

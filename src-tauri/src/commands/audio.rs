@@ -431,6 +431,7 @@ pub fn restore_taskbar_and_exit(handle: &AppHandle) {
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
     crate::services::set_native_osd_suppressed(false);
     crate::side_huds::restore_screen_warmth();
+    crate::commands::set_keep_awake_native(false);
     // Destroy all webview windows before exiting so Chromium's UnregisterClass for
     // Chrome_WidgetWin_0 finds no open windows (avoids the harmless Error=1412 log).
     for (_, w) in handle.webview_windows() {
@@ -463,6 +464,7 @@ pub async fn restart_zenith(handle: AppHandle) {
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
     crate::services::set_native_osd_suppressed(false);
     crate::side_huds::restore_screen_warmth();
+    crate::commands::set_keep_awake_native(false);
     close_single_instance_handles();
     handle.restart();
 }

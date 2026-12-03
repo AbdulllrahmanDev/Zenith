@@ -2678,6 +2678,7 @@ function App() {
 			target.closest(".translator-notch-content") ||
 			target.closest(".converter-notch-content") ||
 			target.closest(".notification-notch-body") ||
+			target.closest(".notif-scroll-body") ||
 			target.closest(".notif-inbox-list")
 		) {
 			return;
@@ -3524,6 +3525,26 @@ function App() {
 			console.error("Failed to open Battery Saver settings:", e);
 		}
 	}, []);
+
+	const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(false);
+
+	useEffect(() => {
+		refreshBatteryDetails();
+		invoke<boolean>("get_keep_awake_state")
+			.then(setKeepAwakeEnabled)
+			.catch(() => {});
+	}, [refreshBatteryDetails]);
+
+	const toggleKeepAwake = useCallback(async () => {
+		try {
+			const next = await invoke<boolean>("set_keep_awake_state", {
+				enabled: !keepAwakeEnabled
+			});
+			setKeepAwakeEnabled(next);
+		} catch (e) {
+			console.error("Failed to toggle Keep Awake:", e);
+		}
+	}, [keepAwakeEnabled]);
 
 	// Brightness change with throttling
 	const sendBrightness = useTrailingThrottle((newVal: number) => {
@@ -5251,26 +5272,52 @@ function App() {
 												>
 													<MoonIcon />
 												</button>
-												<button
-													className={`cc-circular-btn ${batterySaverEnabled ? "active" : ""}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														openBatterySaverSettings();
-													}}
-													title={nu.energySaver(batterySaverEnabled)}
-												>
-													<BatterySaverIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														openSystemTray(e);
-													}}
-													title={nu.systemTray}
-												>
-													<TrayIcon />
-												</button>
+												{batteryDetails?.present ? (
+													<button
+														className={`cc-circular-btn ${batterySaverEnabled ? "active" : ""}`}
+														onClick={(e) => {
+															e.stopPropagation();
+															openBatterySaverSettings();
+														}}
+														title={nu.energySaver(batterySaverEnabled)}
+													>
+														<BatterySaverIcon />
+													</button>
+												) : (
+													<button
+														className={`cc-circular-btn ${keepAwakeEnabled ? "active" : ""}`}
+														onClick={(e) => {
+															e.stopPropagation();
+															toggleKeepAwake();
+														}}
+														title={nu.keepAwake(keepAwakeEnabled)}
+													>
+														<KeepAwakeIcon />
+													</button>
+												)}
+												{dockEnabled ? (
+													<button
+														className="cc-circular-btn"
+														onClick={(e) => {
+															e.stopPropagation();
+															openSystemTray(e);
+														}}
+														title={nu.systemTray}
+													>
+														<TrayIcon />
+													</button>
+												) : (
+													<button
+														className="cc-circular-btn"
+														onClick={(e) => {
+															e.stopPropagation();
+															setNotchPanelMode("clipboard");
+														}}
+														title={nu.smartClipboard}
+													>
+														<SmartClipboardIcon />
+													</button>
+												)}
 												<button
 													className="cc-circular-btn"
 													onClick={(e) => {
@@ -6400,13 +6447,54 @@ function BatterySaverIcon() {
 			viewBox="0 0 24 24"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth="2.5"
+			strokeWidth="1.75"
 			strokeLinecap="round"
 			strokeLinejoin="round"
 		>
-			<rect x="2" y="7" width="16" height="10" rx="2" />
-			<path d="M22 11v2" />
-			<path d="M6 12h4l2-3v6l-2-3H6" />
+			<rect x="2" y="7" width="17" height="10" rx="2.5" />
+			<path d="M21 10.5v3" />
+			<path d="M11 10l-1.5 2h3L11 14" />
+		</svg>
+	);
+}
+
+function KeepAwakeIcon() {
+	return (
+		<svg
+			width="18"
+			height="18"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+			<path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+			<line x1="6" y1="2" x2="6" y2="4" />
+			<line x1="10" y1="2" x2="10" y2="4" />
+			<line x1="14" y1="2" x2="14" y2="4" />
+		</svg>
+	);
+}
+
+function SmartClipboardIcon() {
+	return (
+		<svg
+			width="17"
+			height="17"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+			<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+			<path d="M9 14h6" />
+			<path d="M9 10h6" />
 		</svg>
 	);
 }

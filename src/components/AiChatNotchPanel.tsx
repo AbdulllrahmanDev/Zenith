@@ -162,7 +162,18 @@ export function AiChatNotchPanel({
 				paths
 			});
 			if (prepared.length > 0) {
-				setStaged((prev) => [...prev, ...prepared].slice(0, 4));
+				setStaged((prev) => {
+					const existingKeys = new Set(
+						prev.map((item) => item.name.toLowerCase())
+					);
+					const unique = prepared.filter((item) => {
+						const key = item.name.toLowerCase();
+						if (existingKeys.has(key)) return false;
+						existingKeys.add(key);
+						return true;
+					});
+					return [...prev, ...unique].slice(0, 4);
+				});
 			}
 		} catch (e) {
 			console.error("Failed to prepare attachments:", e);
@@ -172,8 +183,11 @@ export function AiChatNotchPanel({
 		}
 	}, []);
 
+	const lastConsumedDropRef = useRef<string[] | null>(null);
 	useEffect(() => {
 		if (pendingDropPaths.length === 0) return;
+		if (lastConsumedDropRef.current === pendingDropPaths) return;
+		lastConsumedDropRef.current = pendingDropPaths;
 		const paths = [...pendingDropPaths];
 		onConsumePendingDrop();
 		void attachPaths(paths);

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { useSetting } from "../../settings/settingsStore";
 
 export interface WindowsNotificationAction {
 	label: string;
@@ -110,6 +111,21 @@ export function useWindowsNotifications({
 	triggerEventPeekRef.current = triggerEventPeek;
 	const notchModeRef = useRef(notchMode);
 	notchModeRef.current = notchMode;
+	const mutedAppsJson = useSetting("zenith-notifications-muted-apps");
+	const mutedAppsSet = useMemo(() => {
+		try {
+			const parsed = JSON.parse(mutedAppsJson);
+			return new Set<string>(
+				Array.isArray(parsed)
+					? parsed.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+					: []
+			);
+		} catch {
+			return new Set<string>();
+		}
+	}, [mutedAppsJson]);
+	const mutedAppsRef = useRef(mutedAppsSet);
+	mutedAppsRef.current = mutedAppsSet;
 	const effectiveBannerDurationMs = useCallback(
 		() => (notchModeRef.current === "work" ? WORK_MODE_BANNER_TIMEOUT_MS : bannerDefaultMsRef.current),
 		[]
@@ -227,7 +243,8 @@ export function useWindowsNotifications({
 					!isPrimaryNotch ||
 					!enabledRef.current ||
 					!notchEnabledRef.current ||
-					!isVisibleRef.current
+					!isVisibleRef.current ||
+					mutedAppsRef.current.has(item.appName.trim().toLowerCase())
 				) {
 					return;
 				}

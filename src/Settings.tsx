@@ -1,25 +1,23 @@
-import { StrictMode, useState, useEffect } from "react";
+import { StrictMode, Suspense, lazy, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, Monitor, Layers, MousePointer, Languages, Info, CheckSquare, Compass, ArrowRightLeft, ChevronDown } from "lucide-react";
 import { ZenithAiIcon } from "./icons/ZenithAiIcon";
-import {
-	useSettings,
-	GeneralTab,
-	AppearanceTab,
-	NotchTab,
-	TasksTab,
-	AiTab,
-	DockTab,
-	OverlaysTab,
-	MouseTab,
-	ConverterTab,
-	TranslatorTab,
-	AboutTab
-} from "./settings/index";
+import { useSettings, GeneralTab } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
+
+const AppearanceTab = lazy(() => import("./settings/AppearanceTab").then((m) => ({ default: m.AppearanceTab })));
+const NotchTab = lazy(() => import("./settings/NotchTab").then((m) => ({ default: m.NotchTab })));
+const TasksTab = lazy(() => import("./settings/TasksTab").then((m) => ({ default: m.TasksTab })));
+const AiTab = lazy(() => import("./settings/AiTab").then((m) => ({ default: m.AiTab })));
+const DockTab = lazy(() => import("./settings/DockTab").then((m) => ({ default: m.DockTab })));
+const OverlaysTab = lazy(() => import("./settings/OverlaysTab").then((m) => ({ default: m.OverlaysTab })));
+const MouseTab = lazy(() => import("./settings/MouseTab").then((m) => ({ default: m.MouseTab })));
+const ConverterTab = lazy(() => import("./settings/ConverterTab").then((m) => ({ default: m.ConverterTab })));
+const TranslatorTab = lazy(() => import("./settings/TranslatorTab").then((m) => ({ default: m.TranslatorTab })));
+const AboutTab = lazy(() => import("./settings/AboutTab").then((m) => ({ default: m.AboutTab })));
 import { LanguageProvider, useI18n } from "./i18n";
 import { initTheme } from "./theme";
 import "./Settings.css";
@@ -289,6 +287,7 @@ function SettingsApp() {
 							</button>
 						</div>
 					)}
+					<Suspense fallback={null}>
 					{activeTab === "general" && (
 						<GeneralTab
 							autostart={settings.autostart}
@@ -716,6 +715,7 @@ function SettingsApp() {
 							handleImportSettings={settings.handleImportSettings}
 						/>
 					)}
+					</Suspense>
 				</div>
 			</div>
 		</div>

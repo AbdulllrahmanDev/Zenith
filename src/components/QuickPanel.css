@@ -356,3 +356,106 @@
 	margin-left: 0;
 	margin-right: 4px;
 }
+
+/* ─── Per-App Notification Grouping & Muting ────────────────────────────── */
+
+.notif-muted-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-bottom: 4px;
+}
+
+.notif-muted-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 6px;
+	border-radius: 999px;
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.12));
+	background: var(--zenith-group-bg, rgba(255, 255, 255, 0.04));
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.7));
+	font-size: 9px;
+	cursor: pointer;
+}
+
+.notif-groups-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.notif-group {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.notif-group-header {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 4px;
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.75));
+	cursor: pointer;
+}
+
+.notif-group-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.notif-group-count {
+	font-size: 9px;
+	opacity: 0.65;
+}
+
+.notif-group-mute {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 2px;
+	border: none;
+	background: transparent;
+	color: var(--zenith-text-muted, rgba(255, 255, 255, 0.6));
+	cursor: pointer;
+}
+
+.notif-group-mute.muted {
+	color: var(--zenith-text, #ffffff);
+	opacity: 0.9;
+}
+
+.notif-group-chevron {
+	transition: transform 0.15s ease;
+}
+
+.notif-group-chevron.collapsed {
+	transform: rotate(-90deg);
+}
+
+/* ─── Scrollable Notifications Body ─────────────────────────────────────── */
+
+.notif-scroll-body {
+	overflow-y: auto;
+	overflow-x: hidden;
+	padding-inline-end: 2px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--zenith-scrollbar-thumb, rgba(255, 255, 255, 0.2)) transparent;
+}
+
+.notif-scroll-body .notif-inbox-list {
+	overflow: visible;
+	flex: none;
+}
+
+.qp-footer {
+	flex: none;
+	position: relative;
+	z-index: 2;
+}
