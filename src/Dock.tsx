@@ -329,7 +329,7 @@ const Dock = memo(function Dock() {
 		dockMode === "fixed" && dockFixedWings && isExpanded && !isHidden && isVisible;
 	// Nearly full width — 24px margin per side at the visual (scaled) size.
 	// Pre-transform: visual = width * scale, so width = (viewport - 48*scale) / scale.
-	const adaptiveWidth = (viewportWidth - 48 * scale) / scale;
+	const adaptiveWidth = viewportWidth / scale;
 
 	useEffect(() => {
 		let cleared = false;
@@ -393,11 +393,12 @@ const Dock = memo(function Dock() {
 			if (dockRef.current) {
 				const rect = dockRef.current.getBoundingClientRect();
 				const hasPreview = !!previewData;
+				const fullSpan = showDockWings || isAdaptive;
 				invoke("update_dock_rect", {
 					rect: {
-						x: showDockWings ? 0 : Math.round(rect.x) - (hasPreview ? 500 : 0),
+						x: fullSpan ? 0 : Math.round(rect.x) - (hasPreview ? 500 : 0),
 						y: Math.round(rect.y) - (hasPreview ? 320 : 0),
-						width: showDockWings
+						width: fullSpan
 							? window.innerWidth
 							: Math.round(rect.width) + (hasPreview ? 1000 : 0),
 						height: Math.round(rect.height) + (hasPreview ? 320 : 0)
@@ -415,7 +416,7 @@ const Dock = memo(function Dock() {
 			window.removeEventListener("resize", updateRect);
 			observer.disconnect();
 		};
-	}, [pinnedApps, activeApps, isHidden, previewData, scale, showDockWings]);
+	}, [pinnedApps, activeApps, isHidden, previewData, scale, showDockWings, isAdaptive]);
 
 	useEffect(() => {
 		const unsubStoreSync = subscribeTauriSettingsSync();
@@ -1380,8 +1381,16 @@ const Dock = memo(function Dock() {
 						width:
 							isExpanded && !isHidden && isVisible ? (isAdaptive ? adaptiveWidth : "auto") : 34,
 						height: isExpanded && !isHidden && isVisible ? "auto" : 34,
-						borderTopLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
-						borderTopRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
+						borderTopLeftRadius: isAdaptive
+							? 0
+							: (isImpacted || isExpanded) && !isHidden && isVisible
+								? 18
+								: 17,
+						borderTopRightRadius: isAdaptive
+							? 0
+							: (isImpacted || isExpanded) && !isHidden && isVisible
+								? 18
+								: 17,
 						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						opacity: isVisible ? 1 : 0,
@@ -1402,7 +1411,7 @@ const Dock = memo(function Dock() {
 					style={{ originX: 0.5, originY: 1, minWidth: 34 }}
 					onContextMenu={(e) => handleContextMenu(e, null)}
 				>
-					<EdgeSurface edge="bottom" flares={isExpanded && !isHidden} />
+					<EdgeSurface edge="bottom" flares={!isAdaptive && isExpanded && !isHidden} />
 					<AnimatePresence>
 						{isExpanded && (
 							<motion.div
@@ -1562,7 +1571,18 @@ const Dock = memo(function Dock() {
 												animate={ITEM_ANIMATE}
 												exit={ITEM_EXIT}
 												transition={ITEM_ENTRY_TRANSITION}
-												onMouseEnter={() => setHoveredApp(itemKey(app))}
+												onMouseEnter={() => {
+													isPreviewHoveredRef.current = false;
+													setHoveredApp(itemKey(app));
+												}}
+												onPointerMove={() => {
+													const key = itemKey(app);
+													if (hoveredAppRef.current !== key) {
+														isPreviewHoveredRef.current = false;
+														setHoveredApp(key);
+													}
+												}}
+												onPointerUp={() => setPressedApp(null)}
 												onMouseLeave={() => {
 													if (!isPreviewHoveredRef.current) {
 														setHoveredApp(null);

@@ -984,3 +984,14 @@ body {
 .preview-move-btn {
 	right: 48px;
 }
+
+.dock.dock-adaptive {
+	min-height: 56px;
+	border-radius: 0 !important;
+	border-top: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	box-sizing: border-box;
+}
+
+.dock-icon-wrapper {
+	cursor: pointer;
+}
