@@ -24,7 +24,7 @@
 	border-color: transparent;
 	backdrop-filter: none;
 	-webkit-backdrop-filter: none;
-	height: 56px;
+	height: var(--dock-base-height, 56px);
 	bottom: 0;
 }
 
@@ -65,13 +65,31 @@
 	justify-content: center;
 	cursor: pointer;
 	transition:
-		opacity 0.14s ease,
-		background 0.14s ease;
+		opacity 0.1s ease,
+		background 0.1s ease,
+		transform 0.1s ease;
 }
 
 .dock-wing-btn:hover {
 	opacity: 1;
 	background: rgba(255, 255, 255, 0.1);
+}
+
+.dock-wing-btn:active {
+	transform: scale(0.92);
+}
+
+.dock-wing-btn svg {
+	transition: transform 0.18s ease;
+}
+
+.dock-wing-btn.is-open {
+	opacity: 1;
+	background: rgba(255, 255, 255, 0.12);
+}
+
+.dock-wing-btn.is-open svg {
+	transform: rotate(180deg);
 }
 
 .dock-wing-battery {
@@ -102,4 +120,269 @@
 .dock-wing-date {
 	font-size: 9.5px;
 	opacity: 0.6;
+}
+
+.dock-tray-popover {
+	position: fixed;
+	bottom: 64px;
+	right: 20px;
+	min-width: 148px;
+	max-width: 240px;
+	padding: 10px;
+	border-radius: 14px;
+	background: var(--zenith-bg, rgba(16, 16, 20, 0.92));
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.1));
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+	color: var(--zenith-text, #ffffff);
+	z-index: 20;
+	pointer-events: auto;
+	box-sizing: border-box;
+}
+
+.dock-tray-header {
+	font-size: 11px;
+	font-weight: 600;
+	opacity: 0.9;
+	padding: 0 2px 7px;
+	margin-bottom: 7px;
+	border-bottom: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: default;
+}
+
+.dock-tray-grid {
+	display: grid;
+	grid-template-columns: repeat(4, 34px);
+	gap: 6px;
+}
+
+.dock-tray-item.is-selected {
+	background: rgba(255, 255, 255, 0.18);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+
+.dock-tray-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+}
+
+.dock-tray-action-btn {
+	width: 100%;
+	padding: 6px 8px;
+	border: none;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.06);
+	color: var(--zenith-text, #ffffff);
+	font-size: 11.5px;
+	font-weight: 500;
+	text-align: start;
+	cursor: pointer;
+	transition:
+		background 0.1s ease,
+		transform 0.1s ease;
+}
+
+.dock-tray-action-btn:hover {
+	background: rgba(255, 255, 255, 0.14);
+}
+
+.dock-tray-action-btn:active {
+	transform: scale(0.97);
+}
+
+.dock-tray-action-btn.danger {
+	color: #fca5a5;
+	background: rgba(239, 68, 68, 0.12);
+}
+
+.dock-tray-action-btn.danger:hover {
+	background: rgba(239, 68, 68, 0.22);
+}
+
+.dock-tray-item {
+	width: 34px;
+	height: 34px;
+	padding: 0;
+	border: none;
+	border-radius: 9px;
+	background: rgba(255, 255, 255, 0.05);
+	color: var(--zenith-text, #ffffff);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	transition:
+		background 0.1s ease,
+		transform 0.1s ease;
+}
+
+.dock-tray-item:hover {
+	background: rgba(255, 255, 255, 0.14);
+	transform: translateY(-1px);
+}
+
+.dock-tray-item:active {
+	transform: scale(0.92);
+}
+
+.dock-tray-item img {
+	width: 20px;
+	height: 20px;
+	object-fit: contain;
+	pointer-events: none;
+}
+
+.dock-tray-fallback-glyph {
+	font-size: 12px;
+	font-weight: 600;
+	opacity: 0.85;
+}
+
+.dock-tray-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 4px;
+	font-size: 11px;
+	opacity: 0.8;
+	text-align: center;
+}
+
+.dock-tray-fallback-btn {
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.12));
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--zenith-text, #ffffff);
+	font-size: 10.5px;
+	padding: 4px 10px;
+	border-radius: 7px;
+	cursor: pointer;
+}
+
+.dock-tray-fallback-btn:hover {
+	background: rgba(255, 255, 255, 0.15);
+}
+
+.dock-volume-popover {
+	position: fixed;
+	bottom: 64px;
+	right: 20px;
+	width: 224px;
+	padding: 10px 12px;
+	border-radius: 14px;
+	background: var(--zenith-bg, rgba(16, 16, 20, 0.92));
+	border: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.1));
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+	color: var(--zenith-text, #ffffff);
+	z-index: 20;
+	pointer-events: auto;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.dock-volume-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.dock-volume-mute-btn {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: none;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.06);
+	color: var(--zenith-text, #ffffff);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	flex-shrink: 0;
+	transition:
+		background 0.1s ease,
+		transform 0.1s ease;
+}
+
+.dock-volume-mute-btn:hover {
+	background: rgba(255, 255, 255, 0.14);
+}
+
+.dock-volume-mute-btn:active {
+	transform: scale(0.92);
+}
+
+.dock-volume-slider {
+	-webkit-appearance: none;
+	appearance: none;
+	flex: 1;
+	min-width: 0;
+	height: 5px;
+	border-radius: 999px;
+	background: linear-gradient(
+		to right,
+		var(--zenith-text, #ffffff) var(--vol-pct, 50%),
+		rgba(255, 255, 255, 0.16) var(--vol-pct, 50%)
+	);
+	outline: none;
+	cursor: pointer;
+}
+
+.dock-volume-slider::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 13px;
+	height: 13px;
+	border-radius: 50%;
+	background: var(--zenith-text, #ffffff);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+	cursor: pointer;
+	transition: transform 0.1s ease;
+}
+
+.dock-volume-slider::-webkit-slider-thumb:hover {
+	transform: scale(1.14);
+}
+
+.dock-volume-pct {
+	width: 32px;
+	text-align: end;
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.85;
+	flex-shrink: 0;
+}
+
+.dock-volume-settings-btn {
+	width: 100%;
+	padding: 5px 8px;
+	border: none;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.05);
+	color: var(--zenith-text, #ffffff);
+	opacity: 0.8;
+	font-size: 11px;
+	text-align: center;
+	cursor: pointer;
+	transition:
+		background 0.1s ease,
+		opacity 0.1s ease;
+}
+
+.dock-volume-settings-btn:hover {
+	opacity: 1;
+	background: rgba(255, 255, 255, 0.12);
 }

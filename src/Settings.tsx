@@ -55,18 +55,6 @@ function SettingsApp() {
 	const [activeTab, setActiveTab] = useState<SettingsTab>("general");
 	const [mouseGroupOpen, setMouseGroupOpen] = useState(false);
 	const [isMaximized, setIsMaximized] = useState(false);
-	const [automationsEnabled, setAutomationsEnabled] = useState(
-		() => localStorage.getItem("zenith-automations-enabled") !== "false"
-	);
-	const toggleAutomationsEnabled = () => {
-		setAutomationsEnabled((prev) => {
-			const next = !prev;
-			const val = String(next);
-			localStorage.setItem("zenith-automations-enabled", val);
-			invoke("save_setting", { key: "zenith-automations-enabled", value: val }).catch(() => {});
-			return next;
-		});
-	};
 	const settings = useSettings();
 	const { dir, t } = useI18n();
 	const isMouseTabActive = activeTab === "mouse-compass" || activeTab === "mouse-converter";
@@ -494,8 +482,8 @@ function SettingsApp() {
 					)}
 					{activeTab === "automations" && (
 						<AutomationsTab
-							automationsEnabled={automationsEnabled}
-							toggleAutomationsEnabled={toggleAutomationsEnabled}
+							automationsEnabled={settings.automationsEnabled}
+							toggleAutomationsEnabled={settings.toggleAutomationsEnabled}
 						/>
 					)}
 					{activeTab === "dock" && (
@@ -527,6 +515,10 @@ function SettingsApp() {
 							toggleDockWingMedia={settings.toggleDockWingMedia}
 							dockFullWidth={settings.dockFullWidth}
 							toggleDockFullWidth={settings.toggleDockFullWidth}
+							dockScale={settings.dockScale}
+							handleDockScaleChange={settings.handleDockScaleChange}
+							dockIconSize={settings.dockIconSize}
+							handleDockIconSizeChange={settings.handleDockIconSizeChange}
 							dockStacksEnabled={settings.dockStacksEnabled}
 							toggleDockStacksEnabled={settings.toggleDockStacksEnabled}
 							dockDragDropOpen={settings.dockDragDropOpen}

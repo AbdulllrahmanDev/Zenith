@@ -72,13 +72,20 @@ function KindIcon({ kind }: { kind: string }) {
 
 interface BluetoothPanelProps {
 	enabled: boolean;
+	busy?: boolean;
 	onToggle: () => void;
 	onBack: () => void;
 	/** Keeps the notch open while a pairing is in progress. */
 	onPinChange: (pinned: boolean) => void;
 }
 
-export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: BluetoothPanelProps) {
+export function BluetoothPanel({
+	enabled,
+	busy: toggleBusy = false,
+	onToggle,
+	onBack,
+	onPinChange
+}: BluetoothPanelProps) {
 	const { t, dir } = useI18n();
 	const b = t.quickPanels.bluetooth;
 	const [devices, setDevices] = useState<BtDevice[] | null>(null);
@@ -409,6 +416,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 					role="switch"
 					aria-checked={enabled}
 					aria-label={b.title}
+					disabled={toggleBusy}
 					onClick={onToggle}
 				>
 					<span />

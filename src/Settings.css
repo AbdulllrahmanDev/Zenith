@@ -3858,13 +3858,19 @@ input:checked + .slider:before {
 }
 
 .tr-test-banner.ok {
-	border-color: rgba(34, 197, 94, 0.45);
-	background: rgba(34, 197, 94, 0.12);
+	color: #86efac;
 }
 
 .tr-test-banner.error {
-	border-color: rgba(239, 68, 68, 0.45);
-	background: rgba(239, 68, 68, 0.12);
+	color: #fca5a5;
+}
+
+:root[data-theme="light"] .tr-test-banner.ok {
+	color: #15803d;
+}
+
+:root[data-theme="light"] .tr-test-banner.error {
+	color: #b91c1c;
 }
 
 .tr-test-banner-text {
@@ -3877,36 +3883,27 @@ input:checked + .slider:before {
 	flex-shrink: 0;
 	font-size: 10.5px;
 	font-weight: 600;
-	padding: 2px 8px;
-	border-radius: 999px;
-	border: 1px solid rgba(255, 255, 255, 0.14);
-	background: rgba(255, 255, 255, 0.08);
+	padding: 0;
+	border: none;
+	background: transparent;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 
 .tr-speed-badge.tier-fast {
 	color: #7dd3fc;
-	border-color: rgba(56, 189, 248, 0.4);
-	background: rgba(56, 189, 248, 0.14);
 }
 
 .tr-speed-badge.tier-good {
 	color: #86efac;
-	border-color: rgba(34, 197, 94, 0.4);
-	background: rgba(34, 197, 94, 0.14);
 }
 
 .tr-speed-badge.tier-moderate {
 	color: #fde047;
-	border-color: rgba(234, 179, 8, 0.4);
-	background: rgba(234, 179, 8, 0.14);
 }
 
 .tr-speed-badge.tier-slow {
 	color: #fca5a5;
-	border-color: rgba(239, 68, 68, 0.4);
-	background: rgba(239, 68, 68, 0.14);
 }
 
 :root[data-theme="light"] .tr-speed-badge.tier-fast {

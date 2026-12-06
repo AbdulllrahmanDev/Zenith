@@ -65,6 +65,11 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
         || key == "bloom-scale"
         || key == "zenith-notch-floating"
         || key == "zenith-notch-fixed-wings"
+        || key == "zenith-dock-full-width"
+        || key == "zenith-dock-fixed-wings"
+        || key == "zenith-dock-adaptive"
+        || key == "zenith-dock-scale"
+        || key == "zenith-dock-icon-size"
     {
         re_register_appbars(&app, &settings);
     } else if key == "zenith-notch-mode" || key == "bloom-notch-mode" {
@@ -197,41 +202,50 @@ pub(super) fn get_radio_state_sync(kind: windows::Devices::Radios::RadioKind) ->
     Ok(false)
 }
 
+const RADIO_OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+
 pub(super) fn set_radio_state_sync(
     kind: windows::Devices::Radios::RadioKind,
     enabled: bool,
 ) -> Result<(), String> {
     use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioState};
     let _com = crate::utils::ComGuard::new_mta();
-    let access = Radio::RequestAccessAsync()
-        .and_then(|op| op.get())
-        .map_err(|e| format!("Failed to request radio access: {e}"))?;
-    if access != RadioAccessStatus::Allowed {
-        return Err(format!("Radio access denied ({access:?})"));
-    }
     let radios = Radio::GetRadiosAsync()
         .and_then(|op| op.get())
         .map_err(|e| e.to_string())?;
+    let target = if enabled {
+        RadioState::On
+    } else {
+        RadioState::Off
+    };
+    let mut found = false;
+    let mut last_error: Option<String> = None;
     for i in 0..radios.Size().unwrap_or(0) {
-        if let Ok(radio) = radios.GetAt(i) {
-            if radio.Kind().ok() == Some(kind) {
-                let target = if enabled {
-                    RadioState::On
-                } else {
-                    RadioState::Off
-                };
-                let status = radio
-                    .SetStateAsync(target)
-                    .and_then(|op| op.get())
-                    .map_err(|e| format!("Failed to change radio state: {e}"))?;
-                if status != RadioAccessStatus::Allowed {
-                    return Err(format!("Failed to set radio state ({status:?})"));
-                }
-                return Ok(());
+        let Ok(radio) = radios.GetAt(i) else {
+            continue;
+        };
+        if radio.Kind().ok() != Some(kind) {
+            continue;
+        }
+        found = true;
+        if radio.State().ok() == Some(target) {
+            return Ok(());
+        }
+        match radio.SetStateAsync(target).and_then(|op| op.get()) {
+            Ok(RadioAccessStatus::Allowed) => return Ok(()),
+            Ok(status) => {
+                last_error = Some(format!("Failed to set radio state ({status:?})"));
+            }
+            Err(e) => {
+                last_error = Some(format!("Failed to change radio state: {e}"));
             }
         }
     }
-    Err(format!("Requested radio ({kind:?}) not found"))
+    if found {
+        Err(last_error.unwrap_or_else(|| format!("Failed to set radio state ({kind:?})")))
+    } else {
+        Err(format!("Requested radio ({kind:?}) not found"))
+    }
 }
 
 /// Live volume and mute state of the default render endpoint, also refreshing
@@ -299,28 +313,40 @@ pub async fn get_wifi_status() -> Result<WifiStatus, String> {
 
 #[tauri::command]
 pub async fn set_wifi_state(enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        set_radio_state_sync(windows::Devices::Radios::RadioKind::WiFi, enabled)
-    })
+    tokio::time::timeout(
+        RADIO_OP_TIMEOUT,
+        tauri::async_runtime::spawn_blocking(move || {
+            set_radio_state_sync(windows::Devices::Radios::RadioKind::WiFi, enabled)
+        }),
+    )
     .await
+    .map_err(|_| "timeout".to_string())?
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn get_bluetooth_state() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        get_radio_state_sync(windows::Devices::Radios::RadioKind::Bluetooth)
-    })
+    tokio::time::timeout(
+        RADIO_OP_TIMEOUT,
+        tauri::async_runtime::spawn_blocking(|| {
+            get_radio_state_sync(windows::Devices::Radios::RadioKind::Bluetooth)
+        }),
+    )
     .await
+    .map_err(|_| "timeout".to_string())?
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn set_bluetooth_state(enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        set_radio_state_sync(windows::Devices::Radios::RadioKind::Bluetooth, enabled)
-    })
+    tokio::time::timeout(
+        RADIO_OP_TIMEOUT,
+        tauri::async_runtime::spawn_blocking(move || {
+            set_radio_state_sync(windows::Devices::Radios::RadioKind::Bluetooth, enabled)
+        }),
+    )
     .await
+    .map_err(|_| "timeout".to_string())?
     .map_err(|e| e.to_string())?
 }
 

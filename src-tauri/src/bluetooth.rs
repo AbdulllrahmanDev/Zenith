@@ -44,6 +44,8 @@ const PROP_CONTAINER: &str = "System.Devices.Aep.ContainerId";
 const PROP_BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
 /// How long Windows waits for the user to answer a pairing prompt.
 const PAIRING_ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+const LIST_TIMEOUT: Duration = Duration::from_secs(8);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Serialize)]
 pub struct BtDevice {
@@ -259,6 +261,25 @@ fn send_oneshot(filter_id: &str, connect: bool) -> windows::core::Result<()> {
 
 /// Paired devices' containers, from the last listing, for connect requests.
 static CONTAINERS: Mutex<Option<HashMap<String, GUID>>> = Mutex::new(None);
+/// Cached device kinds by AEP ID so listing doesn't repeat slow WinRT `FromIdAsync` queries.
+static DEVICE_KINDS: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+
+fn cached_device_kind(id: &HSTRING, is_audio: bool) -> &'static str {
+    if is_audio {
+        return "audio";
+    }
+    let key = id.to_string();
+    if let Ok(cache) = DEVICE_KINDS.lock() {
+        if let Some(kind) = cache.as_ref().and_then(|map| map.get(&key).copied()) {
+            return kind;
+        }
+    }
+    let kind = device_kind(id);
+    if let Ok(mut cache) = DEVICE_KINDS.lock() {
+        cache.get_or_insert_with(HashMap::new).insert(key, kind);
+    }
+    kind
+}
 
 fn list_sync() -> Vec<BtDevice> {
     let _com = crate::utils::ComGuard::new_mta();
@@ -277,13 +298,14 @@ fn list_sync() -> Vec<BtDevice> {
             let name = info.Name().map(|n| n.to_string()).unwrap_or_default();
             let connected = prop::<bool>(&info, PROP_CONNECTED).unwrap_or(false);
             let container = prop::<GUID>(&info, PROP_CONTAINER);
+            let can_connect = container.is_some_and(|c| audio.contains_key(&c));
             let device = BtDevice {
                 id: id.to_string(),
                 name,
-                kind: device_kind(&id),
+                kind: cached_device_kind(&id, can_connect),
                 connected,
                 battery: None,
-                can_connect: container.is_some_and(|c| audio.contains_key(&c)),
+                can_connect,
             };
             match container {
                 // A device paired over both classic and LE shows up twice;
@@ -356,46 +378,51 @@ fn list_sync() -> Vec<BtDevice> {
 
 #[tauri::command]
 pub async fn bluetooth_list_devices() -> Result<Vec<BtDevice>, String> {
-    tauri::async_runtime::spawn_blocking(list_sync)
+    tokio::time::timeout(LIST_TIMEOUT, tauri::async_runtime::spawn_blocking(list_sync))
         .await
+        .map_err(|_| "timeout".to_string())?
         .map_err(|e| e.to_string())
 }
 
 /// Connects or disconnects a paired audio device.
 #[tauri::command]
 pub async fn bluetooth_set_connected(id: String, connected: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _com = crate::utils::ComGuard::new_mta();
-        let container = CONTAINERS
-            .lock()
-            .ok()
-            .and_then(|cache| cache.as_ref()?.get(&id).copied())
-            .ok_or("not-found")?;
-        let filters = audio_filters().remove(&container).ok_or("unsupported")?;
-        // A headset has a filter per profile (stereo audio, hands-free); a
-        // request on any of them moves the whole device.
-        let mut last_error = None;
-        let mut any_ok = false;
-        for filter in &filters {
-            match send_oneshot(filter, connected) {
-                Ok(()) => {
-                    any_ok = true;
-                    if connected {
-                        break;
+    tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        tauri::async_runtime::spawn_blocking(move || {
+            let _com = crate::utils::ComGuard::new_mta();
+            let container = CONTAINERS
+                .lock()
+                .ok()
+                .and_then(|cache| cache.as_ref()?.get(&id).copied())
+                .ok_or("not-found")?;
+            let filters = audio_filters().remove(&container).ok_or("unsupported")?;
+            // A headset has a filter per profile (stereo audio, hands-free); a
+            // request on any of them moves the whole device.
+            let mut last_error = None;
+            let mut any_ok = false;
+            for filter in &filters {
+                match send_oneshot(filter, connected) {
+                    Ok(()) => {
+                        any_ok = true;
+                        if connected {
+                            break;
+                        }
                     }
+                    Err(e) => last_error = Some(e),
                 }
-                Err(e) => last_error = Some(e),
             }
-        }
-        if any_ok {
-            Ok(())
-        } else {
-            Err(last_error
-                .map(|e| e.message())
-                .unwrap_or_else(|| "unsupported".into()))
-        }
-    })
+            if any_ok {
+                Ok(())
+            } else {
+                Err(last_error
+                    .map(|e| e.message())
+                    .unwrap_or_else(|| "unsupported".into()))
+            }
+        }),
+    )
     .await
+    .map_err(|_| "timeout".to_string())?
     .map_err(|e| e.to_string())?
 }
 

@@ -1442,6 +1442,18 @@ pub fn get_zenith_scale(_app: &tauri::AppHandle) -> f64 {
         .unwrap_or(1.0)
 }
 
+pub fn get_dock_reserved_logical_height(app: &tauri::AppHandle) -> f64 {
+    let dock_scale = get_setting_str(app, "zenith-dock-scale")
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(1.0)
+        .clamp(0.75, 1.5);
+    let icon_size = get_setting_str(app, "zenith-dock-icon-size")
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(36.0)
+        .clamp(24.0, 48.0);
+    56.0_f64.max(icon_size + 20.0) * get_zenith_scale(app) * dock_scale
+}
+
 /// Automatic size factor for the notch on a display of the given logical
 /// (DPI-independent) size. A 1920x1080 logical display gets the base size,
 /// smaller displays shrink it and larger ones grow it, within limits. Must

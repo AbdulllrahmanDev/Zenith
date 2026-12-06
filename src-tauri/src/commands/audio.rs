@@ -403,13 +403,8 @@ pub fn release_appbars(handle: &AppHandle) {
             unregister_appbar_native(hwnd);
         }
     }
-    if let Some(w) = handle.get_webview_window("dock") {
-        if let Ok(hwnd) = w.hwnd() {
-            unregister_appbar_native(hwnd);
-        }
-    }
+    crate::services::unregister_all_dock_appbars(handle);
     MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
 }
 
 /// Restore the native taskbar, unregister Zenith's appbars, and exit gracefully.
@@ -498,9 +493,7 @@ pub(super) fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, se
         // reserved strip height, and peek/smart/work must never hold a reservation.
         crate::services::reconcile_main_appbar(&app_clone);
         if dock_is_fixed && crate::utils::dock_enabled() {
-            if let Some(dock_win) = app_clone.get_webview_window("dock") {
-                crate::services::register_dock_appbar(dock_win);
-            }
+            crate::services::register_all_dock_appbars(&app_clone);
         }
     });
 }

@@ -99,6 +99,92 @@ pub async fn activate_tray_icon(tray_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn quit_tray_app(path: String, window_handles: Vec<isize>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || unsafe {
+        use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+        if path.trim().is_empty() || path.to_lowercase().ends_with("\\explorer.exe") {
+            return Err("Refusing to terminate system shell.".into());
+        }
+
+        let mut closed_any = false;
+        for hwnd_val in window_handles {
+            if hwnd_val != 0
+                && PostMessageW(
+                    Some(HWND(hwnd_val as *mut _)),
+                    WM_CLOSE,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+                .is_ok()
+            {
+                closed_any = true;
+            }
+        }
+
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|e| format!("Failed to snapshot processes: {e}"))?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let my_pid = std::process::id();
+        let mut terminated = false;
+
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let pid = entry.th32ProcessID;
+                if pid != 0 && pid != my_pid {
+                    if let Ok(handle) =
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid)
+                    {
+                        let mut buf = [0u16; 1024];
+                        let mut len = buf.len() as u32;
+                        if QueryFullProcessImageNameW(
+                            handle,
+                            PROCESS_NAME_WIN32,
+                            windows::core::PWSTR(buf.as_mut_ptr()),
+                            &mut len,
+                        )
+                        .is_ok()
+                        {
+                            let proc_path = String::from_utf16_lossy(&buf[..len as usize]);
+                            if proc_path.eq_ignore_ascii_case(&path)
+                                && TerminateProcess(handle, 0).is_ok()
+                            {
+                                terminated = true;
+                            }
+                        }
+                        let _ = CloseHandle(handle);
+                    }
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+
+        if terminated || closed_any {
+            Ok(())
+        } else {
+            Err("Process not found or access denied.".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn translator_get_local_status(
     app: AppHandle,
 ) -> crate::translator::local_runtime::LocalDownloadStatus {

@@ -135,10 +135,13 @@ export function useSettings() {
 	const dockWingTray = useSetting("zenith-dock-wing-tray");
 	const dockWingMedia = useSetting("zenith-dock-wing-media");
 	const dockFullWidth = useSetting("zenith-dock-full-width");
+	const dockScale = useSetting("zenith-dock-scale");
+	const dockIconSize = useSetting("zenith-dock-icon-size");
 	const dockStacksEnabled = useSetting("zenith-dock-stacks-enabled");
 	const dockDragDropOpen = useSetting("zenith-dock-drag-drop-open");
 	const dockWindowActions = useSetting("zenith-dock-window-actions");
 	const notchEnabled = useSetting("zenith-notch-enabled");
+	const automationsEnabled = useSetting("zenith-automations-enabled");
 	const notchFixedWings = useSetting("zenith-notch-fixed-wings");
 	const notchWingActiveApp = useSetting("zenith-notch-wing-active-app");
 	const notchWingWindowControls = useSetting("zenith-notch-wing-window-controls");
@@ -1818,6 +1821,14 @@ export function useSettings() {
 		saveSetting("zenith-dock-full-width", String(!dockFullWidth));
 	};
 
+	const handleDockScaleChange = (val: number) => {
+		saveSetting("zenith-dock-scale", val.toFixed(2));
+	};
+
+	const handleDockIconSizeChange = (val: number) => {
+		saveSetting("zenith-dock-icon-size", String(Math.round(val)));
+	};
+
 	const toggleDockStacksEnabled = () => {
 		saveSetting("zenith-dock-stacks-enabled", String(!dockStacksEnabled));
 	};
@@ -1828,6 +1839,10 @@ export function useSettings() {
 
 	const toggleDockWindowActions = () => {
 		saveSetting("zenith-dock-window-actions", String(!dockWindowActions));
+	};
+
+	const toggleAutomationsEnabled = () => {
+		saveSetting("zenith-automations-enabled", String(!automationsEnabled));
 	};
 
 	const toggleDockAdaptive = () => {
@@ -2561,12 +2576,18 @@ export function useSettings() {
 		toggleDockWingMedia,
 		dockFullWidth,
 		toggleDockFullWidth,
+		dockScale,
+		handleDockScaleChange,
+		dockIconSize,
+		handleDockIconSizeChange,
 		dockStacksEnabled,
 		toggleDockStacksEnabled,
 		dockDragDropOpen,
 		toggleDockDragDropOpen,
 		dockWindowActions,
 		toggleDockWindowActions,
+		automationsEnabled,
+		toggleAutomationsEnabled,
 		dockWinNumberEnabled,
 		toggleDockWinNumber,
 		dockExtrasPosition,

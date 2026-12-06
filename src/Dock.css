@@ -257,8 +257,8 @@ body {
 }
 
 .dock-icon {
-	width: 36px;
-	height: 36px;
+	width: var(--dock-icon-size, 36px);
+	height: var(--dock-icon-size, 36px);
 	display: flex;
 	justify-content: center;
 	align-items: center;
@@ -270,8 +270,8 @@ body {
 }
 
 .dock-icon img {
-	width: 28px;
-	height: 28px;
+	width: var(--dock-img-size, 28px);
+	height: var(--dock-img-size, 28px);
 	object-fit: contain;
 	pointer-events: none;
 	-webkit-user-drag: none;
@@ -279,8 +279,8 @@ body {
 }
 
 .dock-icon svg {
-	width: 24px;
-	height: 24px;
+	width: var(--dock-svg-size, 24px);
+	height: var(--dock-svg-size, 24px);
 	stroke: rgba(255, 255, 255, 0.9);
 }
 
@@ -291,8 +291,8 @@ body {
 }
 
 .dock-icon-only .dock-icon img {
-	width: 32px;
-	height: 32px;
+	width: var(--dock-icon-only-img-size, 32px);
+	height: var(--dock-icon-only-img-size, 32px);
 }
 
 .dock-icon-only .fallback-icon {
@@ -986,10 +986,21 @@ body {
 }
 
 .dock.dock-adaptive {
-	min-height: 56px;
+	min-height: var(--dock-base-height, 56px);
 	border-radius: 0 !important;
-	border-top: 1px solid var(--zenith-border, rgba(255, 255, 255, 0.08));
+	border-top: none;
 	box-sizing: border-box;
+}
+
+.dock.dock-adaptive::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 1px;
+	background: var(--zenith-border, rgba(255, 255, 255, 0.08));
+	pointer-events: none;
 }
 
 .dock-icon-wrapper {

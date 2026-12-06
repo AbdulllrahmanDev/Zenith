@@ -411,7 +411,7 @@ pub fn open_wifi_settings() {
 
 #[tauri::command]
 pub fn open_sound_settings() {
-    unsafe {
+    tauri::async_runtime::spawn_blocking(|| unsafe {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::Shell::ShellExecuteA;
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -423,12 +423,12 @@ pub fn open_sound_settings() {
             windows::core::PCSTR::null(),
             SW_SHOWNORMAL,
         );
-    }
+    });
 }
 
 #[tauri::command]
 pub fn open_notification_center() {
-    unsafe {
+    tauri::async_runtime::spawn_blocking(|| unsafe {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::Shell::ShellExecuteA;
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -440,7 +440,7 @@ pub fn open_notification_center() {
             windows::core::PCSTR::null(),
             SW_SHOWNORMAL,
         );
-    }
+    });
 }
 
 #[tauri::command]

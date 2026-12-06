@@ -733,6 +733,8 @@ function App() {
 	const wifiEnabled = wifiStatus?.enabled ?? false;
 	const wifiConnected = wifiStatus?.connected ?? false;
 	const [bluetoothEnabled, setBluetoothEnabled] = useState(true);
+	const [bluetoothBusy, setBluetoothBusy] = useState(false);
+	const bluetoothTogglingRef = useRef(false);
 	// Names of connected Bluetooth devices, for the controls tile.
 	const [btConnectedNames, setBtConnectedNames] = useState<string[]>([]);
 	const [batterySaverEnabled, setBatterySaverEnabled] = useState(false);
@@ -3303,11 +3305,21 @@ function App() {
 		};
 	}, [refreshWifiStatus]);
 
+	const refreshBluetoothState = useCallback(async () => {
+		if (bluetoothTogglingRef.current) return;
+		try {
+			const enabled = await invoke<boolean>("get_bluetooth_state");
+			if (!bluetoothTogglingRef.current) {
+				setBluetoothEnabled(enabled);
+			}
+		} catch {
+			// Keep current state if the radio query times out or fails.
+		}
+	}, []);
+
 	// Load bluetooth/volume/brightness state on mount
 	useEffect(() => {
-		invoke<boolean>("get_bluetooth_state")
-			.then(setBluetoothEnabled)
-			.catch(() => {});
+		void refreshBluetoothState();
 		invoke<boolean>("get_battery_saver_state")
 			.then(setBatterySaverEnabled)
 			.catch(() => {});
@@ -3328,7 +3340,7 @@ function App() {
 				.catch(() => {});
 		}, 5000);
 		return () => clearInterval(interval);
-	}, []);
+	}, [refreshBluetoothState]);
 
 	// Refresh Wi-Fi status while the command center is open so changes made
 	// outside Zenith (keyboard toggle, Windows quick settings) show up.
@@ -3338,6 +3350,14 @@ function App() {
 		const interval = setInterval(() => void refreshWifiStatus(), 5000);
 		return () => clearInterval(interval);
 	}, [notchPanelMode, refreshWifiStatus]);
+
+	// Refresh Bluetooth radio state while the command center or Bluetooth panel is open.
+	useEffect(() => {
+		if (notchPanelMode !== "command-center" && notchPanelMode !== "bluetooth") return;
+		void refreshBluetoothState();
+		const interval = setInterval(() => void refreshBluetoothState(), 5000);
+		return () => clearInterval(interval);
+	}, [notchPanelMode, refreshBluetoothState]);
 
 	// Poll system metrics for status widgets
 	useEffect(() => {
@@ -3513,15 +3533,29 @@ function App() {
 
 	// Bluetooth toggle
 	const toggleBluetooth = useCallback(async () => {
-		const newState = !bluetoothEnabled;
+		if (bluetoothTogglingRef.current) return;
+		bluetoothTogglingRef.current = true;
+		setBluetoothBusy(true);
+		const previous = bluetoothEnabled;
+		const newState = !previous;
 		setBluetoothEnabled(newState);
+		let succeeded = false;
 		try {
 			await invoke("set_bluetooth_state", { enabled: newState });
+			succeeded = true;
 		} catch (e) {
-			setBluetoothEnabled(!newState);
+			setBluetoothEnabled(previous);
 			console.error("Failed to toggle Bluetooth:", e);
+		} finally {
+			bluetoothTogglingRef.current = false;
+			setBluetoothBusy(false);
+			if (succeeded) {
+				setTimeout(() => void refreshBluetoothState(), 800);
+			} else {
+				void refreshBluetoothState();
+			}
 		}
-	}, [bluetoothEnabled]);
+	}, [bluetoothEnabled, refreshBluetoothState]);
 
 	// The notch never takes focus, and native `title` tooltips only show for an
 	// active window, so the status widgets draw their own. A tooltip opens
@@ -5316,6 +5350,7 @@ function App() {
 										>
 											<BluetoothPanel
 												enabled={bluetoothEnabled}
+												busy={bluetoothBusy}
 												onToggle={toggleBluetooth}
 												onBack={() => setNotchPanelMode("command-center")}
 												onPinChange={setNotchPinned}
@@ -5441,10 +5476,11 @@ function App() {
 
 												{/* Bluetooth Pill */}
 												<div
-													className={`cc-pill-tile ${bluetoothEnabled ? "active" : ""}`}
+													className={`cc-pill-tile ${bluetoothEnabled ? "active" : ""} ${bluetoothBusy ? "busy" : ""}`}
+													aria-busy={bluetoothBusy}
 													onClick={(e) => {
 														e.stopPropagation();
-														toggleBluetooth();
+														if (!bluetoothBusy) void toggleBluetooth();
 													}}
 													onContextMenu={handleBluetoothRightClick}
 													title={nu.bluetoothTitle}

@@ -22,6 +22,8 @@ pub static TRAY_INTERACTION_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 pub static DOCK_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
+pub static DOCK_RECTS: std::sync::LazyLock<Mutex<HashMap<String, IntRect>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 pub static NOTCH_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static NOTCH_RECTS: std::sync::LazyLock<Mutex<HashMap<String, IntRect>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));

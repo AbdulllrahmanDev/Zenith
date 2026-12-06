@@ -3274,6 +3274,11 @@ img {
 	transform: scale(0.98);
 }
 
+.cc-pill-tile.busy {
+	opacity: 0.7;
+	cursor: wait;
+}
+
 .cc-pill-icon-wrapper {
 	display: flex;
 	align-items: center;

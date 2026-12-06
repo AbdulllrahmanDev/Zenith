@@ -1,11 +1,7 @@
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
-use windows::Win32::Foundation::HWND;
 
-use crate::services::{
-    disable_dock_appbar, register_dock_appbar, sync_overlays,
-    unregister_appbar_native,
-};
+use crate::services::{disable_dock_appbar, register_dock_appbar, sync_overlays};
 use crate::state::*;
 use crate::types::IntRect;
 use crate::utils::*;
@@ -127,9 +123,15 @@ pub fn shelf_drag_icon() -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn update_dock_rect(rect: IntRect) {
-    if let Ok(mut r) = DOCK_RECT.lock() {
-        *r = Some(rect);
+pub async fn update_dock_rect(window: tauri::WebviewWindow, rect: IntRect) {
+    let label = window.label().to_string();
+    if let Ok(mut map) = crate::state::DOCK_RECTS.lock() {
+        map.insert(label.clone(), rect);
+    }
+    if label == "dock" {
+        if let Ok(mut r) = DOCK_RECT.lock() {
+            *r = Some(rect);
+        }
     }
 }
 
@@ -360,95 +362,95 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
     }
     if let Some(dock_win) = app.get_webview_window("dock") {
         if mode == "fixed" {
-            register_dock_appbar(dock_win.clone());
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::services::register_all_dock_appbars(&app_clone);
+            });
         } else {
             let _ = dock_win.show();
-            if let Ok(hwnd) = dock_win.hwnd() {
-                let hwnd_val = hwnd.0 as isize;
-                tauri::async_runtime::spawn_blocking(move || {
-                    unregister_appbar_native(HWND(hwnd_val as *mut _));
-                });
-                DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::services::unregister_all_dock_appbars(&app_clone);
+            });
 
-                // Retry primary_monitor() — can fail on autostart before shell initializes
-                let dock_clone = dock_win.clone();
-                tauri::async_runtime::spawn(async move {
-                    for attempt in 0..10 {
-                        // Never fall back to a hardcoded pixel height.
-                        // Extract HWND as isize before any await (raw pointer is not Send).
-                        let hwnd_val = dock_clone.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-                        let ph = dock_clone
-                            .outer_size()
-                            .map(|s| s.height as i32)
-                            .unwrap_or(0);
-                        let monitor_info = crate::utils::get_target_monitor(dock_clone.app_handle(), "zenith-dock-display").map(|m| {
-                            let s = m.size();
-                            let p = m.position();
-                            (
-                                tauri::PhysicalSize::new(s.width, s.height),
-                                tauri::PhysicalPosition::new(p.x, p.y),
-                            )
-                        });
+            // Retry primary_monitor() — can fail on autostart before shell initializes
+            let dock_clone = dock_win.clone();
+            tauri::async_runtime::spawn(async move {
+                for attempt in 0..10 {
+                    // Never fall back to a hardcoded pixel height.
+                    // Extract HWND as isize before any await (raw pointer is not Send).
+                    let hwnd_val = dock_clone.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+                    let ph = dock_clone
+                        .outer_size()
+                        .map(|s| s.height as i32)
+                        .unwrap_or(0);
+                    let monitor_info = crate::utils::get_target_monitor(dock_clone.app_handle(), "zenith-dock-display").map(|m| {
+                        let s = m.size();
+                        let p = m.position();
+                        (
+                            tauri::PhysicalSize::new(s.width, s.height),
+                            tauri::PhysicalPosition::new(p.x, p.y),
+                        )
+                    });
 
-                        if hwnd_val != 0 {
-                            if let Some((m_size, m_pos)) = monitor_info {
-                                if ph <= 10 {
-                                    if attempt < 9 {
-                                        tokio::time::sleep(tokio::time::Duration::from_millis(300))
-                                            .await;
-                                    }
-                                    continue;
-                                }
-                                let final_y = m_pos.y + m_size.height as i32 - ph;
-                                let positioned = unsafe {
-                                    use windows::Win32::Foundation::HWND;
-                                    use windows::Win32::UI::WindowsAndMessaging::{
-                                        GetWindowRect, SetWindowPos, SWP_FRAMECHANGED,
-                                        SWP_NOACTIVATE, SWP_NOZORDER,
-                                    };
-                                    let hwnd = HWND(hwnd_val as *mut _);
-                                    let moved = SetWindowPos(
-                                        hwnd,
-                                        None,
-                                        m_pos.x,
-                                        final_y,
-                                        m_size.width as i32,
-                                        ph,
-                                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                                    )
-                                    .is_ok();
-                                    let mut rect = windows::Win32::Foundation::RECT::default();
-                                    moved
-                                        && GetWindowRect(hwnd, &mut rect).is_ok()
-                                        && rect.left == m_pos.x
-                                        && rect.top == final_y
-                                        && rect.right - rect.left == m_size.width as i32
-                                        && rect.bottom - rect.top == ph
-                                };
-                                if !positioned {
+                    if hwnd_val != 0 {
+                        if let Some((m_size, m_pos)) = monitor_info {
+                            if ph <= 10 {
+                                if attempt < 9 {
                                     tokio::time::sleep(tokio::time::Duration::from_millis(300))
                                         .await;
-                                    continue;
                                 }
-                                if let Ok(hwnd) = dock_clone.hwnd() {
-                                    re_assert_topmost(hwnd);
-                                }
-                                if dock_enabled()
-                                    && dock_clone.show().is_ok()
-                                    && dock_clone.is_visible().unwrap_or(false)
-                                    && set_taskbar_visibility(false, false)
-                                {
-                                    NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
-                                }
-                                break;
+                                continue;
                             }
-                        }
-                        if attempt < 9 {
-                            tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
+                            let final_y = m_pos.y + m_size.height as i32 - ph;
+                            let positioned = unsafe {
+                                use windows::Win32::Foundation::HWND;
+                                use windows::Win32::UI::WindowsAndMessaging::{
+                                    GetWindowRect, SetWindowPos, SWP_FRAMECHANGED,
+                                    SWP_NOACTIVATE, SWP_NOZORDER,
+                                };
+                                let hwnd = HWND(hwnd_val as *mut _);
+                                let moved = SetWindowPos(
+                                    hwnd,
+                                    None,
+                                    m_pos.x,
+                                    final_y,
+                                    m_size.width as i32,
+                                    ph,
+                                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                                )
+                                .is_ok();
+                                let mut rect = windows::Win32::Foundation::RECT::default();
+                                moved
+                                    && GetWindowRect(hwnd, &mut rect).is_ok()
+                                    && rect.left == m_pos.x
+                                    && rect.top == final_y
+                                    && rect.right - rect.left == m_size.width as i32
+                                    && rect.bottom - rect.top == ph
+                            };
+                            if !positioned {
+                                tokio::time::sleep(tokio::time::Duration::from_millis(300))
+                                    .await;
+                                continue;
+                            }
+                            if let Ok(hwnd) = dock_clone.hwnd() {
+                                re_assert_topmost(hwnd);
+                            }
+                            if dock_enabled()
+                                && dock_clone.show().is_ok()
+                                && dock_clone.is_visible().unwrap_or(false)
+                                && set_taskbar_visibility(false, false)
+                            {
+                                NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
+                            }
+                            break;
                         }
                     }
-                });
-            }
+                    if attempt < 9 {
+                        tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
+                    }
+                }
+            });
         }
 
         // Ensure always on top and native taskbar stays hidden
@@ -670,6 +672,9 @@ pub fn reposition_displays(app: AppHandle) {
         return;
     }
 
+    let dock_is_fixed =
+        crate::utils::get_setting_str(&app, "zenith-dock-mode").as_deref() == Some("fixed");
+
     if dock_mode == "all" && monitors.len() > 1 {
         for (idx, m) in monitors.iter().enumerate() {
             let win_label = if idx == 0 { "dock".to_string() } else { format!("dock-{}", idx + 1) };
@@ -685,11 +690,17 @@ pub fn reposition_displays(app: AppHandle) {
                 if let Ok(hwnd) = win.hwnd() {
                     crate::utils::re_assert_topmost(hwnd);
                 }
+                if dock_is_fixed {
+                    crate::services::register_dock_appbar_on_monitor(win, m.clone());
+                }
             }
         }
         for idx in monitors.len()..5 {
             let win_label = format!("dock-{}", idx + 1);
             if let Some(win) = app.get_webview_window(&win_label) {
+                if let Ok(hwnd) = win.hwnd() {
+                    crate::services::unregister_dock_appbar_window(hwnd);
+                }
                 let _ = win.hide();
             }
         }
@@ -707,10 +718,16 @@ pub fn reposition_displays(app: AppHandle) {
                 if let Ok(hwnd) = dock_win.hwnd() {
                     crate::utils::re_assert_topmost(hwnd);
                 }
+                if dock_is_fixed {
+                    crate::services::register_dock_appbar_on_monitor(dock_win, monitor);
+                }
             }
         }
         for (label, win) in app.webview_windows() {
             if label.starts_with("dock-") {
+                if let Ok(hwnd) = win.hwnd() {
+                    crate::services::unregister_dock_appbar_window(hwnd);
+                }
                 let _ = win.hide();
             }
         }
@@ -871,14 +888,21 @@ pub(super) fn toggle_start_menu(app: &AppHandle) {
 
     let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LWIN};
         use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetForegroundWindow};
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LWIN};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+            SetForegroundWindow, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
+        };
 
         let was_open = is_start_menu_open();
 
         // Focus the dock window on the monitor where the cursor currently is,
-        // so Windows 11 opens the Start menu directly on that display!
+        // so Windows 11 opens the Start menu directly on that display.
+        // Dock windows carry WS_EX_NOACTIVATE, so temporarily clear it and attach
+        // thread input so SetForegroundWindow succeeds from a worker thread.
+        let mut target_hwnd: Option<(windows::Win32::Foundation::HWND, usize)> = None;
         let mut pt = windows::Win32::Foundation::POINT::default();
         if unsafe { GetCursorPos(&mut pt) }.is_ok() {
             let cursor_mon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
@@ -888,8 +912,28 @@ pub(super) fn toggle_start_menu(app: &AppHandle) {
                         let win_mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
                         if win_mon == cursor_mon {
                             unsafe {
+                                let orig_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
+                                let fg = GetForegroundWindow();
+                                let cur_tid = GetCurrentThreadId();
+                                let fg_tid = if !fg.0.is_null() {
+                                    GetWindowThreadProcessId(fg, None)
+                                } else {
+                                    0
+                                };
+                                let attached = fg_tid != 0 && fg_tid != cur_tid
+                                    && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+                                let _ = SetWindowLongPtrW(
+                                    hwnd,
+                                    GWL_EXSTYLE,
+                                    (orig_ex & !(WS_EX_NOACTIVATE.0 as usize)) as isize,
+                                );
                                 let _ = SetForegroundWindow(hwnd);
+                                if attached {
+                                    let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                                }
+                                target_hwnd = Some((hwnd, orig_ex));
                             }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
                             break;
                         }
                     }
@@ -901,6 +945,14 @@ pub(super) fn toggle_start_menu(app: &AppHandle) {
             send_key_tap(VK_ESCAPE, 0);
         } else if !open_at_press {
             send_key_tap(VK_LWIN, START_WIN_KEY_HOLD_MS);
+        }
+
+        if let Some((hwnd, orig_ex)) = target_hwnd {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            unsafe {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_ex as isize);
+            }
+            re_assert_topmost(hwnd);
         }
     });
 }

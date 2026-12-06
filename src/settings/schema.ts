@@ -100,6 +100,8 @@ export const SETTINGS_SCHEMA = {
 	"zenith-dock-wing-tray": boolSetting(true),
 	"zenith-dock-wing-media": boolSetting(true),
 	"zenith-dock-full-width": boolSetting(false),
+	"zenith-dock-scale": numSetting(1.0, { min: 0.75, max: 1.5 }),
+	"zenith-dock-icon-size": numSetting(36, { min: 24, max: 48 }),
 	"zenith-dock-stacks-enabled": boolSetting(true),
 	"zenith-dock-drag-drop-open": boolSetting(true),
 	"zenith-dock-window-actions": boolSetting(true),

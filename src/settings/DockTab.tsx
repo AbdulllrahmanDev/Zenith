@@ -131,6 +131,10 @@ interface DockTabProps {
 	toggleDockWingMedia: () => void;
 	dockFullWidth: boolean;
 	toggleDockFullWidth: () => void;
+	dockScale: number;
+	handleDockScaleChange: (val: number) => void;
+	dockIconSize: number;
+	handleDockIconSizeChange: (val: number) => void;
 	dockStacksEnabled: boolean;
 	toggleDockStacksEnabled: () => void;
 	dockDragDropOpen: boolean;
@@ -191,6 +195,10 @@ export function DockTab({
 	toggleDockWingMedia,
 	dockFullWidth,
 	toggleDockFullWidth,
+	dockScale,
+	handleDockScaleChange,
+	dockIconSize,
+	handleDockIconSizeChange,
 	dockStacksEnabled,
 	toggleDockStacksEnabled,
 	dockDragDropOpen,
@@ -322,6 +330,38 @@ export function DockTab({
 								/>
 							</SettingRow>
 						)}
+
+						<SettingRow
+							icon={Maximize2}
+							label={d.dockScale}
+							desc={d.dockScaleDesc(Math.round(dockScale * 100))}
+						>
+							<input
+								type="range"
+								min="0.75"
+								max="1.5"
+								step="0.05"
+								value={dockScale}
+								onChange={(e) => handleDockScaleChange(parseFloat(e.target.value))}
+								className="settings-slider"
+							/>
+						</SettingRow>
+
+						<SettingRow
+							icon={Sparkles}
+							label={d.dockIconSize}
+							desc={d.dockIconSizeDesc(dockIconSize)}
+						>
+							<input
+								type="range"
+								min="24"
+								max="48"
+								step="2"
+								value={dockIconSize}
+								onChange={(e) => handleDockIconSizeChange(parseInt(e.target.value))}
+								className="settings-slider"
+							/>
+						</SettingRow>
 
 						<SettingRow icon={Eye} label={d.showAppPreviews} desc={d.showAppPreviewsDesc}>
 							<label className="toggle-switch">

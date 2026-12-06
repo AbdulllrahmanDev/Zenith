@@ -100,6 +100,11 @@
 	background: var(--zenith-bg-expanded, black);
 }
 
+.qp-switch:disabled {
+	opacity: 0.5;
+	cursor: wait;
+}
+
 .qp-body {
 	flex: 1;
 	min-height: 0;

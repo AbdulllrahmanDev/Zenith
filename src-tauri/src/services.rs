@@ -1442,6 +1442,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let mut last_dock_overlap: Option<bool> = None;
         let mut last_notch_overlap: Option<bool> = None;
         let mut notch_overlap_per_window: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        let mut dock_overlap_per_window: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        let mut dock_maximized_per_window: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
         let mut last_dock_maximized: Option<bool> = None;
         let mut last_fg_maximized = false;
         let mut last_hwnd = HWND(std::ptr::null_mut());
@@ -1661,6 +1663,30 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 }
                             }
                         }
+                        if let Ok(dock_hwnds) = crate::state::DOCK_HWNDS.lock() {
+                            for (label, hwnd_val) in dock_hwnds.iter() {
+                                let dock_hwnd = HWND(*hwnd_val as *mut _);
+                                let dock_hmon = MonitorFromWindow(dock_hwnd, MONITOR_DEFAULTTONEAREST);
+                                if shell_hmon == dock_hmon {
+                                    let prev_ov = dock_overlap_per_window.get(label).copied();
+                                    if prev_ov != Some(false) || last_emit.elapsed() >= Duration::from_secs(3) {
+                                        dock_overlap_per_window.insert(label.clone(), false);
+                                        let _ = handle_visibility.emit_to(label, "dock-overlap", serde_json::json!({
+                                            "target": label,
+                                            "overlapped": false
+                                        }));
+                                    }
+                                    let prev_max = dock_maximized_per_window.get(label).copied();
+                                    if prev_max != Some(false) || last_emit.elapsed() >= Duration::from_secs(3) {
+                                        dock_maximized_per_window.insert(label.clone(), false);
+                                        let _ = handle_visibility.emit_to(label, "dock-maximized", serde_json::json!({
+                                            "target": label,
+                                            "maximized": false
+                                        }));
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         // Current hwnd is now guaranteed to be visible, non-iconic and non-cloaked
                         use windows::Win32::UI::WindowsAndMessaging::{
@@ -1743,7 +1769,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                 let d_left = (dr.x as f64 * scale) as i32;
                                                 let d_right =
                                                     d_left + (dr.width as f64 * scale) as i32;
-                                                let res_h = (56.0 * scale) as i32;
+                                                let res_h = (crate::utils::get_dock_reserved_logical_height(&handle_visibility) * (scale / cached_scale.max(0.1))) as i32;
                                                 let trigger_y = screen_rect.bottom - res_h;
 
                                                 if rect.left < d_right - 4
@@ -1823,6 +1849,66 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                             }
                                         }
                                     }
+
+                                    // Multi-monitor dock overlap & maximized: evaluate per monitor
+                                    if let Ok(dock_hwnds) = crate::state::DOCK_HWNDS.lock() {
+                                        for (label, hwnd_val) in dock_hwnds.iter() {
+                                            let dock_hwnd = HWND(*hwnd_val as *mut _);
+                                            let dock_hmon = MonitorFromWindow(dock_hwnd, MONITOR_DEFAULTTONEAREST);
+                                            if h_monitor != dock_hmon {
+                                                continue;
+                                            }
+                                            let this_dock_visible = handle_visibility
+                                                .get_webview_window(label)
+                                                .is_some_and(|w| w.is_visible().unwrap_or(false));
+                                            let this_is_fs =
+                                                (is_client_fullscreen || is_matches_screen) && !is_maximized_standard;
+                                            let this_dock_maximized = is_maximized && !this_is_fs;
+                                            let mut this_dock_overlap = false;
+                                            if this_dock_visible {
+                                                if this_is_fs || is_maximized {
+                                                    this_dock_overlap = true;
+                                                } else {
+                                                    let mut dock_win_rect = RECT::default();
+                                                    let _ = GetWindowRect(dock_hwnd, &mut dock_win_rect);
+                                                    let dock_scale = windows::Win32::UI::HiDpi::GetDpiForWindow(dock_hwnd) as f64 / 96.0;
+                                                    let dr_opt = crate::state::DOCK_RECTS
+                                                        .lock()
+                                                        .ok()
+                                                        .and_then(|m| m.get(label).copied())
+                                                        .or_else(|| DOCK_RECT.lock().ok().and_then(|g| *g));
+                                                    if let Some(dr) = dr_opt {
+                                                        let d_left = dock_win_rect.left + (dr.x as f64 * dock_scale) as i32;
+                                                        let d_right = d_left + (dr.width as f64 * dock_scale) as i32;
+                                                        let res_h = (crate::utils::get_dock_reserved_logical_height(&handle_visibility) * dock_scale) as i32;
+                                                        let trigger_y = screen_rect.bottom - res_h;
+                                                        if rect.left < d_right - 4
+                                                            && rect.right > d_left + 4
+                                                            && rect.bottom > trigger_y + 4
+                                                        {
+                                                            this_dock_overlap = true;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            let prev_ov = dock_overlap_per_window.get(label).copied();
+                                            if prev_ov != Some(this_dock_overlap) || last_emit.elapsed() >= Duration::from_secs(3) {
+                                                dock_overlap_per_window.insert(label.clone(), this_dock_overlap);
+                                                let _ = handle_visibility.emit_to(label, "dock-overlap", serde_json::json!({
+                                                    "target": label,
+                                                    "overlapped": this_dock_overlap
+                                                }));
+                                            }
+                                            let prev_max = dock_maximized_per_window.get(label).copied();
+                                            if prev_max != Some(this_dock_maximized) || last_emit.elapsed() >= Duration::from_secs(3) {
+                                                dock_maximized_per_window.insert(label.clone(), this_dock_maximized);
+                                                let _ = handle_visibility.emit_to(label, "dock-maximized", serde_json::json!({
+                                                    "target": label,
+                                                    "maximized": this_dock_maximized
+                                                }));
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -1855,8 +1941,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     .store(if should_notch_overlap { 1 } else { 0 }, Ordering::Relaxed);
                 CURRENT_FOREGROUND_FULLSCREEN.store(current_is_fs, Ordering::Relaxed);
 
+                let no_dock_hwnds = crate::state::DOCK_HWNDS
+                    .lock()
+                    .map(|g| g.is_empty())
+                    .unwrap_or(true);
                 let periodic_emit = last_emit.elapsed() >= Duration::from_secs(3);
-                if Some(effective_dock_overlap) != last_dock_overlap || periodic_emit {
+                if no_dock_hwnds && (Some(effective_dock_overlap) != last_dock_overlap || periodic_emit) {
                     let _ = handle_visibility.emit("dock-overlap", effective_dock_overlap);
                     last_dock_overlap = Some(effective_dock_overlap);
                 }
@@ -1873,7 +1963,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 // Unlike dock-overlap this is not guarded by dock visibility, so
                 // init_dock can emit the current value when the dock is enabled.
                 CURRENT_FOREGROUND_MAXIMIZED.store(should_maximized, Ordering::Relaxed);
-                if Some(should_maximized) != last_dock_maximized || periodic_emit {
+                if no_dock_hwnds && (Some(should_maximized) != last_dock_maximized || periodic_emit) {
                     let _ = handle_visibility.emit("dock-maximized", should_maximized);
                     last_dock_maximized = Some(should_maximized);
                 }
@@ -2325,7 +2415,7 @@ const BOTTOM_EDGE_BAND_PX: f64 = 8.0;
 const BOTTOM_EDGE_DWELL_MS: i64 = 200;
 /// The mouse hook only fires on WM_MOUSEMOVE, so a pending dwell is completed
 /// by a watchdog that re-checks at this cadence.
-const BOTTOM_EDGE_POLL_MS: u64 = 40;
+const BOTTOM_EDGE_POLL_MS: u64 = 20;
 static MH_DOCK_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
 static MH_DOCK_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 
@@ -3690,7 +3780,10 @@ fn update_main_interaction(
         }
 
         let should_ignore = !is_click_interactive;
-        set_click_through(hwnd, should_ignore);
+        let flipped = set_click_through(hwnd, should_ignore);
+        if flipped && !should_ignore {
+            re_assert_topmost(hwnd);
+        }
 
         // In non-fixed modes, if the notch is not currently visible (i.e. hidden due to smart/peek overlap),
         // only hovering the top edge ceiling (edge_armed) should reveal it.
@@ -3813,7 +3906,7 @@ fn update_dock_interaction(
     now: i64,
     fg_fs: bool,
 ) {
-    if fg_fs || !crate::utils::dock_enabled() {
+    if !crate::utils::dock_enabled() {
         MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
         if let Ok(windows) = crate::state::DOCK_HWNDS.lock() {
@@ -3832,7 +3925,6 @@ fn update_dock_interaction(
         return;
     }
 
-    let dock_rect = DOCK_RECT.lock().ok().and_then(|g| *g);
     let menu_rect = if MENU_IS_OPEN.load(Ordering::Relaxed) {
         MENU_RECT.lock().ok().and_then(|g| *g)
     } else {
@@ -3860,6 +3952,17 @@ fn update_dock_interaction(
             ..Default::default()
         };
         let mon_ok = unsafe { windows::Win32::Graphics::Gdi::GetMonitorInfoW(hmon, &mut mon_info) }.as_bool();
+        if fg_fs && mon_ok && is_primary_monitor(mon_info.dwFlags) {
+            set_click_through(hwnd, true);
+            let changed = update_cached_dock_hover(&label, false);
+            if changed {
+                let _ = app_handle.emit_to(&label, "dock-edge-hover", serde_json::json!({
+                    "target": label,
+                    "hovered": false
+                }));
+            }
+            continue;
+        }
         let mon_rc = if mon_ok { mon_info.rcMonitor } else { win_rect };
 
         let in_mon_x = cursor.x >= mon_rc.left && cursor.x <= mon_rc.right;
@@ -3872,6 +3975,12 @@ fn update_dock_interaction(
         let mut is_click_interactive = false;
         let mut in_dock_bar = false;
         let mut dock_span: Option<(i32, i32)> = None;
+
+        let dock_rect = crate::state::DOCK_RECTS
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&label).copied())
+            .or_else(|| DOCK_RECT.lock().ok().and_then(|g| *g));
 
         if let Some(r) = dock_rect {
             let pad_x = (5.0 * scale) as i32;
@@ -3913,7 +4022,10 @@ fn update_dock_interaction(
         }
 
         let should_ignore = !is_click_interactive;
-        set_click_through(hwnd, should_ignore);
+        let flipped = set_click_through(hwnd, should_ignore);
+        if flipped && !should_ignore {
+            re_assert_topmost(hwnd);
+        }
 
         let is_hovered = in_dock_bar || (at_bottom_edge && edge_armed);
         let changed = update_cached_dock_hover(&label, is_hovered);
@@ -5267,33 +5379,128 @@ pub fn register_dock_appbar(window: tauri::WebviewWindow) {
 }
 
 static DOCK_APPBAR_LOCK: Mutex<()> = Mutex::new(());
+static DOCK_APPBAR_HWNDS: std::sync::LazyLock<Mutex<std::collections::HashSet<isize>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
 
 fn lock_dock_appbar() -> std::sync::MutexGuard<'static, ()> {
     DOCK_APPBAR_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn unregister_dock_appbar_hwnd(hwnd: HWND) {
+    unregister_appbar_native(hwnd);
+    let empty = if let Ok(mut set) = DOCK_APPBAR_HWNDS.lock() {
+        set.remove(&(hwnd.0 as isize));
+        set.is_empty()
+    } else {
+        true
+    };
+    if empty {
+        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn unregister_dock_appbar_window(hwnd: HWND) {
+    let _guard = lock_dock_appbar();
+    unregister_dock_appbar_hwnd(hwnd);
 }
 
 pub fn disable_dock_appbar(window: tauri::WebviewWindow) {
     let _guard = lock_dock_appbar();
     let _ = window.hide();
     if let Ok(hwnd) = window.hwnd() {
-        unregister_appbar_native(hwnd);
+        unregister_dock_appbar_hwnd(hwnd);
+    } else {
+        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn register_dock_appbar_on_monitor(window: tauri::WebviewWindow, monitor: tauri::Monitor) {
+    register_dock_appbar_on_monitor_inner(window, Some(monitor), 0);
+}
+
+pub fn register_all_dock_appbars(app: &AppHandle) {
+    if !crate::utils::dock_enabled() {
+        return;
+    }
+    let dock_display = crate::utils::get_setting_str(app, "zenith-dock-display")
+        .unwrap_or_else(|| "all".to_string());
+    let monitors = app.available_monitors().unwrap_or_default();
+    if dock_display == "all" && monitors.len() > 1 {
+        let count = monitors.len();
+        for (idx, monitor) in monitors.into_iter().enumerate() {
+            let win_label = if idx == 0 {
+                "dock".to_string()
+            } else {
+                format!("dock-{}", idx + 1)
+            };
+            if let Some(win) = app.get_webview_window(&win_label) {
+                register_dock_appbar_on_monitor(win, monitor);
+            }
+        }
+        for idx in count..5 {
+            let win_label = format!("dock-{}", idx + 1);
+            if let Some(win) = app.get_webview_window(&win_label) {
+                if let Ok(hwnd) = win.hwnd() {
+                    let _guard = lock_dock_appbar();
+                    unregister_dock_appbar_hwnd(hwnd);
+                }
+            }
+        }
+    } else {
+        for (label, win) in app.webview_windows() {
+            if label.starts_with("dock-") {
+                if let Ok(hwnd) = win.hwnd() {
+                    let _guard = lock_dock_appbar();
+                    unregister_dock_appbar_hwnd(hwnd);
+                }
+            }
+        }
+        if let Some(dock_win) = app.get_webview_window("dock") {
+            register_dock_appbar(dock_win);
+        }
+    }
+}
+
+pub fn unregister_all_dock_appbars(app: &AppHandle) {
+    let _guard = lock_dock_appbar();
+    for (label, win) in app.webview_windows() {
+        if label == "dock" || label.starts_with("dock-") {
+            if let Ok(hwnd) = win.hwnd() {
+                unregister_appbar_native(hwnd);
+            }
+        }
+    }
+    if let Ok(mut set) = DOCK_APPBAR_HWNDS.lock() {
+        for hwnd_val in set.drain() {
+            unregister_appbar_native(HWND(hwnd_val as *mut _));
+        }
     }
     DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
 }
 
 fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
+    register_dock_appbar_on_monitor_inner(window, None, attempt);
+}
+
+fn register_dock_appbar_on_monitor_inner(
+    window: tauri::WebviewWindow,
+    explicit_monitor: Option<tauri::Monitor>,
+    attempt: i32,
+) {
     // Registration retries may outlive a settings change that disabled the dock.
     if !crate::utils::dock_enabled() {
         return;
     }
-    if let Some(monitor) = crate::utils::get_target_monitor(window.app_handle(), "zenith-dock-display") {
+    let resolved_monitor = explicit_monitor
+        .clone()
+        .or_else(|| crate::utils::get_target_monitor(window.app_handle(), "zenith-dock-display"));
+    if let Some(monitor) = resolved_monitor {
         let m_size = monitor.size();
         let m_pos = monitor.position();
         let Ok(hwnd) = window.hwnd() else {
             return;
         };
         let scale = monitor.scale_factor();
-        let zenith_scale = crate::utils::get_zenith_scale(window.app_handle());
 
         // ph = full physical window height. outer_size() can return 0 before the
         // window has rendered. Never guess a value — bail and let the retry wrapper handle it.
@@ -5303,13 +5510,13 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
                 let w = window.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                    register_dock_appbar_inner(w, attempt + 1);
+                    register_dock_appbar_on_monitor_inner(w, explicit_monitor, attempt + 1);
                 });
             }
             return;
         }
 
-        let pr = ((56.0 * zenith_scale) * scale) as i32;
+        let pr = (crate::utils::get_dock_reserved_logical_height(window.app_handle()) * scale) as i32;
 
         // Serialize with disable_dock_appbar, then check the setting again.
         // A pending registration must not outlive a dock-disable request.
@@ -5346,7 +5553,13 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
                 ..Default::default()
             };
 
-            if !DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+            let hwnd_key = hwnd.0 as isize;
+            let mut is_registered = DOCK_APPBAR_HWNDS
+                .lock()
+                .map(|set| set.contains(&hwnd_key))
+                .unwrap_or(false);
+
+            if !is_registered {
                 let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
                 let registered = SHAppBarMessage(ABM_NEW, &mut abd);
                 crate::diagnostics::record(
@@ -5356,6 +5569,10 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
                 if registered == 0 {
                     eprintln!("Zenith: dock AppBar registration failed");
                 } else {
+                    is_registered = true;
+                    if let Ok(mut set) = DOCK_APPBAR_HWNDS.lock() {
+                        set.insert(hwnd_key);
+                    }
                     DOCK_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
                 }
             }
@@ -5368,8 +5585,9 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
                 bottom: m_pos.y + m_size.height as i32,
             };
 
-            if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+            if is_registered {
                 SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+                abd.rc.top = abd.rc.bottom - pr;
                 SHAppBarMessage(ABM_SETPOS, &mut abd);
             }
 
@@ -5811,13 +6029,11 @@ fn reposition_all_windows(app_handle: &AppHandle) {
     // Without this guard, power events (plug/unplug, wake) would re-show
     // a dock that the user had previously disabled.
     if crate::utils::dock_enabled() {
-        if let Some(dock_win) = app_handle.get_webview_window("dock") {
-            if get_setting_str(app_handle, "zenith-dock-mode").as_deref() == Some("fixed") {
-                register_dock_appbar(dock_win);
-            } else {
-                // Auto-hide mode: reposition dock at bottom of screen
-                reposition_autohide_dock(app_handle, dock_win);
-            }
+        if get_setting_str(app_handle, "zenith-dock-mode").as_deref() == Some("fixed") {
+            register_all_dock_appbars(app_handle);
+        } else if let Some(dock_win) = app_handle.get_webview_window("dock") {
+            // Auto-hide mode: reposition dock at bottom of screen
+            reposition_autohide_dock(app_handle, dock_win);
         }
     }
     if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
@@ -5972,6 +6188,9 @@ unsafe extern "system" fn display_monitor_proc(
         // can send the same broadcast, so re-register in either case.
         MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
         DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+        if let Ok(mut set) = DOCK_APPBAR_HWNDS.lock() {
+            set.clear();
+        }
         if let Some(app_handle) = DISPLAY_MONITOR_HANDLE.get() {
             let ah = app_handle.clone();
             tauri::async_runtime::spawn(async move {

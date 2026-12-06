@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo, type CSSProperties } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -255,7 +255,11 @@ const Dock = memo(function Dock() {
 	const [popupBottom, setPopupBottom] = useState(56);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
-	const scale = useSetting("zenith-scale");
+	const globalScale = useSetting("zenith-scale");
+	const dockScale = useSetting("zenith-dock-scale");
+	const dockIconSize = useSetting("zenith-dock-icon-size");
+	const scale = globalScale * dockScale;
+	const dockBaseHeight = Math.max(56, dockIconSize + 20);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
 
 	useEffect(() => {
@@ -295,7 +299,16 @@ const Dock = memo(function Dock() {
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
-	const isAnyInteraction = isCurrentlyHovered || !!contextMenu || showAddPopup || nativeMenuOpen;
+	const [trayPopoverOpen, setTrayPopoverOpen] = useState(false);
+	const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+	const [cachedTrayApps, setCachedTrayApps] = useState<TrayApp[]>([]);
+	const isAnyInteraction =
+		isCurrentlyHovered ||
+		!!contextMenu ||
+		showAddPopup ||
+		nativeMenuOpen ||
+		trayPopoverOpen ||
+		volumePopoverOpen;
 
 	const previewTimerRef = useRef<any>(null);
 	const isPreviewHoveredRef = useRef(false);
@@ -394,14 +407,20 @@ const Dock = memo(function Dock() {
 				const rect = dockRef.current.getBoundingClientRect();
 				const hasPreview = !!previewData;
 				const fullSpan = showDockWings || isAdaptive;
+				const minBarHeight = fullSpan
+					? Math.max(Math.round(rect.height), Math.round(dockBaseHeight * scale))
+					: Math.round(rect.height);
+				const barTop = fullSpan
+					? Math.min(Math.round(rect.y), window.innerHeight - minBarHeight)
+					: Math.round(rect.y);
 				invoke("update_dock_rect", {
 					rect: {
 						x: fullSpan ? 0 : Math.round(rect.x) - (hasPreview ? 500 : 0),
-						y: Math.round(rect.y) - (hasPreview ? 320 : 0),
+						y: barTop - (hasPreview ? 320 : 0),
 						width: fullSpan
 							? window.innerWidth
 							: Math.round(rect.width) + (hasPreview ? 1000 : 0),
-						height: Math.round(rect.height) + (hasPreview ? 320 : 0)
+						height: minBarHeight + (hasPreview ? 320 : 0)
 					}
 				}).catch(() => {});
 			}
@@ -416,7 +435,7 @@ const Dock = memo(function Dock() {
 			window.removeEventListener("resize", updateRect);
 			observer.disconnect();
 		};
-	}, [pinnedApps, activeApps, isHidden, previewData, scale, showDockWings, isAdaptive]);
+	}, [pinnedApps, activeApps, isHidden, previewData, scale, dockBaseHeight, showDockWings, isAdaptive]);
 
 	useEffect(() => {
 		const unsubStoreSync = subscribeTauriSettingsSync();
@@ -461,8 +480,16 @@ const Dock = memo(function Dock() {
 			} catch (_) {}
 		});
 
-		const unlistenOverlap = listen<boolean>("dock-overlap", (event) => {
-			setIsOverlapped(event.payload);
+		const unlistenOverlap = listen<boolean | { target?: string; overlapped: boolean }>("dock-overlap", (event) => {
+			const payload = event.payload;
+			if (typeof payload === "object" && payload !== null) {
+				if (payload.target && payload.target !== currentWindow.label) {
+					return;
+				}
+				setIsOverlapped(payload.overlapped);
+			} else {
+				setIsOverlapped(payload);
+			}
 		});
 
 		const unlistenEdgeHover = listen<boolean | { target?: string; hovered: boolean }>("dock-edge-hover", (event) => {
@@ -481,8 +508,16 @@ const Dock = memo(function Dock() {
 			setIsVisible(event.payload);
 		});
 
-		const unlistenMaximized = listen<boolean>("dock-maximized", (event) => {
-			setIsMaximized(event.payload);
+		const unlistenMaximized = listen<boolean | { target?: string; maximized: boolean }>("dock-maximized", (event) => {
+			const payload = event.payload;
+			if (typeof payload === "object" && payload !== null) {
+				if (payload.target && payload.target !== currentWindow.label) {
+					return;
+				}
+				setIsMaximized(payload.maximized);
+			} else {
+				setIsMaximized(payload);
+			}
 		});
 
 		return () => {
@@ -551,6 +586,10 @@ const Dock = memo(function Dock() {
 			// Ignore responses that arrive out of order: an older poll must never
 			// overwrite a newer state, which would resurrect closed apps.
 			if (stopped || seq !== pollSeq) return;
+			setCachedTrayApps(tray);
+			tray.forEach((tApp) => {
+				if (tApp.path) fetchIcon(tApp.path);
+			});
 			const selected = selectDockTrayApps(windows, tray, observedTrayPathsRef.current, (app) =>
 				pinnedApps.some((pinned) =>
 					isSameApp(pinned, {
@@ -872,6 +911,8 @@ const Dock = memo(function Dock() {
 	const closeMenu = () => {
 		setContextMenu(null);
 		setActiveSubmenu(null);
+		setTrayPopoverOpen(false);
+		setVolumePopoverOpen(false);
 		invoke("set_menu_open", { open: false, rect: null }).catch(() => {});
 	};
 
@@ -888,6 +929,8 @@ const Dock = memo(function Dock() {
 			setContextMenu(null);
 			setActiveSubmenu(null);
 			setShowAddPopup(false);
+			setTrayPopoverOpen(false);
+			setVolumePopoverOpen(false);
 		});
 		return () => {
 			unlisten.then((f) => f());
@@ -929,6 +972,8 @@ const Dock = memo(function Dock() {
 				[".context-menu", 34],
 				[".submenu", 34],
 				[".dock-stack-popover", 24],
+				[".dock-tray-popover", 24],
+				[".dock-volume-popover", 24],
 				[".dock-toast", 20]
 			])
 		);
@@ -968,10 +1013,32 @@ const Dock = memo(function Dock() {
 				height: Math.round(r.height)
 			};
 			open = true;
+		} else if (trayPopoverOpen) {
+			const r = document.querySelector(".dock-tray-popover")?.getBoundingClientRect();
+			if (r) {
+				rect = {
+					x: Math.round(r.x),
+					y: Math.round(r.y),
+					width: Math.round(r.width),
+					height: Math.round(r.height)
+				};
+				open = true;
+			}
+		} else if (volumePopoverOpen) {
+			const r = document.querySelector(".dock-volume-popover")?.getBoundingClientRect();
+			if (r) {
+				rect = {
+					x: Math.round(r.x),
+					y: Math.round(r.y),
+					width: Math.round(r.width),
+					height: Math.round(r.height)
+				};
+				open = true;
+			}
 		}
 
 		invoke("set_menu_open", { open, rect }).catch(() => {});
-	}, [contextMenu, menuPos, showAddPopup, pinnedApps, activeApps, activeSubmenu, scale]);
+	}, [contextMenu, menuPos, showAddPopup, trayPopoverOpen, volumePopoverOpen, pinnedApps, activeApps, activeSubmenu, scale]);
 
 	const dockItems = useMemo(() => {
 		const runningMap = new Map();
@@ -1144,11 +1211,21 @@ const Dock = memo(function Dock() {
 
 	useEffect(() => {
 		const handleBlur = () => {
+			setIsDragging(false);
+			setHoveredApp(null);
+			setPressedApp(null);
 			closeMenu();
 			closePopup();
 		};
+		const handlePointerUp = () => {
+			setIsDragging(false);
+		};
 		window.addEventListener("blur", handleBlur);
-		return () => window.removeEventListener("blur", handleBlur);
+		window.addEventListener("pointerup", handlePointerUp);
+		return () => {
+			window.removeEventListener("blur", handleBlur);
+			window.removeEventListener("pointerup", handlePointerUp);
+		};
 	}, []);
 
 	useEffect(() => {
@@ -1328,7 +1405,19 @@ const Dock = memo(function Dock() {
 	);
 
 	return (
-		<div className={`dock-container ${isDragging ? "dragging" : ""}`} onClick={closeMenu}>
+		<div
+			className={`dock-container ${isDragging ? "dragging" : ""}`}
+			onClick={closeMenu}
+			style={
+				{
+					"--dock-icon-size": `${dockIconSize}px`,
+					"--dock-img-size": `${Math.round(dockIconSize * (28 / 36))}px`,
+					"--dock-icon-only-img-size": `${Math.round(dockIconSize * (32 / 36))}px`,
+					"--dock-svg-size": `${Math.round(dockIconSize * (24 / 36))}px`,
+					"--dock-base-height": `${dockBaseHeight}px`
+				} as CSSProperties
+			}
+		>
 			{showDockWings && (
 				<DockFixedWings
 					showTray={dockWingTray}
@@ -1336,10 +1425,32 @@ const Dock = memo(function Dock() {
 					fullWidth={isAdaptive}
 					scale={scale}
 					lang={dir === "rtl" ? "ar" : "en"}
+					trayOpen={trayPopoverOpen}
+					volumeOpen={volumePopoverOpen}
+					initialTrayApps={cachedTrayApps}
+					sharedIcons={iconsRef.current}
+					onToggleTray={() => {
+						setVolumePopoverOpen(false);
+						setTrayPopoverOpen((prev) => !prev);
+					}}
+					onCloseTray={() => setTrayPopoverOpen(false)}
+					onToggleVolume={() => {
+						setTrayPopoverOpen(false);
+						setVolumePopoverOpen((prev) => !prev);
+					}}
+					onCloseVolume={() => setVolumePopoverOpen(false)}
 					labels={{
 						sound: t.dock.wingSound,
+						mute: t.dock.wingMute,
 						notifications: t.dock.wingNotifications,
 						tray: t.dock.wingTrayBtn,
+						trayLoading: t.dock.wingTrayLoading,
+						trayEmpty: t.dock.wingTrayEmpty,
+						trayOpenWindows: t.dock.wingTrayOpenWindows,
+						trayTitle: t.dock.wingTrayTitle,
+						trayOpen: t.dock.wingTrayOpen,
+						trayMenu: t.dock.wingTrayMenu,
+						trayQuit: t.dock.wingTrayQuit,
 						playPause: t.dock.wingPlayPause,
 						next: t.dock.wingNext
 					}}

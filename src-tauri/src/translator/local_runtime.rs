@@ -376,7 +376,7 @@ async fn run_unified_download(app: &AppHandle) -> Result<(), String> {
     } else {
         0
     };
-    let spec = active_local_model(&app);
+    let spec = active_local_model(app);
     let est_model_bytes: u64 = if need_model {
         (spec.approx_mb * 1024.0 * 1024.0) as u64
     } else {
