@@ -59,6 +59,7 @@ import { BluetoothPanel } from "./components/BluetoothPanel";
 import { PrayerTimesPanel } from "./components/PrayerTimesPanel";
 import { TasksNotchPanel } from "./components/TasksNotchPanel";
 import { AiChatNotchPanel } from "./components/AiChatNotchPanel";
+import { AutomationsNotchPanel } from "./components/AutomationsNotchPanel";
 import { ClipboardNotchPanel } from "./components/ClipboardNotchPanel";
 import { VoiceNotchBar } from "./components/VoiceNotchBar";
 import { AthanNotchBanner } from "./components/AthanNotchBanner";
@@ -102,13 +103,14 @@ import {
  *   Dragging files onto the notch also opens the shelf. Wheel/swipe switches
  *   between tool panels, including when a live activity occupies the pill.
  */
-type NotchPanel = "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat" | "clipboard";
+type NotchPanel = "calendar" | "command-center" | "prayer" | "tasks" | "ai-chat" | "automations" | "clipboard";
 const NOTCH_PANELS: readonly NotchPanel[] = [
 	"command-center",
 	"calendar",
 	"prayer",
 	"tasks",
 	"ai-chat",
+	"automations",
 	"clipboard"
 ];
 const asNotchPanel = (value: unknown): NotchPanel | null =>
@@ -490,6 +492,7 @@ type NotchPanelMode =
 	| "prayer"
 	| "tasks"
 	| "ai-chat"
+	| "automations"
 	| "clipboard"
 	| "translator"
 	| "converter"
@@ -1255,6 +1258,9 @@ function App() {
 	const [settingsClipboardEnabled, setSettingsClipboardEnabled] = useState(
 		() => localStorage.getItem("zenith-clipboard-enabled") !== "false"
 	);
+	const [settingsAutomationsEnabled, setSettingsAutomationsEnabled] = useState(
+		() => localStorage.getItem("zenith-automations-enabled") !== "false"
+	);
 
 	const [notificationsEnabled, setNotificationsEnabled] = useState(
 		() => localStorage.getItem("zenith-notifications-enabled") !== "false"
@@ -1416,6 +1422,7 @@ function App() {
 				setDefaultPanel(asNotchPanel(getVal("zenith-notch-default-panel")) ?? "calendar");
 				setShelfPersist(getVal("zenith-shelf-persist", "false") === "true");
 				setSettingsClipboardEnabled(getVal("zenith-clipboard-enabled", "true") !== "false");
+				setSettingsAutomationsEnabled(getVal("zenith-automations-enabled", "true") !== "false");
 				setSettingsMusicCompactNotch(getVal("zenith-music-compact-notch", "true") !== "false");
 				setLastPanel(asNotchPanel(getVal("zenith-notch-last-panel")));
 				setAiChatConfig({
@@ -1681,6 +1688,8 @@ function App() {
 				setAiChatConfig((prev) => ({ ...prev, enabled: v !== false && v !== "false" })),
 			"zenith-clipboard-enabled": (v) =>
 				setSettingsClipboardEnabled(v !== false && v !== "false"),
+			"zenith-automations-enabled": (v) =>
+				setSettingsAutomationsEnabled(v !== false && v !== "false"),
 			"zenith-ai-chat-provider": (v) =>
 				setAiChatConfig((prev) => ({
 					...prev,
@@ -2298,6 +2307,8 @@ function App() {
 			prev === "prayer" ||
 			prev === "tasks" ||
 			prev === "ai-chat" ||
+			prev === "automations" ||
+			prev === "clipboard" ||
 			prev === "status" ||
 			prev === "shelf" ||
 			prev === "wifi" ||
@@ -2744,6 +2755,7 @@ function App() {
 			target.closest(".ai-chat-history-list") ||
 			target.closest(".ai-chat-staged-row") ||
 			target.closest(".ai-chat-input") ||
+			target.closest(".auto-notch-body") ||
 			target.closest(".clipboard-list") ||
 			target.closest(".clipboard-search-input") ||
 			target.closest(".translator-notch-content") ||
@@ -2771,6 +2783,7 @@ function App() {
 		if (panel === "prayer") return settingsPrayerEnabled;
 		if (panel === "tasks") return tasksConfig.enabled;
 		if (panel === "ai-chat") return aiChatConfig.enabled;
+		if (panel === "automations") return settingsAutomationsEnabled;
 		if (panel === "clipboard") return settingsClipboardEnabled;
 		return true;
 	}
@@ -3096,6 +3109,12 @@ function App() {
 			setNotchPanelMode(isOpen ? openingPanel() : collapsedMode);
 		}
 	}, [aiChatConfig.enabled, notchPanelMode, isOpen]);
+
+	useEffect(() => {
+		if (!settingsAutomationsEnabled && notchPanelMode === "automations") {
+			setNotchPanelMode(isOpen ? openingPanel() : collapsedMode);
+		}
+	}, [settingsAutomationsEnabled, notchPanelMode, isOpen]);
 
 	const rememberTasksSubTab = useCallback((tab: TasksSubTab) => {
 		setTasksConfig((prev) => ({ ...prev, lastTab: tab }));
@@ -4047,6 +4066,7 @@ function App() {
 		if (notchPanelMode === "prayer" && isOpen) return 480;
 		if (notchPanelMode === "tasks" && isOpen) return 480;
 		if (notchPanelMode === "ai-chat" && isOpen) return 480;
+		if (notchPanelMode === "automations" && isOpen) return 480;
 		if (notchPanelMode === "clipboard" && isOpen) return 480;
 		if (notchPanelMode === "shelf") return lanDropSession || onlineShareResult ? 480 : 380;
 		if (notchPanelMode === "command-center" && isOpen) return 350;
@@ -4105,6 +4125,7 @@ function App() {
 		if (notchPanelMode === "prayer") return isOpen ? 273 : 36;
 		if (notchPanelMode === "tasks") return isOpen ? 284 : 36;
 		if (notchPanelMode === "ai-chat") return isOpen ? 310 : 36;
+		if (notchPanelMode === "automations") return isOpen ? 310 : 36;
 		if (notchPanelMode === "clipboard") return isOpen ? 300 : 36;
 		// Shelf expands on mode alone (no hover needed: there is no cursor
 		// hover during an OS drag) and is sized to exactly one row of tiles,
@@ -4213,6 +4234,9 @@ function App() {
 		if (settingsPrayerEnabled) list.push({ id: "prayer", label: nu.navPrayer });
 		if (tasksConfig.enabled) list.push({ id: "tasks", label: nu.navTasks });
 		if (aiChatConfig.enabled) list.push({ id: "ai-chat", label: nu.navAi });
+		if (settingsAutomationsEnabled) {
+			list.push({ id: "automations", label: t.automationsPanel.title });
+		}
 		if (settingsClipboardEnabled) list.push({ id: "clipboard", label: nu.navClipboard });
 		return list;
 	}, [
@@ -4249,6 +4273,7 @@ function App() {
 		notchPanelMode === "prayer" ||
 		notchPanelMode === "tasks" ||
 		notchPanelMode === "ai-chat" ||
+		notchPanelMode === "automations" ||
 		notchPanelMode === "clipboard" ||
 		notchPanelMode === "translator" ||
 		(showAthanBanner && isOpen)
@@ -6034,6 +6059,26 @@ function App() {
 											/>
 										</motion.div>
 									)}
+								</AnimatePresence>
+
+								{/* Automations Panel */}
+								<AnimatePresence>
+									{settingsAutomationsEnabled &&
+										notchPanelMode === "automations" &&
+										isOpen &&
+										!showAthanBanner && (
+											<motion.div
+												key="automations-view"
+												className="auto-notch-wrapper"
+												onClick={(e) => e.stopPropagation()}
+												initial={{ opacity: 0, y: 6 }}
+												animate={{ opacity: 1, y: 0 }}
+												exit={{ opacity: 0, y: -4 }}
+												transition={{ duration: 0.16 }}
+											>
+												<AutomationsNotchPanel onPinChange={setNotchPinned} />
+											</motion.div>
+										)}
 								</AnimatePresence>
 
 								{/* Smart Clipboard History Panel */}

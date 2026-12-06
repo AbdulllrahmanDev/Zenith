@@ -4,7 +4,8 @@ import {
 	CheckSquare,
 	ClipboardList,
 	Home,
-	Moon
+	Moon,
+	Workflow
 } from "lucide-react";
 import "./NotchNavBar.css";
 
@@ -14,6 +15,7 @@ export type NotchNavTabId =
 	| "prayer"
 	| "tasks"
 	| "ai-chat"
+	| "automations"
 	| "clipboard";
 
 export interface NotchNavItem {
@@ -45,6 +47,8 @@ function renderNavIcon(id: NotchNavTabId) {
 			return <CheckSquare size={14} strokeWidth={1.8} />;
 		case "ai-chat":
 			return <span className="notch-nav-ai-mark">Ai</span>;
+		case "automations":
+			return <Workflow size={14} strokeWidth={1.8} />;
 		case "clipboard":
 			return <ClipboardList size={14} strokeWidth={1.8} />;
 	}

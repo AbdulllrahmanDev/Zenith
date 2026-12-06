@@ -1,0 +1,197 @@
+.auto-notch-wrapper {
+	position: absolute;
+	top: 36px;
+	left: 0;
+	width: 100%;
+	height: calc(100% - 36px);
+	box-sizing: border-box;
+	z-index: 2;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+.auto-notch-panel {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+	padding: 2px 14px 10px;
+	gap: 7px;
+	color: #fff;
+	box-sizing: border-box;
+	overflow: hidden;
+}
+
+.auto-notch-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 28px;
+	flex-shrink: 0;
+}
+
+.auto-notch-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.auto-notch-tabs {
+	display: flex;
+	gap: 4px;
+	width: 100%;
+	background: rgba(255, 255, 255, 0.06);
+	padding: 3px;
+	border-radius: 8px;
+	flex-shrink: 0;
+}
+
+.auto-notch-tabs button {
+	flex: 1;
+	border: none;
+	background: transparent;
+	color: rgba(255, 255, 255, 0.65);
+	font-size: 11px;
+	padding: 4px 8px;
+	border-radius: 6px;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+}
+
+.auto-notch-tabs button.active {
+	background: rgba(255, 255, 255, 0.14);
+	color: #fff;
+}
+
+.auto-notch-badge {
+	background: #ef4444;
+	color: #fff;
+	font-size: 10px;
+	padding: 0 5px;
+	border-radius: 999px;
+}
+
+.auto-notch-gear {
+	border: none;
+	background: rgba(255, 255, 255, 0.08);
+	color: #fff;
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	display: grid;
+	place-items: center;
+	cursor: pointer;
+}
+
+.auto-notch-body {
+	flex: 1;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.auto-notch-empty {
+	margin: auto;
+	font-size: 12px;
+	opacity: 0.55;
+}
+
+.auto-notch-approval-card,
+.auto-notch-task-row,
+.auto-notch-run-row {
+	background: rgba(255, 255, 255, 0.05);
+	border: 1px solid rgba(255, 255, 255, 0.09);
+	border-radius: 10px;
+	padding: 8px 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.auto-notch-approval-card input,
+.auto-notch-approval-card textarea {
+	background: rgba(0, 0, 0, 0.28);
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 6px;
+	color: #fff;
+	font-size: 11.5px;
+	padding: 5px 8px;
+	resize: none;
+}
+
+.auto-notch-card-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.auto-notch-card-actions button {
+	flex: 1;
+	border: none;
+	border-radius: 6px;
+	padding: 5px 8px;
+	font-size: 11.5px;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+}
+
+.auto-notch-card-actions button.approve {
+	background: rgba(52, 211, 153, 0.22);
+	color: #6ee7b7;
+}
+
+.auto-notch-card-actions button.reject {
+	background: rgba(239, 68, 68, 0.2);
+	color: #fca5a5;
+}
+
+.auto-notch-task-row {
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.auto-notch-task-info {
+	display: flex;
+	flex-direction: column;
+	font-size: 12px;
+}
+
+.auto-notch-task-info span {
+	font-size: 10.5px;
+	opacity: 0.6;
+}
+
+.auto-notch-run-btn {
+	border: none;
+	background: rgba(255, 255, 255, 0.12);
+	color: #fff;
+	border-radius: 6px;
+	padding: 4px 9px;
+	font-size: 11px;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.auto-notch-run-top {
+	display: flex;
+	justify-content: space-between;
+	font-size: 12px;
+}
+
+.auto-notch-run-summary {
+	font-size: 11px;
+	opacity: 0.7;
+}

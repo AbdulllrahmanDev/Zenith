@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::config::{
-    translator_models_dir, translator_runtime_dir, LLAMA_RUNTIME_APPROX_MB,
-    LLAMA_RUNTIME_ZIP_URL, LOCAL_MODEL_APPROX_MB, LOCAL_MODEL_FILENAME, LOCAL_MODEL_URL,
+    active_local_model, translator_models_dir, translator_runtime_dir, LocalModelSpec,
+    LLAMA_RUNTIME_APPROX_MB, LLAMA_RUNTIME_ZIP_URL, LOCAL_MODEL_APPROX_MB, LOCAL_MODEL_CATALOG,
 };
 
 use crate::utils::CREATE_NO_WINDOW;
@@ -133,18 +133,18 @@ fn download_mutex() -> &'static Mutex<LocalDownloadStatus> {
     })
 }
 
-pub fn resolve_model_path(app: &AppHandle) -> Option<PathBuf> {
+pub fn resolve_model_path_for_filename(app: &AppHandle, filename: &str) -> Option<PathBuf> {
     if let Ok(base) = app.path().app_config_dir() {
-        let ai_path = base.join("ai").join("models").join(LOCAL_MODEL_FILENAME);
+        let ai_path = base.join("ai").join("models").join(filename);
         if is_valid_file(&ai_path, MIN_VALID_MODEL_BYTES) {
             return Some(ai_path);
         }
-        let root_models = base.join("models").join(LOCAL_MODEL_FILENAME);
+        let root_models = base.join("models").join(filename);
         if is_valid_file(&root_models, MIN_VALID_MODEL_BYTES) {
             return Some(root_models);
         }
     }
-    let zenith_path = translator_models_dir(app).join(LOCAL_MODEL_FILENAME);
+    let zenith_path = translator_models_dir(app).join(filename);
     if is_valid_file(&zenith_path, MIN_VALID_MODEL_BYTES) {
         return Some(zenith_path);
     }
@@ -152,12 +152,63 @@ pub fn resolve_model_path(app: &AppHandle) -> Option<PathBuf> {
         let legacy = PathBuf::from(appdata)
             .join("AntigravityTranslator")
             .join("models")
-            .join(LOCAL_MODEL_FILENAME);
+            .join(filename);
         if is_valid_file(&legacy, MIN_VALID_MODEL_BYTES) {
             return Some(legacy);
         }
     }
     None
+}
+
+pub fn resolve_model_path(app: &AppHandle) -> Option<PathBuf> {
+    let spec = active_local_model(app);
+    resolve_model_path_for_filename(app, spec.filename)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalModelCatalogEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub filename: &'static str,
+    pub approx_mb: f64,
+    pub min_ram_gb: u32,
+    pub recommended_ram_gb: u32,
+    pub tier: &'static str,
+    pub arabic_quality: &'static str,
+    pub summary_en: &'static str,
+    pub summary_ar: &'static str,
+    pub downloaded: bool,
+    pub active: bool,
+}
+
+impl LocalModelCatalogEntry {
+    fn from_spec(spec: &'static LocalModelSpec, downloaded: bool, active: bool) -> Self {
+        Self {
+            id: spec.id,
+            name: spec.name,
+            filename: spec.filename,
+            approx_mb: spec.approx_mb,
+            min_ram_gb: spec.min_ram_gb,
+            recommended_ram_gb: spec.recommended_ram_gb,
+            tier: spec.tier,
+            arabic_quality: spec.arabic_quality,
+            summary_en: spec.summary_en,
+            summary_ar: spec.summary_ar,
+            downloaded,
+            active,
+        }
+    }
+}
+
+pub fn list_local_models(app: &AppHandle) -> Vec<LocalModelCatalogEntry> {
+    let active = active_local_model(app);
+    LOCAL_MODEL_CATALOG
+        .iter()
+        .map(|spec| {
+            let downloaded = resolve_model_path_for_filename(app, spec.filename).is_some();
+            LocalModelCatalogEntry::from_spec(spec, downloaded, spec.id == active.id)
+        })
+        .collect()
 }
 
 pub fn runtime_server_exe(app: &AppHandle) -> PathBuf {
@@ -210,6 +261,7 @@ fn is_valid_file(path: &Path, min_bytes: u64) -> bool {
 }
 
 pub fn get_local_status(app: &AppHandle) -> LocalDownloadStatus {
+    let spec = active_local_model(app);
     let model_downloaded = resolve_model_path(app).is_some();
     let runtime_ready = is_runtime_ready(app);
     let ready = model_downloaded && runtime_ready;
@@ -224,7 +276,7 @@ pub fn get_local_status(app: &AppHandle) -> LocalDownloadStatus {
             downloading: false,
             percent: if ready { 100 } else { 0 },
             downloaded_mb: 0.0,
-            total_mb: LOCAL_MODEL_APPROX_MB + LLAMA_RUNTIME_APPROX_MB,
+            total_mb: spec.approx_mb + LLAMA_RUNTIME_APPROX_MB,
             phase: if ready { "ready" } else { "idle" }.to_string(),
             error: None,
         });
@@ -232,6 +284,9 @@ pub fn get_local_status(app: &AppHandle) -> LocalDownloadStatus {
     snap.model_downloaded = model_downloaded;
     snap.runtime_ready = runtime_ready;
     snap.ready = ready;
+    if !snap.downloading {
+        snap.total_mb = spec.approx_mb + if runtime_ready { 0.0 } else { LLAMA_RUNTIME_APPROX_MB };
+    }
     if !snap.downloading && snap.error.is_none() {
         snap.phase = if ready {
             "ready".to_string()
@@ -321,8 +376,9 @@ async fn run_unified_download(app: &AppHandle) -> Result<(), String> {
     } else {
         0
     };
+    let spec = active_local_model(&app);
     let est_model_bytes: u64 = if need_model {
-        (LOCAL_MODEL_APPROX_MB * 1024.0 * 1024.0) as u64
+        (spec.approx_mb * 1024.0 * 1024.0) as u64
     } else {
         0
     };
@@ -387,11 +443,12 @@ async fn run_unified_download(app: &AppHandle) -> Result<(), String> {
     }
 
     if need_model {
+        let spec = active_local_model(app);
         let models_dir = translator_models_dir(app);
         std::fs::create_dir_all(&models_dir)
             .map_err(|e| format!("Cannot create models folder: {e}"))?;
-        let model_part = models_dir.join(format!("{LOCAL_MODEL_FILENAME}.part"));
-        let model_final = models_dir.join(LOCAL_MODEL_FILENAME);
+        let model_part = models_dir.join(format!("{}.part", spec.filename));
+        let model_final = models_dir.join(spec.filename);
 
         update_and_emit(app, |s| {
             s.phase = "model".to_string();
@@ -399,7 +456,7 @@ async fn run_unified_download(app: &AppHandle) -> Result<(), String> {
 
         stream_url_to_file(
             &client,
-            LOCAL_MODEL_URL,
+            spec.url,
             &model_part,
             |downloaded, content_len| {
                 if let Some(len) = content_len {
@@ -510,6 +567,7 @@ fn extract_runtime_zip(zip_path: &Path, out_dir: &Path) -> Result<(), String> {
 
 pub fn delete_local_model(app: &AppHandle) -> Result<(), String> {
     stop_local_server();
+    let spec = active_local_model(app);
     let mut candidates = vec![translator_models_dir(app)];
     if let Ok(base) = app.path().app_config_dir() {
         candidates.push(base.join("ai").join("models"));
@@ -523,12 +581,12 @@ pub fn delete_local_model(app: &AppHandle) -> Result<(), String> {
         );
     }
     for dir in candidates {
-        let model = dir.join(LOCAL_MODEL_FILENAME);
+        let model = dir.join(spec.filename);
         if model.exists() {
             std::fs::remove_file(&model)
                 .map_err(|e| format!("Failed to delete model: {e}"))?;
         }
-        let part = dir.join(format!("{LOCAL_MODEL_FILENAME}.part"));
+        let part = dir.join(format!("{}.part", spec.filename));
         if part.exists() {
             let _ = std::fs::remove_file(&part);
         }

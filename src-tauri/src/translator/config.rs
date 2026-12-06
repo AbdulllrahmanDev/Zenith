@@ -32,9 +32,147 @@ pub const KEY_OVERLAY_OPACITY: &str = "zenith-translator-overlay-opacity";
 pub const KEY_CARD_POS: &str = "zenith-translator-card-pos";
 
 pub const DEFAULT_LOCAL_MODEL_ID: &str = "qwen2.5-1.5b-instruct-q4_k_m";
+#[allow(dead_code)]
 pub const LOCAL_MODEL_FILENAME: &str = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
+#[allow(dead_code)]
 pub const LOCAL_MODEL_URL: &str = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf?download=true";
 pub const LOCAL_MODEL_APPROX_MB: f64 = 986.0;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct LocalModelSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub filename: &'static str,
+    pub url: &'static str,
+    pub approx_mb: f64,
+    pub min_ram_gb: u32,
+    pub recommended_ram_gb: u32,
+    pub tier: &'static str,
+    pub arabic_quality: &'static str,
+    pub summary_en: &'static str,
+    pub summary_ar: &'static str,
+}
+
+pub const LOCAL_MODEL_CATALOG: &[LocalModelSpec] = &[
+    LocalModelSpec {
+        id: "qwen2.5-1.5b-instruct-q4_k_m",
+        name: "Qwen 2.5 1.5B Instruct (Q4_K_M)",
+        filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf?download=true",
+        approx_mb: 986.0,
+        min_ram_gb: 4,
+        recommended_ram_gb: 8,
+        tier: "light",
+        arabic_quality: "Basic",
+        summary_en: "Fastest & lightest model. Best for quick translation and low-RAM laptops.",
+        summary_ar: "الأخف والأسرع. مناسب للترجمة السريعة والأجهزة ذات الرام المنخفضة.",
+    },
+    LocalModelSpec {
+        id: "qwen2.5-3b-instruct-q4_k_m",
+        name: "Qwen 2.5 3B Instruct (Q4_K_M)",
+        filename: "qwen2.5-3b-instruct-q4_k_m.gguf",
+        url: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf?download=true",
+        approx_mb: 1980.0,
+        min_ram_gb: 8,
+        recommended_ram_gb: 12,
+        tier: "balanced",
+        arabic_quality: "Good",
+        summary_en: "Great everyday balance of speed, Arabic fluency, and structured JSON/email drafting.",
+        summary_ar: "توازن ممتاز بين السرعة وجودة العربية وكتابة الإيميلات والـ JSON.",
+    },
+    LocalModelSpec {
+        id: "qwen2.5-7b-instruct-q4_k_m",
+        name: "Qwen 2.5 7B Instruct (Q4_K_M)",
+        filename: "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+        url: "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf?download=true",
+        approx_mb: 4680.0,
+        min_ram_gb: 16,
+        recommended_ram_gb: 16,
+        tier: "smart",
+        arabic_quality: "Very Good",
+        summary_en: "Much smarter reasoning, strong Arabic & coding, ideal for Telegram AI & automations.",
+        summary_ar: "ذكاء أعلى بكثير وفهم قوي للعربية والبرمجة، مثالي لبوت تيليجرام والأتمتة.",
+    },
+    LocalModelSpec {
+        id: "qwen2.5-14b-instruct-q4_k_m",
+        name: "Qwen 2.5 14B Instruct (Q4_K_M)",
+        filename: "Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+        url: "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf?download=true",
+        approx_mb: 9000.0,
+        min_ram_gb: 24,
+        recommended_ram_gb: 32,
+        tier: "pro",
+        arabic_quality: "Excellent",
+        summary_en: "Desktop-class intelligence for complex tasks & long drafts. Requires 24-32 GB RAM.",
+        summary_ar: "ذكاء فائق للمهام المعقدة والصياغة الاحترافية. يحتاج 24 إلى 32 جيجابايت رام.",
+    },
+    LocalModelSpec {
+        id: "gemma-3-4b-it-q4_k_m",
+        name: "Google Gemma 3 4B IT (Q4_K_M)",
+        filename: "gemma-3-4b-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf?download=true",
+        approx_mb: 2490.0,
+        min_ram_gb: 8,
+        recommended_ram_gb: 12,
+        tier: "balanced",
+        arabic_quality: "Good",
+        summary_en: "Google Gemma 3 (4B). Fast, clean writing and strong multilingual reasoning on 8 GB+ RAM.",
+        summary_ar: "جيما 3 من جوجل (4B). سريع وصياغة ممتازة وفهم متعدد اللغات على 8 جيجابايت رام فأكثر.",
+    },
+    LocalModelSpec {
+        id: "gemma-3-12b-it-q4_k_m",
+        name: "Google Gemma 3 12B IT (Q4_K_M)",
+        filename: "gemma-3-12b-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/gemma-3-12b-it-GGUF/resolve/main/gemma-3-12b-it-Q4_K_M.gguf?download=true",
+        approx_mb: 7300.0,
+        min_ram_gb: 16,
+        recommended_ram_gb: 24,
+        tier: "pro",
+        arabic_quality: "Very Good",
+        summary_en: "Google Gemma 3 (12B). High-accuracy reasoning and long-form drafting on 16-24 GB RAM.",
+        summary_ar: "جيما 3 من جوجل (12B). ذكاء عالٍ ودقة قوية في المهام المعقدة على 16-24 جيجابايت رام.",
+    },
+    LocalModelSpec {
+        id: "gemma-4-e2b-it-q4_k_m",
+        name: "Google Gemma 4 E2B IT (Q4_K_M)",
+        filename: "gemma-4-E2B-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf?download=true",
+        approx_mb: 3185.0,
+        min_ram_gb: 8,
+        recommended_ram_gb: 12,
+        tier: "balanced",
+        arabic_quality: "Very Good",
+        summary_en: "Google Gemma 4 E2B. Next-gen efficiency and smart responses on 8-12 GB RAM.",
+        summary_ar: "جيما 4 (E2B) من جوجل. الجيل الأحدث بكفاءة عالية وذكاء ممتاز على 8-12 جيجابايت رام.",
+    },
+    LocalModelSpec {
+        id: "gemma-4-e4b-it-q4_k_m",
+        name: "Google Gemma 4 E4B IT (Q4_K_M)",
+        filename: "gemma-4-E4B-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf?download=true",
+        approx_mb: 5100.0,
+        min_ram_gb: 12,
+        recommended_ram_gb: 16,
+        tier: "smart",
+        arabic_quality: "Excellent",
+        summary_en: "Google Gemma 4 E4B. Flagship compact intelligence for Telegram AI, emails & automations.",
+        summary_ar: "جيما 4 (E4B) من جوجل. ذكاء متقدم جداً لبوت تيليجرام وكتابة الإيميلات والأتمتة.",
+    },
+];
+
+pub fn find_local_model(id: &str) -> &'static LocalModelSpec {
+    let norm = id.trim();
+    LOCAL_MODEL_CATALOG
+        .iter()
+        .find(|m| m.id == norm)
+        .unwrap_or(&LOCAL_MODEL_CATALOG[0])
+}
+
+pub fn active_local_model(app: &AppHandle) -> &'static LocalModelSpec {
+    let id = crate::utils::get_setting_str(app, KEY_LOCAL_MODEL_ID)
+        .unwrap_or_else(|| DEFAULT_LOCAL_MODEL_ID.to_string());
+    find_local_model(&id)
+}
 
 pub const LLAMA_RUNTIME_ZIP_URL: &str =
     "https://github.com/ggml-org/llama.cpp/releases/download/b12411/llama-b12411-bin-win-cpu-x64.zip";

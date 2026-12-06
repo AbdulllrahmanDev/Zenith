@@ -11,6 +11,7 @@ export type SettingsTab =
 	| "notch"
 	| "tasks"
 	| "ai"
+	| "automations"
 	| "dock"
 	| "overlays"
 	| "mouse-compass"

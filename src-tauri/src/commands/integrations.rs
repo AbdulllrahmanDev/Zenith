@@ -106,6 +106,13 @@ pub fn translator_get_local_status(
 }
 
 #[tauri::command]
+pub fn translator_list_local_models(
+    app: AppHandle,
+) -> Vec<crate::translator::local_runtime::LocalModelCatalogEntry> {
+    crate::translator::local_runtime::list_local_models(&app)
+}
+
+#[tauri::command]
 pub async fn translator_start_download(app: AppHandle) -> Result<(), String> {
     crate::translator::start_model_and_runtime_download(app).await
 }

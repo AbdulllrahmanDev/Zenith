@@ -70,6 +70,7 @@ export function AiChatNotchPanel({
 	);
 	const [historyOpen, setHistoryOpen] = useState(false);
 	const [copiedId, setCopiedId] = useState<string | null>(null);
+	const [executedActions, setExecutedActions] = useState<Record<string, string>>({});
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [voiceActive, setVoiceActive] = useState(false);
 
@@ -446,7 +447,80 @@ export function AiChatNotchPanel({
 											))}
 										</div>
 									)}
-									{msg.text}
+									{msg.text.replace(/```zenith-action[\s\S]*?```/g, "").trim()}
+									{(() => {
+										if (msg.role !== "assistant") return null;
+										const m = msg.text.match(/```zenith-action\s*([\s\S]*?)```/);
+										if (!m) return null;
+										let parsed: Record<string, any> | null = null;
+										try {
+											parsed = JSON.parse(m[1].trim());
+										} catch {
+											return null;
+										}
+										if (!parsed) return null;
+										const actStatus = executedActions[msg.id];
+										return (
+											<div
+												style={{
+													marginTop: 8,
+													padding: "8px 10px",
+													borderRadius: 8,
+													background: "rgba(255,255,255,0.08)",
+													border: "1px solid rgba(255,255,255,0.14)",
+													display: "flex",
+													alignItems: "center",
+													justifyContent: "space-between",
+													gap: 8,
+													fontSize: 11.5
+												}}
+											>
+												<span>
+													{parsed.action === "create_automation"
+														? `⚡ ${parsed.name || "New Automation"}`
+														: `▶ ${parsed.task_name || parsed.task_id || "Run Automation"}`}
+												</span>
+												<button
+													type="button"
+													disabled={Boolean(actStatus)}
+													onClick={async () => {
+														setExecutedActions((p) => ({ ...p, [msg.id]: "Running..." }));
+														try {
+															if (parsed?.action === "create_automation") {
+																await invoke("automations_upsert_task", {
+																	input: {
+																		name: parsed.name || "AI Task",
+																		prompt: parsed.prompt || "",
+																		output_format: parsed.output_format || "text",
+																		default_recipient: parsed.default_recipient || "",
+																		approval_mode: parsed.approval_mode || "approve",
+																		schedule: parsed.schedule || { kind: "daily", time_hhmm: "09:00", interval_minutes: 60, weekdays: [1, 2, 3, 4, 5] }
+																	}
+																});
+																setExecutedActions((p) => ({ ...p, [msg.id]: "Saved ✓" }));
+															} else if (parsed?.action === "run_automation" && parsed.task_id) {
+																await invoke("automations_run_now", { taskId: parsed.task_id });
+																setExecutedActions((p) => ({ ...p, [msg.id]: "Triggered ✓" }));
+															}
+														} catch {
+															setExecutedActions((p) => ({ ...p, [msg.id]: "Failed" }));
+														}
+													}}
+													style={{
+														border: "none",
+														borderRadius: 6,
+														padding: "4px 9px",
+														background: "rgba(52,211,153,0.22)",
+														color: "#6ee7b7",
+														cursor: "pointer",
+														fontSize: 11
+													}}
+												>
+													{actStatus || (parsed.action === "create_automation" ? "Save Automation" : "Run Now")}
+												</button>
+											</div>
+										);
+									})()}
 								</div>
 
 								{msg.role === "assistant" && (

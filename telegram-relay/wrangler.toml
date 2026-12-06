@@ -1,0 +1,7 @@
+name = "zenith-telegram-relay"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[kv_namespaces]]
+binding = "ZENITH_TG_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

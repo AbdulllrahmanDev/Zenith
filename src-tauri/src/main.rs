@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai_chat;
+mod automations;
 mod battery;
 mod bluetooth;
 mod clipboard;
@@ -18,6 +19,7 @@ mod shelf_preview;
 mod side_huds;
 mod state;
 mod tasks;
+mod telegram_bot;
 mod translator;
 mod tray;
 mod types;
@@ -48,6 +50,7 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         crate::voice::shutdown();
         crate::lan_drop::shutdown();
         crate::online_share::shutdown();
+        crate::automations::shutdown_local_n8n();
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
@@ -330,6 +333,7 @@ fn main() {
             bluetooth::bluetooth_pairing_respond,
             bluetooth::bluetooth_unpair,
             translator_get_local_status,
+            translator_list_local_models,
             translator_start_download,
             translator_cancel_download,
             translator_delete_local_model,
@@ -413,7 +417,27 @@ fn main() {
             context_notch::context_convert_image,
             online_share::online_share_items,
             online_share::online_share_stop_tunnel,
-            online_share::online_share_check_cloudflared
+            online_share::online_share_check_cloudflared,
+            automations::automations_get_snapshot,
+            automations::automations_save_n8n_config,
+            automations::automations_save_telegram_config,
+            automations::automations_upsert_task,
+            automations::automations_delete_task,
+            automations::automations_toggle_task,
+            automations::automations_run_now,
+            automations::automations_approve_run,
+            automations::automations_reject_run,
+            automations::automations_clear_runs,
+            automations::automations_test_n8n,
+            automations::automations_test_webhook,
+            automations::automations_get_n8n_template,
+            automations::automations_regenerate_callback_secret,
+            automations::automations_open_settings,
+            automations::automations_start_local_n8n,
+            automations::automations_stop_local_n8n,
+            automations::telegram_start_pairing,
+            automations::telegram_unlink,
+            automations::telegram_send_test
         ])
         .setup(move |app| {
             crate::converter::set_main_thread_id(std::thread::current().id());
@@ -476,6 +500,7 @@ fn main() {
                                 crate::voice::shutdown();
                                 crate::lan_drop::shutdown();
                                 crate::online_share::shutdown();
+                                crate::automations::shutdown_local_n8n();
                                 crate::clipboard::shutdown(&ah);
                                 crate::commands::release_appbars(&ah);
                                 set_taskbar_visibility(true, true);
@@ -496,6 +521,7 @@ fn main() {
                                 crate::voice::shutdown();
                                 crate::lan_drop::shutdown();
                                 crate::online_share::shutdown();
+                                crate::automations::shutdown_local_n8n();
                                 crate::clipboard::shutdown(&ah);
                                 crate::commands::release_appbars(&ah);
                                 if let Some(w) = ah.get_webview_window("settings") {
@@ -781,6 +807,8 @@ fn main() {
             bluetooth::setup_bluetooth_notifications(app.handle().clone());
             translator::init(app.handle());
             diagnostics::record("translator_ready", "translator hotkeys initialized");
+            automations::start_automations_worker(app.handle().clone());
+            telegram_bot::start_telegram_worker(app.handle().clone());
 
             // Listen for second-instance signal to open settings
             if let Some(&h_event) = SINGLE_INSTANCE_EVENT_HANDLE.get() {
@@ -877,6 +905,7 @@ fn main() {
             crate::translator::shutdown();
             crate::voice::shutdown();
             crate::lan_drop::shutdown();
+            crate::automations::shutdown_local_n8n();
             crate::commands::release_appbars(app_handle);
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);

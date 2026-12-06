@@ -924,12 +924,24 @@ pub async fn send_message(
         .unwrap_or_default()
         .trim()
         .to_string();
-    let system_prompt = if custom_system.is_empty() {
+    let mut system_prompt = if custom_system.is_empty() {
         "You are a helpful, concise AI assistant integrated into the Zenith desktop notch bar. Reply in the user's language (match Arabic or English naturally) and format answers clearly."
             .to_string()
     } else {
         custom_system
     };
+
+    let auto_store = crate::automations::load_store(&app);
+    let task_list_summary: Vec<String> = auto_store
+        .tasks
+        .iter()
+        .take(15)
+        .map(|t| format!("- id=\"{}\" name=\"{}\" schedule=\"{}\" enabled={}", t.id, t.name, t.schedule.kind, t.enabled))
+        .collect();
+    system_prompt.push_str(&format!(
+        "\n\n[Zenith Automations]\nExisting tasks:\n{}\nIf the user asks to create a scheduled/recurring task or run an automation, include a fenced ```zenith-action block with valid JSON: either {{\"action\":\"create_automation\",\"name\":\"...\",\"prompt\":\"...\",\"output_format\":\"text|email_json\",\"default_recipient\":\"\",\"approval_mode\":\"approve|auto\",\"schedule\":{{\"kind\":\"daily|weekly|interval|manual\",\"time_hhmm\":\"09:00\",\"interval_minutes\":60,\"weekdays\":[1,2,3,4,5]}}}} or {{\"action\":\"run_automation\",\"task_id\":\"...\",\"task_name\":\"...\"}}.",
+        if task_list_summary.is_empty() { "(none)".to_string() } else { task_list_summary.join("\n") }
+    ));
 
     let app_clone = app.clone();
     let conv_id_clone = target_conv_id.clone();

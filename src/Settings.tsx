@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, Monitor, Layers, MousePointer, Languages, Info, CheckSquare, Compass, ArrowRightLeft, ChevronDown } from "lucide-react";
+import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, Monitor, Layers, MousePointer, Languages, Info, CheckSquare, Compass, ArrowRightLeft, ChevronDown, Workflow } from "lucide-react";
 import { ZenithAiIcon } from "./icons/ZenithAiIcon";
 import { useSettings, GeneralTab } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
@@ -12,6 +12,7 @@ const AppearanceTab = lazy(() => import("./settings/AppearanceTab").then((m) => 
 const NotchTab = lazy(() => import("./settings/NotchTab").then((m) => ({ default: m.NotchTab })));
 const TasksTab = lazy(() => import("./settings/TasksTab").then((m) => ({ default: m.TasksTab })));
 const AiTab = lazy(() => import("./settings/AiTab").then((m) => ({ default: m.AiTab })));
+const AutomationsTab = lazy(() => import("./settings/AutomationsTab").then((m) => ({ default: m.AutomationsTab })));
 const DockTab = lazy(() => import("./settings/DockTab").then((m) => ({ default: m.DockTab })));
 const OverlaysTab = lazy(() => import("./settings/OverlaysTab").then((m) => ({ default: m.OverlaysTab })));
 const MouseTab = lazy(() => import("./settings/MouseTab").then((m) => ({ default: m.MouseTab })));
@@ -28,7 +29,7 @@ type SidebarEntry =
 	| {
 			kind: "tab";
 			id: Exclude<SettingsTab, "mouse-compass" | "mouse-converter">;
-			labelKey: "general" | "appearance" | "notch" | "tasks" | "ai" | "dock" | "overlays" | "translator" | "about";
+			labelKey: "general" | "appearance" | "notch" | "tasks" | "ai" | "automations" | "dock" | "overlays" | "translator" | "about";
 			icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
 	  }
 	| {
@@ -42,6 +43,7 @@ const SIDEBAR_ENTRIES: SidebarEntry[] = [
 	{ kind: "tab", id: "notch", labelKey: "notch", icon: PanelTop },
 	{ kind: "tab", id: "tasks", labelKey: "tasks", icon: CheckSquare },
 	{ kind: "tab", id: "ai", labelKey: "ai", icon: ZenithAiIcon },
+	{ kind: "tab", id: "automations", labelKey: "automations", icon: Workflow },
 	{ kind: "tab", id: "dock", labelKey: "dock", icon: Monitor },
 	{ kind: "tab", id: "overlays", labelKey: "overlays", icon: Layers },
 	{ kind: "mouse-group", icon: MousePointer },
@@ -53,6 +55,18 @@ function SettingsApp() {
 	const [activeTab, setActiveTab] = useState<SettingsTab>("general");
 	const [mouseGroupOpen, setMouseGroupOpen] = useState(false);
 	const [isMaximized, setIsMaximized] = useState(false);
+	const [automationsEnabled, setAutomationsEnabled] = useState(
+		() => localStorage.getItem("zenith-automations-enabled") !== "false"
+	);
+	const toggleAutomationsEnabled = () => {
+		setAutomationsEnabled((prev) => {
+			const next = !prev;
+			const val = String(next);
+			localStorage.setItem("zenith-automations-enabled", val);
+			invoke("save_setting", { key: "zenith-automations-enabled", value: val }).catch(() => {});
+			return next;
+		});
+	};
 	const settings = useSettings();
 	const { dir, t } = useI18n();
 	const isMouseTabActive = activeTab === "mouse-compass" || activeTab === "mouse-converter";
@@ -79,6 +93,7 @@ function SettingsApp() {
 				ev.payload === "translator" ||
 				ev.payload === "tasks" ||
 				ev.payload === "ai" ||
+				ev.payload === "automations" ||
 				ev.payload === "mouse-compass" ||
 				ev.payload === "mouse-converter"
 			) {
@@ -475,6 +490,12 @@ function SettingsApp() {
 							handleTasksGoogleClientSecretChange={settings.handleTasksGoogleClientSecretChange}
 							tasksGoogleListId={settings.tasksGoogleListId}
 							handleTasksGoogleListIdChange={settings.handleTasksGoogleListIdChange}
+						/>
+					)}
+					{activeTab === "automations" && (
+						<AutomationsTab
+							automationsEnabled={automationsEnabled}
+							toggleAutomationsEnabled={toggleAutomationsEnabled}
 						/>
 					)}
 					{activeTab === "dock" && (

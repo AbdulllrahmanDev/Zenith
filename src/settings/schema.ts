@@ -170,7 +170,11 @@ export const SETTINGS_SCHEMA = {
 	"zenith-share-custom-field": strSetting("file"),
 	"zenith-share-custom-headers": strSetting(""),
 	"zenith-share-custom-json-path": strSetting(""),
-	"zenith-share-auto-copy": boolSetting(true)
+	"zenith-share-auto-copy": boolSetting(true),
+
+	// Automations & Local AI Model
+	"zenith-automations-enabled": boolSetting(true),
+	"zenith-translator-local-model-id": strSetting("qwen2.5-1.5b-instruct-q4_k_m")
 } as const satisfies Record<string, SettingDef<any>>;
 
 export type SettingKey = keyof typeof SETTINGS_SCHEMA;

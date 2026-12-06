@@ -28,6 +28,7 @@ import { HotkeyRecorder } from "./HotkeyRecorder";
 import { ZenithSelect } from "../components/ZenithSelect";
 import { ZenithAiIcon } from "../icons/ZenithAiIcon";
 import { useI18n } from "../i18n";
+import type { LocalModelCatalogEntry } from "../types/automations";
 
 export interface LocalDownloadStatus {
 	model_downloaded: boolean;
@@ -137,7 +138,7 @@ function formatResponseSpeed(
 }
 
 export function AiTab(props: AiTabProps) {
-	const { t, dir } = useI18n();
+	const { t, dir, lang } = useI18n();
 	const tr = t.translatorSettings;
 	const ai = t.aiSettings;
 	const [showKey, setShowKey] = useState(false);
@@ -186,14 +187,34 @@ export function AiTab(props: AiTabProps) {
 		error: null
 	});
 
-	useEffect(() => {
+	const [localModels, setLocalModels] = useState<LocalModelCatalogEntry[]>([]);
+
+	const refreshLocalModels = () => {
+		invoke<LocalModelCatalogEntry[]>("translator_list_local_models")
+			.then(setLocalModels)
+			.catch(() => {});
 		invoke<LocalDownloadStatus>("translator_get_local_status")
 			.then(setLocalStatus)
 			.catch(() => {});
+	};
+
+	const selectLocalModel = async (id: string) => {
+		try {
+			localStorage.setItem("zenith-translator-local-model-id", id);
+			await invoke("save_setting", { key: "zenith-translator-local-model-id", value: id });
+			refreshLocalModels();
+		} catch {}
+	};
+
+	useEffect(() => {
+		refreshLocalModels();
 
 		let unlisten: (() => void) | undefined;
 		listen<LocalDownloadStatus>("translator-download-progress", (ev) => {
 			setLocalStatus(ev.payload);
+			if (!ev.payload.downloading) {
+				refreshLocalModels();
+			}
 		})
 			.then((fn) => {
 				unlisten = fn;
@@ -254,7 +275,116 @@ export function AiTab(props: AiTabProps) {
 	}, [testState]);
 
 	const renderLocalIdleTimeoutRow = () => (
-		<SettingRow icon={Clock} label={ai.localIdleTimeout} desc={ai.localIdleTimeoutDesc}>
+		<>
+			{localModels.length > 0 && (
+				<div className="tr-local-models-catalog" style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
+					{localModels.map((m) => (
+						<div
+							key={m.id}
+							onClick={() => selectLocalModel(m.id)}
+							style={{
+								display: "flex",
+								flexDirection: "column",
+								gap: 10,
+								padding: "10px 12px",
+								borderRadius: 10,
+								cursor: "pointer",
+								border: m.active ? "1px solid var(--accent)" : "1px solid rgba(255,255,255,0.08)",
+								background: m.active ? "rgba(var(--accent-rgb, 120, 140, 255), 0.12)" : "rgba(255,255,255,0.03)"
+							}}
+						>
+							<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+								<div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+									<div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600 }}>
+										<span>{m.name}</span>
+										<span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "rgba(255,255,255,0.08)" }}>
+											{m.approx_mb >= 1024 ? `${(m.approx_mb / 1024).toFixed(1)} GB` : `${Math.round(m.approx_mb)} MB`} · {m.min_ram_gb}GB+ RAM
+										</span>
+										{m.downloaded && (
+											<span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "rgba(52, 211, 153, 0.18)", color: "#34d399" }}>
+												{lang === "ar" ? "محمّل" : "Downloaded"}
+											</span>
+										)}
+									</div>
+									<div style={{ fontSize: 11.5, opacity: 0.72 }}>
+										{lang === "ar" ? m.summary_ar : m.summary_en}
+									</div>
+								</div>
+								<span style={{ fontSize: 11, fontWeight: 600, opacity: m.active ? 1 : 0.6 }}>
+									{m.active ? (lang === "ar" ? "مُفعّل" : "Active") : (lang === "ar" ? "اختيار" : "Select")}
+								</span>
+							</div>
+							{m.active && (
+								<div
+									onClick={(e) => e.stopPropagation()}
+									style={{
+										display: "flex",
+										flexDirection: "column",
+										gap: 8,
+										paddingTop: 8,
+										borderTop: "1px solid rgba(255,255,255,0.08)"
+									}}
+								>
+									<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+										<div className="tr-local-sub">
+											{localStatus.ready
+												? tr.localReadyDesc
+												: localStatus.downloading
+													? `${localStatus.downloaded_mb.toFixed(0)} MB / ${localStatus.total_mb.toFixed(0)} MB`
+													: tr.localIdleDesc}
+										</div>
+										<div className="tr-local-actions">
+											{localStatus.ready && !localStatus.downloading ? (
+												<button
+													type="button"
+													className="settings-btn tr-accent-btn"
+													onClick={runTest}
+													disabled={testState.status === "testing"}
+												>
+													<Play size={14} />
+													<span>{tr.testReply}</span>
+												</button>
+											) : (
+												<>
+													<button
+														type="button"
+														className={`tr-download-progress-btn ${localStatus.downloading ? "downloading" : ""}`}
+														style={
+															localStatus.downloading
+																? {
+																		backgroundImage: `linear-gradient(${dir === "rtl" ? "to left" : "to right"}, var(--zenith-text, #ffffff) ${progressPct}%, rgba(255, 255, 255, 0.08) ${progressPct}%)`
+																	}
+																: undefined
+														}
+														onClick={localStatus.downloading ? undefined : startDownload}
+														disabled={localStatus.downloading}
+													>
+														{!localStatus.downloading && <Download size={14} />}
+														<span>{downloadButtonLabel}</span>
+													</button>
+													{localStatus.downloading && (
+														<button type="button" className="settings-btn" onClick={cancelDownload}>
+															{tr.cancel}
+														</button>
+													)}
+												</>
+											)}
+										</div>
+									</div>
+									{localStatus.error && (
+										<div className="tr-test-banner error">
+											<AlertCircle size={14} />
+											<span className="tr-test-banner-text">{localStatus.error}</span>
+										</div>
+									)}
+									{renderTestBanner()}
+								</div>
+							)}
+						</div>
+					))}
+				</div>
+			)}
+			<SettingRow icon={Clock} label={ai.localIdleTimeout} desc={ai.localIdleTimeoutDesc}>
 			<ZenithSelect
 				className="settings-select"
 				value={props.localAiIdleTimeout}
@@ -271,6 +401,7 @@ export function AiTab(props: AiTabProps) {
 				<option value="900">{ai.localIdle15m}</option>
 			</ZenithSelect>
 		</SettingRow>
+		</>
 	);
 
 	const startVoiceDownload = async () => {
@@ -366,13 +497,15 @@ export function AiTab(props: AiTabProps) {
 
 	const downloadButtonLabel = (() => {
 		if (!localStatus.downloading) {
+			const activeMb = localModels.find((m) => m.active)?.approx_mb ?? 986;
+			const fmtMb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
 			if (!localStatus.model_downloaded && !localStatus.runtime_ready) {
-				return tr.dlBoth;
+				return `${tr.dlBoth} (~${fmtMb(activeMb + 24)})`;
 			}
 			if (!localStatus.runtime_ready) {
 				return tr.dlRuntime;
 			}
-			return tr.dlModel;
+			return `${tr.dlModel} (~${fmtMb(activeMb)})`;
 		}
 		if (localStatus.phase === "extract") {
 			return tr.dlExtracting(localStatus.percent);
@@ -534,68 +667,7 @@ export function AiTab(props: AiTabProps) {
 						</div>
 					</>
 				) : (
-					<>
-					<div className="tr-local-box">
-						<div className="tr-local-header">
-							<div>
-								<div className="tr-local-title">{tr.localTitle}</div>
-								<div className="tr-local-sub">
-									{localStatus.ready
-										? tr.localReadyDesc
-										: localStatus.downloading
-											? `${localStatus.downloaded_mb.toFixed(0)} MB / ${localStatus.total_mb.toFixed(0)} MB`
-											: tr.localIdleDesc}
-								</div>
-							</div>
-							<div className="tr-local-actions">
-								{localStatus.ready && !localStatus.downloading ? (
-									<button
-										type="button"
-										className="settings-btn tr-accent-btn"
-										onClick={runTest}
-										disabled={testState.status === "testing"}
-									>
-										<Play size={14} />
-										<span>{tr.testReply}</span>
-									</button>
-								) : (
-									<>
-										<button
-											type="button"
-											className={`tr-download-progress-btn ${localStatus.downloading ? "downloading" : ""}`}
-											style={
-												localStatus.downloading
-													? {
-															backgroundImage: `linear-gradient(${dir === "rtl" ? "to left" : "to right"}, var(--zenith-text, #ffffff) ${progressPct}%, rgba(255, 255, 255, 0.08) ${progressPct}%)`
-														}
-													: undefined
-											}
-											onClick={localStatus.downloading ? undefined : startDownload}
-											disabled={localStatus.downloading}
-										>
-											{!localStatus.downloading && <Download size={14} />}
-											<span>{downloadButtonLabel}</span>
-										</button>
-										{localStatus.downloading && (
-											<button type="button" className="settings-btn" onClick={cancelDownload}>
-												{tr.cancel}
-											</button>
-										)}
-									</>
-								)}
-							</div>
-						</div>
-
-						{localStatus.error && (
-							<div className="tr-test-banner error">
-								<AlertCircle size={14} />
-								<span className="tr-test-banner-text">{localStatus.error}</span>
-							</div>
-						)}
-						{renderTestBanner()}
-					</div>
-					{renderLocalIdleTimeoutRow()}
-				</>
+					renderLocalIdleTimeoutRow()
 				)}
 			</div>
 
