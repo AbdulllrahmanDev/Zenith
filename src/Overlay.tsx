@@ -1074,6 +1074,14 @@ function OverlayApp() {
 	const keyboardOverlayEnabled = useSetting("zenith-keyboard-overlay-enabled");
 	const micOverlayEnabled = useSetting("zenith-mic-overlay-enabled");
 	const warmthOverlayEnabled = useSetting("zenith-warmth-overlay-enabled");
+	const dockEnabled = useSetting("zenith-dock-enabled");
+	const dockPosition = useSetting("zenith-dock-position");
+	const dockBlocksLeft = dockEnabled && dockPosition === "left";
+	const dockBlocksRight = dockEnabled && dockPosition === "right";
+	const effectiveVolumeOverlay = volumeOverlayEnabled && !dockBlocksLeft;
+	const effectiveMicOverlay = micOverlayEnabled && !dockBlocksLeft;
+	const effectiveBrightnessOverlay = brightnessOverlayEnabled && !dockBlocksRight;
+	const effectiveWarmthOverlay = warmthOverlayEnabled && !dockBlocksRight;
 	const [keyboardHud, setKeyboardHud] = useState<KeyboardHudState>({
 		kind: "layout",
 		active: true,
@@ -1204,7 +1212,7 @@ function OverlayApp() {
 		document.addEventListener("contextmenu", preventContext);
 
 		const volPromise = listen<{ volume: number; is_muted: boolean }>("volume-change", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !volumeOverlayEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current || !effectiveVolumeOverlay) return;
 			invoke("hide_native_osd");
 			const { volume: newVolume, is_muted } = event.payload;
 			setVolume(newVolume);
@@ -1216,13 +1224,13 @@ function OverlayApp() {
 		const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
 			if (splashActiveRef.current || converterLockRef.current) return;
 			const canShowLeft =
-				(volumeOverlayEnabled && volumeEdgeEnabled) || micOverlayEnabled;
+				(effectiveVolumeOverlay && volumeEdgeEnabled) || effectiveMicOverlay;
 			if (!canShowLeft) return;
 			if (event.payload) {
 				setMode((prev) => {
-					if (prev === "mic" && micOverlayEnabled) return "mic";
-					if (volumeOverlayEnabled && volumeEdgeEnabled) return "volume";
-					return micOverlayEnabled ? "mic" : prev;
+					if (prev === "mic" && effectiveMicOverlay) return "mic";
+					if (effectiveVolumeOverlay && volumeEdgeEnabled) return "volume";
+					return effectiveMicOverlay ? "mic" : prev;
 				});
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 			} else {
@@ -1235,7 +1243,7 @@ function OverlayApp() {
 		});
 
 		const brightPromise = listen<{ brightness: number }>("brightness-change", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !brightnessOverlayEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current || !effectiveBrightnessOverlay) return;
 			invoke("hide_native_osd");
 			const { brightness: newBrightness } = event.payload;
 			setBrightness(newBrightness);
@@ -1246,13 +1254,13 @@ function OverlayApp() {
 		const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
 			if (splashActiveRef.current || converterLockRef.current) return;
 			const canShowRight =
-				(brightnessOverlayEnabled && brightnessEdgeEnabled) || warmthOverlayEnabled;
+				(effectiveBrightnessOverlay && brightnessEdgeEnabled) || effectiveWarmthOverlay;
 			if (!canShowRight) return;
 			if (event.payload) {
 				setMode((prev) => {
-					if (prev === "warmth" && warmthOverlayEnabled) return "warmth";
-					if (brightnessOverlayEnabled && brightnessEdgeEnabled) return "brightness";
-					return warmthOverlayEnabled ? "warmth" : prev;
+					if (prev === "warmth" && effectiveWarmthOverlay) return "warmth";
+					if (effectiveBrightnessOverlay && brightnessEdgeEnabled) return "brightness";
+					return effectiveWarmthOverlay ? "warmth" : prev;
 				});
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 			} else {
@@ -1272,7 +1280,7 @@ function OverlayApp() {
 		});
 
 		const micHudPromise = listen<{ volume: number; is_muted: boolean }>("mic-hud-change", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !micOverlayEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current || !effectiveMicOverlay) return;
 			setMicVolume(event.payload.volume);
 			setMicMuted(event.payload.is_muted);
 			setMode("mic");
@@ -1280,7 +1288,7 @@ function OverlayApp() {
 		});
 
 		const warmthHudPromise = listen<{ warmth: number }>("warmth-hud-change", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !warmthOverlayEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current || !effectiveWarmthOverlay) return;
 			setWarmth(event.payload.warmth);
 			if (event.payload.warmth > 0) lastNonZeroWarmthRef.current = event.payload.warmth;
 			setMode("warmth");
@@ -1351,13 +1359,13 @@ function OverlayApp() {
 			document.removeEventListener("contextmenu", preventContext);
 		};
 	}, [
-		volumeOverlayEnabled,
+		effectiveVolumeOverlay,
 		volumeEdgeEnabled,
-		brightnessOverlayEnabled,
+		effectiveBrightnessOverlay,
 		brightnessEdgeEnabled,
 		keyboardOverlayEnabled,
-		micOverlayEnabled,
-		warmthOverlayEnabled,
+		effectiveMicOverlay,
+		effectiveWarmthOverlay,
 		mouseRadialEnabled,
 		resetHideTimeout
 	]);
@@ -1365,13 +1373,13 @@ function OverlayApp() {
 	// Side effects: reset overlay mode to idle when overlay is disabled
 	useEffect(() => {
 		if (splashActiveRef.current) return;
-		if (!volumeOverlayEnabled && mode === "volume") setMode("idle");
-	}, [volumeOverlayEnabled, mode]);
+		if (!effectiveVolumeOverlay && mode === "volume") setMode("idle");
+	}, [effectiveVolumeOverlay, mode]);
 
 	useEffect(() => {
 		if (splashActiveRef.current) return;
-		if (!brightnessOverlayEnabled && mode === "brightness") setMode("idle");
-	}, [brightnessOverlayEnabled, mode]);
+		if (!effectiveBrightnessOverlay && mode === "brightness") setMode("idle");
+	}, [effectiveBrightnessOverlay, mode]);
 
 	useEffect(() => {
 		if (splashActiveRef.current) return;
@@ -1380,13 +1388,13 @@ function OverlayApp() {
 
 	useEffect(() => {
 		if (splashActiveRef.current) return;
-		if (!micOverlayEnabled && mode === "mic") setMode("idle");
-	}, [micOverlayEnabled, mode]);
+		if (!effectiveMicOverlay && mode === "mic") setMode("idle");
+	}, [effectiveMicOverlay, mode]);
 
 	useEffect(() => {
 		if (splashActiveRef.current) return;
-		if (!warmthOverlayEnabled && mode === "warmth") setMode("idle");
-	}, [warmthOverlayEnabled, mode]);
+		if (!effectiveWarmthOverlay && mode === "warmth") setMode("idle");
+	}, [effectiveWarmthOverlay, mode]);
 
 	// ── Window Visibility Management ──
 	useEffect(() => {
@@ -1750,7 +1758,7 @@ function OverlayApp() {
 								onVolumeChange={handleVolumeChange}
 								mixerExpanded={mixerExpanded}
 								onMixerExpandedChange={handleMixerExpandedChange}
-								canSwitchToMic={micOverlayEnabled}
+								canSwitchToMic={effectiveMicOverlay}
 								onSwitchToMic={() => {
 									if (mixerExpandedRef.current) collapseMixer();
 									setMode("mic");
@@ -1765,7 +1773,7 @@ function OverlayApp() {
 								isMuted={micMuted}
 								onMicVolumeChange={handleMicVolumeChange}
 								onMicMuteToggle={handleMicMuteToggle}
-								canSwitchToVolume={volumeOverlayEnabled}
+								canSwitchToVolume={effectiveVolumeOverlay}
 								onSwitchToVolume={() => {
 									setMode("volume");
 									resetHideTimeout();
@@ -1777,7 +1785,7 @@ function OverlayApp() {
 							<BrightnessNotch
 								brightness={brightness}
 								onBrightnessChange={handleBrightnessChange}
-								canSwitchToWarmth={warmthOverlayEnabled}
+								canSwitchToWarmth={effectiveWarmthOverlay}
 								onSwitchToWarmth={() => {
 									setMode("warmth");
 									resetHideTimeout();
@@ -1790,7 +1798,7 @@ function OverlayApp() {
 								warmth={warmth}
 								onWarmthChange={handleWarmthChange}
 								onWarmthToggle={handleWarmthToggle}
-								canSwitchToBrightness={brightnessOverlayEnabled}
+								canSwitchToBrightness={effectiveBrightnessOverlay}
 								onSwitchToBrightness={() => {
 									setMode("brightness");
 									resetHideTimeout();

@@ -992,6 +992,12 @@ body {
 	box-sizing: border-box;
 }
 
+.dock.dock-floating {
+	box-shadow:
+		0 10px 30px rgba(0, 0, 0, 0.35),
+		inset 0 0 0 1px var(--zenith-border, rgba(255, 255, 255, 0.1));
+}
+
 .dock.dock-adaptive::after {
 	content: "";
 	position: absolute;
@@ -1005,4 +1011,57 @@ body {
 
 .dock-icon-wrapper {
 	cursor: pointer;
+}
+
+.dock-vertical .dock,
+.dock-vertical .dock-reorder-container,
+.dock-vertical .dock-reorder-group {
+	flex-direction: column;
+}
+
+.dock-vertical .dock {
+	padding: 10px 8px;
+	max-height: calc(100vh - 32px);
+}
+
+.dock-vertical .dock-app-divider {
+	width: 26px;
+	height: 1px;
+	margin: 2px 0;
+}
+
+.dock-pos-left .tooltip {
+	left: calc(100% + 12px);
+	top: 50%;
+	transform: translate(-4px, -50%) scale(0.95);
+}
+
+.dock-pos-left.dock-container:not(.dragging) .dock-icon-wrapper:hover .tooltip:not(.tooltip-hidden) {
+	transform: translate(0, -50%) scale(1);
+}
+
+.dock-pos-right .tooltip {
+	right: calc(100% + 12px);
+	left: auto;
+	top: 50%;
+	transform: translate(4px, -50%) scale(0.95);
+}
+
+.dock-pos-right.dock-container:not(.dragging) .dock-icon-wrapper:hover .tooltip:not(.tooltip-hidden) {
+	transform: translate(0, -50%) scale(1);
+}
+
+.dock-pos-left .preview-tooltip {
+	left: calc(100% + 18px);
+	top: 50%;
+	bottom: auto;
+	transform: translateY(-50%) !important;
+}
+
+.dock-pos-right .preview-tooltip {
+	right: calc(100% + 18px);
+	left: auto;
+	top: 50%;
+	bottom: auto;
+	transform: translateY(-50%) !important;
 }

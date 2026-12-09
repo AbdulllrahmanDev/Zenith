@@ -69,7 +69,7 @@ img {
 
 .zenith-notch.expanded,
 .zenith-notch.expanded {
-	--notch-bg: var(--zenith-bg-expanded, var(--zenith-bg-expanded, rgba(0, 0, 0, 0.92)));
+	--notch-bg: var(--zenith-bg, rgba(0, 0, 0, 0.8));
 }
 
 .main-row {

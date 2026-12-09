@@ -225,11 +225,12 @@ pub async fn init_dock(app: AppHandle, mode: String) {
                         (
                             tauri::PhysicalSize::new(s.width, s.height),
                             tauri::PhysicalPosition::new(p.x, p.y),
+                            m.scale_factor(),
                         )
                     });
 
                     if hwnd_val != 0 {
-                        if let Some((m_size, m_pos)) = monitor_info {
+                        if let Some((m_size, m_pos, m_scale)) = monitor_info {
                             if ph <= 10 {
                                 // outer_size() not ready yet — retry next tick
                                 if attempt < 19 {
@@ -238,7 +239,13 @@ pub async fn init_dock(app: AppHandle, mode: String) {
                                 }
                                 continue;
                             }
-                            let final_y = m_pos.y + m_size.height as i32 - ph;
+                            let (final_x, final_y, final_w, final_h) =
+                                crate::utils::dock_window_geometry(
+                                    dock_clone.app_handle(),
+                                    m_pos,
+                                    m_size,
+                                    m_scale,
+                                );
                             let positioned = unsafe {
                                 use windows::Win32::Foundation::HWND;
                                 use windows::Win32::UI::WindowsAndMessaging::{
@@ -249,20 +256,20 @@ pub async fn init_dock(app: AppHandle, mode: String) {
                                 let moved = SetWindowPos(
                                     hwnd,
                                     None,
-                                    m_pos.x,
+                                    final_x,
                                     final_y,
-                                    m_size.width as i32,
-                                    ph,
+                                    final_w as i32,
+                                    final_h as i32,
                                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                                 )
                                 .is_ok();
                                 let mut rect = windows::Win32::Foundation::RECT::default();
                                 moved
                                     && GetWindowRect(hwnd, &mut rect).is_ok()
-                                    && rect.left == m_pos.x
+                                    && rect.left == final_x
                                     && rect.top == final_y
-                                    && rect.right - rect.left == m_size.width as i32
-                                    && rect.bottom - rect.top == ph
+                                    && rect.right - rect.left == final_w as i32
+                                    && rect.bottom - rect.top == final_h as i32
                             };
                             if !positioned {
                                 tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
@@ -468,13 +475,19 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
         );
 
         // Double sync after a short delay to catch any layout changes
-        let dock_clone = dock_win.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-            if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                register_dock_appbar(dock_clone);
-            }
-        });
+        if mode == "fixed" {
+            let dock_clone = dock_win.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                if crate::utils::get_setting_str(dock_clone.app_handle(), "zenith-dock-mode")
+                    .as_deref()
+                    == Some("fixed")
+                    && DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed)
+                {
+                    register_dock_appbar(dock_clone);
+                }
+            });
+        }
     }
 }
 
@@ -622,6 +635,50 @@ pub(super) fn clear_window_region(hwnd: windows::Win32::Foundation::HWND) {
     }
 }
 
+fn ensure_secondary_display_window(app: &AppHandle, label: &str) -> Option<tauri::WebviewWindow> {
+    if let Some(win) = app.get_webview_window(label) {
+        return Some(win);
+    }
+    let is_notch = label.starts_with("main-");
+    let url = if is_notch { "index.html" } else { "dock.html" };
+    let (w, h) = if is_notch { (1920.0, 420.0) } else { (1920.0, 600.0) };
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        label,
+        tauri::WebviewUrl::App(url.into()),
+    )
+    .title(label)
+    .inner_size(w, h)
+    .decorations(false)
+    .transparent(true)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .closable(false)
+    .always_on_top(true)
+    .visible_on_all_workspaces(true)
+    .focused(false)
+    .skip_taskbar(true)
+    .shadow(false)
+    .visible(false);
+
+    let win = builder.build().ok()?;
+
+    if let Ok(hwnd) = win.hwnd() {
+        crate::utils::make_frameless_transparent(hwnd);
+        crate::utils::re_assert_topmost(hwnd);
+        crate::utils::set_click_through(hwnd, true);
+        if is_notch {
+            if let Ok(mut lock) = crate::state::NOTCH_HWNDS.lock() {
+                lock.push((label.to_string(), hwnd.0 as isize));
+            }
+        } else if let Ok(mut lock) = crate::state::DOCK_HWNDS.lock() {
+            lock.push((label.to_string(), hwnd.0 as isize));
+        }
+    }
+    Some(win)
+}
+
 pub fn reposition_displays(app: AppHandle) {
     let monitors = match app.available_monitors() {
         Ok(m) => m,
@@ -639,7 +696,12 @@ pub fn reposition_displays(app: AppHandle) {
     if notch_mode == "all" && monitors.len() > 1 {
         for (idx, m) in monitors.iter().enumerate() {
             let win_label = if idx == 0 { "main".to_string() } else { format!("main-{}", idx + 1) };
-            if let Some(win) = app.get_webview_window(&win_label) {
+            let win_opt = if idx == 0 {
+                app.get_webview_window(&win_label)
+            } else {
+                ensure_secondary_display_window(&app, &win_label)
+            };
+            if let Some(win) = win_opt {
                 position_notch_window(&win, m, zenith_scale);
             }
         }
@@ -678,14 +740,20 @@ pub fn reposition_displays(app: AppHandle) {
     if dock_mode == "all" && monitors.len() > 1 {
         for (idx, m) in monitors.iter().enumerate() {
             let win_label = if idx == 0 { "dock".to_string() } else { format!("dock-{}", idx + 1) };
-            if let Some(win) = app.get_webview_window(&win_label) {
-                let m_pos = m.position();
-                let m_size = m.size();
-                let scale = m.scale_factor();
-                let ph = (600.0 * scale) as u32;
-                let final_y = m_pos.y + m_size.height as i32 - ph as i32;
-                let _ = win.set_position(tauri::PhysicalPosition::new(m_pos.x, final_y));
-                let _ = win.set_size(tauri::PhysicalSize::new(m_size.width, ph));
+            let win_opt = if idx == 0 {
+                app.get_webview_window(&win_label)
+            } else {
+                ensure_secondary_display_window(&app, &win_label)
+            };
+            if let Some(win) = win_opt {
+                let (final_x, final_y, final_w, final_h) = crate::utils::dock_window_geometry(
+                    &app,
+                    *m.position(),
+                    *m.size(),
+                    m.scale_factor(),
+                );
+                let _ = win.set_position(tauri::PhysicalPosition::new(final_x, final_y));
+                let _ = win.set_size(tauri::PhysicalSize::new(final_w, final_h));
                 let _ = win.show();
                 if let Ok(hwnd) = win.hwnd() {
                     crate::utils::re_assert_topmost(hwnd);
@@ -707,13 +775,14 @@ pub fn reposition_displays(app: AppHandle) {
     } else {
         if let Some(monitor) = crate::utils::get_target_monitor(&app, "zenith-dock-display") {
             if let Some(dock_win) = app.get_webview_window("dock") {
-                let m_pos = monitor.position();
-                let m_size = monitor.size();
-                let scale = monitor.scale_factor();
-                let ph = (600.0 * scale) as u32;
-                let final_y = m_pos.y + m_size.height as i32 - ph as i32;
-                let _ = dock_win.set_position(tauri::PhysicalPosition::new(m_pos.x, final_y));
-                let _ = dock_win.set_size(tauri::PhysicalSize::new(m_size.width, ph));
+                let (final_x, final_y, final_w, final_h) = crate::utils::dock_window_geometry(
+                    &app,
+                    *monitor.position(),
+                    *monitor.size(),
+                    monitor.scale_factor(),
+                );
+                let _ = dock_win.set_position(tauri::PhysicalPosition::new(final_x, final_y));
+                let _ = dock_win.set_size(tauri::PhysicalSize::new(final_w, final_h));
                 let _ = dock_win.show();
                 if let Ok(hwnd) = dock_win.hwnd() {
                     crate::utils::re_assert_topmost(hwnd);

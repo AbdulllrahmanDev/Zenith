@@ -1,8 +1,10 @@
-import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine, Keyboard, Mic, Moon } from "lucide-react";
+import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine, Keyboard, Mic, Moon, AlertTriangle } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { useI18n } from "../i18n";
 
 interface OverlaysTabProps {
+	dockEnabled: boolean;
+	dockPosition: "bottom" | "left" | "right";
 	volumeOverlayEnabled: boolean;
 	toggleVolumeOverlay: () => void;
 	volumeEdgeEnabled: boolean;
@@ -20,6 +22,8 @@ interface OverlaysTabProps {
 }
 
 export function OverlaysTab({
+	dockEnabled,
+	dockPosition,
 	volumeOverlayEnabled,
 	toggleVolumeOverlay,
 	volumeEdgeEnabled,
@@ -41,6 +45,26 @@ export function OverlaysTab({
 	return (
 		<>
 			<div className="setting-group-label">{ov.group}</div>
+			{dockEnabled && (dockPosition === "left" || dockPosition === "right") && (
+				<div
+					style={{
+						display: "flex",
+						alignItems: "center",
+						gap: "8px",
+						marginBottom: "12px",
+						padding: "10px 12px",
+						borderRadius: "10px",
+						background: "rgba(245, 158, 11, 0.12)",
+						border: "1px solid rgba(245, 158, 11, 0.28)",
+						color: "rgba(253, 230, 138, 0.95)",
+						fontSize: "12px",
+						lineHeight: 1.5
+					}}
+				>
+					<AlertTriangle size={14} style={{ flexShrink: 0 }} />
+					<span>{dockPosition === "left" ? ov.dockConflictLeft : ov.dockConflictRight}</span>
+				</div>
+			)}
 			<div className="setting-group">
 				<SettingRow icon={Volume2} label={ov.volumeHud} desc={ov.volumeHudDesc}>
 					<label className="toggle-switch">

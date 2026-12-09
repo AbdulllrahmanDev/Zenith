@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Power, Download, Clock, BatteryWarning, RefreshCw, RotateCcw, LogOut, Languages, Keyboard } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSlider } from "./SettingsSlider";
 import { ZenithSelect } from "../components/ZenithSelect";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import { useI18n, type AppLanguage } from "../i18n";
@@ -111,14 +112,14 @@ export function GeneralTab({
 					desc={g.lowBatteryAlertDesc(lowBatteryThreshold)}
 					divider={false}
 				>
-					<input
-						type="range"
-						min="5"
-						max="50"
-						step="5"
+					<SettingsSlider
+						min={5}
+						max={50}
+						step={5}
 						value={lowBatteryThreshold}
-						onChange={(e) => handleThresholdChange(parseInt(e.target.value))}
-						className="settings-slider"
+						onChange={handleThresholdChange}
+						formatValue={(v) => `${Math.round(v)}%`}
+						ariaLabel={g.lowBatteryAlert}
 					/>
 				</SettingRow>
 			</div>

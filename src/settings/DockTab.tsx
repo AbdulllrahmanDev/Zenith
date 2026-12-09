@@ -6,21 +6,38 @@ import {
 	EyeOff,
 	Circle,
 	Columns2,
-	Maximize2,
+	Columns3,
 	Keyboard,
 	Sparkles,
 	RotateCcw,
 	Timer,
-	LayoutPanelLeft,
+	LayoutGrid,
 	HardDrive,
 	Trash2,
 	Copy,
 	FolderOpen,
 	FolderPlus,
+	FolderInput,
 	Plus,
-	X
+	X,
+	PanelBottom,
+	PanelLeft,
+	PanelRight,
+	PanelBottomDashed,
+	AlertTriangle,
+	Scaling,
+	ArrowUpFromLine,
+	PictureInPicture2,
+	SeparatorVertical,
+	Layers,
+	AppWindow,
+	Expand,
+	MoveHorizontal,
+	Clock,
+	Music
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSlider } from "./SettingsSlider";
 import { ZenithSelect } from "../components/ZenithSelect";
 import { useI18n } from "../i18n";
 import {
@@ -113,6 +130,8 @@ interface DockTabProps {
 	toggleDock: () => void;
 	dockMode: string;
 	setDockModeValue: (mode: string) => void;
+	dockPosition: "bottom" | "left" | "right";
+	setDockPositionValue: (pos: "bottom" | "left" | "right") => void;
 	dockEdgeDelay: number;
 	handleDockEdgeDelayChange: (val: number) => void;
 	dockPreviewEnabled: boolean;
@@ -135,6 +154,10 @@ interface DockTabProps {
 	handleDockScaleChange: (val: number) => void;
 	dockIconSize: number;
 	handleDockIconSizeChange: (val: number) => void;
+	dockFloating: boolean;
+	toggleDockFloating: () => void;
+	dockBottomOffset: number;
+	handleDockBottomOffsetChange: (val: number) => void;
 	dockStacksEnabled: boolean;
 	toggleDockStacksEnabled: () => void;
 	dockDragDropOpen: boolean;
@@ -172,6 +195,8 @@ export function DockTab({
 	toggleDock,
 	dockMode,
 	setDockModeValue,
+	dockPosition,
+	setDockPositionValue,
 	dockEdgeDelay,
 	handleDockEdgeDelayChange,
 	dockDisplay,
@@ -199,6 +224,10 @@ export function DockTab({
 	handleDockScaleChange,
 	dockIconSize,
 	handleDockIconSizeChange,
+	dockFloating,
+	toggleDockFloating,
+	dockBottomOffset,
+	handleDockBottomOffsetChange,
 	dockStacksEnabled,
 	toggleDockStacksEnabled,
 	dockDragDropOpen,
@@ -243,7 +272,7 @@ export function DockTab({
 		<>
 			<div className="setting-group-label">{d.group}</div>
 			<div className="setting-group">
-				<SettingRow icon={Monitor} label={d.enableDock} desc={d.enableDockDesc}>
+				<SettingRow icon={PanelBottom} label={d.enableDock} desc={d.enableDockDesc}>
 					<label className="toggle-switch">
 						<input type="checkbox" checked={dockEnabled} onChange={toggleDock} />
 						<span className="slider"></span>
@@ -309,6 +338,43 @@ export function DockTab({
 							</ZenithSelect>
 						</SettingRow>
 
+						<SettingRow
+							icon={dockPosition === "left" ? PanelLeft : dockPosition === "right" ? PanelRight : PanelBottom}
+							label={d.position}
+							desc={d.positionDesc}
+						>
+							<ZenithSelect
+								className="settings-select"
+								value={dockPosition}
+								onChange={(e) => setDockPositionValue(e.target.value as "bottom" | "left" | "right")}
+							>
+								<option value="bottom">{d.positionBottom}</option>
+								<option value="left">{d.positionLeft}</option>
+								<option value="right">{d.positionRight}</option>
+							</ZenithSelect>
+						</SettingRow>
+
+						{(dockPosition === "left" || dockPosition === "right") && (
+							<div
+								style={{
+									display: "flex",
+									alignItems: "center",
+									gap: "8px",
+									margin: "6px 0 12px",
+									padding: "10px 12px",
+									borderRadius: "10px",
+									background: "rgba(245, 158, 11, 0.12)",
+									border: "1px solid rgba(245, 158, 11, 0.28)",
+									color: "rgba(253, 230, 138, 0.95)",
+									fontSize: "12px",
+									lineHeight: 1.5
+								}}
+							>
+								<AlertTriangle size={14} style={{ flexShrink: 0 }} />
+								<span>{dockPosition === "left" ? d.positionSideWarningLeft : d.positionSideWarningRight}</span>
+							</div>
+						)}
+
 						{dockMode !== "fixed" && (
 							<SettingRow
 								icon={Timer}
@@ -319,51 +385,80 @@ export function DockTab({
 										: d.peekDelayMs(dockEdgeDelay)
 								}
 							>
-								<input
-									type="range"
-									min="0"
-									max="800"
-									step="50"
+								<SettingsSlider
+									min={0}
+									max={800}
+									step={50}
 									value={dockEdgeDelay}
-									onChange={(e) => handleDockEdgeDelayChange(parseInt(e.target.value))}
-									className="settings-slider"
+									onChange={handleDockEdgeDelayChange}
+									formatValue={(v) => `${Math.round(v)}ms`}
+									ariaLabel={d.peekDelay}
 								/>
 							</SettingRow>
 						)}
 
 						<SettingRow
-							icon={Maximize2}
+							icon={Scaling}
 							label={d.dockScale}
 							desc={d.dockScaleDesc(Math.round(dockScale * 100))}
 						>
-							<input
-								type="range"
-								min="0.75"
-								max="1.5"
-								step="0.05"
+							<SettingsSlider
+								min={0.75}
+								max={1.5}
+								step={0.05}
 								value={dockScale}
-								onChange={(e) => handleDockScaleChange(parseFloat(e.target.value))}
-								className="settings-slider"
+								onChange={handleDockScaleChange}
+								formatValue={(v) => `${Math.round(v * 100)}%`}
+								ariaLabel={d.dockScale}
 							/>
 						</SettingRow>
 
 						<SettingRow
-							icon={Sparkles}
+							icon={LayoutGrid}
 							label={d.dockIconSize}
 							desc={d.dockIconSizeDesc(dockIconSize)}
 						>
-							<input
-								type="range"
-								min="24"
-								max="48"
-								step="2"
+							<SettingsSlider
+								min={24}
+								max={48}
+								step={2}
 								value={dockIconSize}
-								onChange={(e) => handleDockIconSizeChange(parseInt(e.target.value))}
-								className="settings-slider"
+								onChange={handleDockIconSizeChange}
+								formatValue={(v) => `${Math.round(v)}px`}
+								ariaLabel={d.dockIconSize}
 							/>
 						</SettingRow>
 
-						<SettingRow icon={Eye} label={d.showAppPreviews} desc={d.showAppPreviewsDesc}>
+						<SettingRow
+							icon={PanelBottomDashed}
+							label={d.dockFloating}
+							desc={d.dockFloatingDesc}
+						>
+							<label className="toggle-switch">
+								<input type="checkbox" checked={dockFloating} onChange={toggleDockFloating} />
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						{dockFloating && (
+							<SettingRow
+								icon={ArrowUpFromLine}
+								label={d.dockBottomOffset}
+								desc={d.dockBottomOffsetDesc(dockBottomOffset)}
+							>
+								<SettingsSlider
+									min={0}
+									max={48}
+									step={2}
+									value={dockBottomOffset}
+									onChange={handleDockBottomOffsetChange}
+									formatValue={(v) => `${Math.round(v)}px`}
+									ariaLabel={d.dockBottomOffset}
+								/>
+							</SettingRow>
+						)}
+
+						<SettingRow icon={PictureInPicture2} label={d.showAppPreviews} desc={d.showAppPreviewsDesc}>
 							<label className="toggle-switch">
 								<input type="checkbox" checked={dockPreviewEnabled} onChange={toggleDockPreview} />
 								<span className="slider"></span>
@@ -378,7 +473,7 @@ export function DockTab({
 						</SettingRow>
 
 						<SettingRow
-							icon={Columns2}
+							icon={SeparatorVertical}
 							label={d.appSeparator}
 							desc={d.appSeparatorDesc}
 						>
@@ -414,7 +509,7 @@ export function DockTab({
 							</label>
 						</SettingRow>
 
-						<SettingRow icon={LayoutPanelLeft} label={d.stacksEnabled} desc={d.stacksEnabledDesc}>
+						<SettingRow icon={Layers} label={d.stacksEnabled} desc={d.stacksEnabledDesc}>
 							<label className="toggle-switch">
 								<input
 									type="checkbox"
@@ -425,7 +520,7 @@ export function DockTab({
 							</label>
 						</SettingRow>
 
-						<SettingRow icon={FolderOpen} label={d.dragDropOpen} desc={d.dragDropOpenDesc}>
+						<SettingRow icon={FolderInput} label={d.dragDropOpen} desc={d.dragDropOpenDesc}>
 							<label className="toggle-switch">
 								<input
 									type="checkbox"
@@ -437,7 +532,7 @@ export function DockTab({
 						</SettingRow>
 
 						<SettingRow
-							icon={Maximize2}
+							icon={AppWindow}
 							label={d.windowActions}
 							desc={d.windowActionsDesc}
 							divider={dockMode === "fixed"}
@@ -452,10 +547,10 @@ export function DockTab({
 							</label>
 						</SettingRow>
 
-						{dockMode === "fixed" && (
+						{dockMode === "fixed" && dockPosition === "bottom" && (
 							<>
 								<SettingRow
-									icon={Maximize2}
+									icon={Expand}
 									label={d.adaptiveMode}
 									desc={d.adaptiveModeDesc}
 								>
@@ -466,7 +561,7 @@ export function DockTab({
 								</SettingRow>
 
 								<SettingRow
-									icon={Maximize2}
+									icon={MoveHorizontal}
 									label={d.alwaysFullWidth}
 									desc={d.alwaysFullWidthDesc}
 								>
@@ -481,7 +576,7 @@ export function DockTab({
 								</SettingRow>
 
 								<SettingRow
-									icon={LayoutPanelLeft}
+									icon={Columns3}
 									label={d.fixedWings}
 									desc={d.fixedWingsDesc}
 									divider={dockFixedWings}
@@ -498,7 +593,7 @@ export function DockTab({
 
 								{dockFixedWings && (
 									<>
-										<SettingRow icon={Timer} label={d.wingTray} desc={d.wingTrayDesc}>
+										<SettingRow icon={Clock} label={d.wingTray} desc={d.wingTrayDesc}>
 											<label className="toggle-switch">
 												<input
 													type="checkbox"
@@ -510,7 +605,7 @@ export function DockTab({
 										</SettingRow>
 
 										<SettingRow
-											icon={Sparkles}
+											icon={Music}
 											label={d.wingMedia}
 											desc={d.wingMediaDesc}
 											divider={false}
@@ -530,7 +625,7 @@ export function DockTab({
 						)}
 
 						<SettingRow
-							icon={LayoutPanelLeft}
+							icon={FolderOpen}
 							label={d.dockExtras}
 							desc={d.dockExtrasDesc}
 						>

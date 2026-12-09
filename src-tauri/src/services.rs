@@ -1878,15 +1878,37 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                         .and_then(|m| m.get(label).copied())
                                                         .or_else(|| DOCK_RECT.lock().ok().and_then(|g| *g));
                                                     if let Some(dr) = dr_opt {
+                                                        let res = (crate::utils::get_dock_reserved_logical_height(&handle_visibility) * dock_scale) as i32;
                                                         let d_left = dock_win_rect.left + (dr.x as f64 * dock_scale) as i32;
+                                                        let d_top = dock_win_rect.top + (dr.y as f64 * dock_scale) as i32;
                                                         let d_right = d_left + (dr.width as f64 * dock_scale) as i32;
-                                                        let res_h = (crate::utils::get_dock_reserved_logical_height(&handle_visibility) * dock_scale) as i32;
-                                                        let trigger_y = screen_rect.bottom - res_h;
-                                                        if rect.left < d_right - 4
-                                                            && rect.right > d_left + 4
-                                                            && rect.bottom > trigger_y + 4
-                                                        {
-                                                            this_dock_overlap = true;
+                                                        let d_bottom = d_top + (dr.height as f64 * dock_scale) as i32;
+                                                        match crate::utils::dock_position(&handle_visibility) {
+                                                            "left" => {
+                                                                if rect.top < d_bottom - 4
+                                                                    && rect.bottom > d_top + 4
+                                                                    && rect.left < screen_rect.left + res - 4
+                                                                {
+                                                                    this_dock_overlap = true;
+                                                                }
+                                                            }
+                                                            "right" => {
+                                                                if rect.top < d_bottom - 4
+                                                                    && rect.bottom > d_top + 4
+                                                                    && rect.right > screen_rect.right - res + 4
+                                                                {
+                                                                    this_dock_overlap = true;
+                                                                }
+                                                            }
+                                                            _ => {
+                                                                let trigger_y = screen_rect.bottom - res;
+                                                                if rect.left < d_right - 4
+                                                                    && rect.right > d_left + 4
+                                                                    && rect.bottom > trigger_y + 4
+                                                                {
+                                                                    this_dock_overlap = true;
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -3867,10 +3889,28 @@ fn dock_edge_armed_for(
     scale: f64,
 ) -> bool {
     let monitors = get_active_dock_monitors(app_handle);
+    let dock_pos = crate::utils::dock_position(app_handle);
     let in_band = monitors.into_iter().any(|(mon_x, mon_y, mon_w, mon_h)| {
-        cursor.y >= (mon_y + mon_h - (BOTTOM_EDGE_BAND_PX * scale) as i32)
-            && cursor.x >= mon_x
-            && cursor.x <= (mon_x + mon_w)
+        let band = (BOTTOM_EDGE_BAND_PX * scale) as i32;
+        match dock_pos {
+            "left" => {
+                cursor.x >= mon_x
+                    && cursor.x <= (mon_x + band)
+                    && cursor.y >= mon_y
+                    && cursor.y <= (mon_y + mon_h)
+            }
+            "right" => {
+                cursor.x >= (mon_x + mon_w - band)
+                    && cursor.x <= (mon_x + mon_w)
+                    && cursor.y >= mon_y
+                    && cursor.y <= (mon_y + mon_h)
+            }
+            _ => {
+                cursor.y >= (mon_y + mon_h - band)
+                    && cursor.x >= mon_x
+                    && cursor.x <= (mon_x + mon_w)
+            }
+        }
     });
 
     if !in_band {
@@ -3965,10 +4005,17 @@ fn update_dock_interaction(
         }
         let mon_rc = if mon_ok { mon_info.rcMonitor } else { win_rect };
 
+        let dock_pos = crate::utils::dock_position(app_handle);
+        let edge_band = (BOTTOM_EDGE_BAND_PX * scale) as i32;
         let in_mon_x = cursor.x >= mon_rc.left && cursor.x <= mon_rc.right;
-        let at_bottom_edge = in_mon_x
-            && cursor.y >= (mon_rc.bottom - (BOTTOM_EDGE_BAND_PX * scale) as i32)
-            && cursor.y <= mon_rc.bottom;
+        let in_mon_y = cursor.y >= mon_rc.top && cursor.y <= mon_rc.bottom;
+        let at_bottom_edge = match dock_pos {
+            "left" => in_mon_y && cursor.x >= mon_rc.left && cursor.x <= (mon_rc.left + edge_band),
+            "right" => {
+                in_mon_y && cursor.x >= (mon_rc.right - edge_band) && cursor.x <= mon_rc.right
+            }
+            _ => in_mon_x && cursor.y >= (mon_rc.bottom - edge_band) && cursor.y <= mon_rc.bottom,
+        };
 
         let edge_armed = at_bottom_edge && dock_edge_armed_for(app_handle, cursor, now, scale);
 
@@ -3997,7 +4044,10 @@ fn update_dock_interaction(
                 in_dock_bar = true;
                 is_click_interactive = true;
             }
-            dock_span = Some((rx, rx + rw));
+            dock_span = Some(match dock_pos {
+                "left" | "right" => (ry, ry + rh),
+                _ => (rx, rx + rw),
+            });
         }
 
         if !is_click_interactive {
@@ -4013,9 +4063,13 @@ fn update_dock_interaction(
         }
 
         if at_bottom_edge && edge_armed {
-            if let Some((span_left, span_right)) = dock_span {
+            if let Some((span_start, span_end)) = dock_span {
                 let edge_pad = (60.0 * scale) as i32;
-                if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
+                let axis = match dock_pos {
+                    "left" | "right" => cursor.y,
+                    _ => cursor.x,
+                };
+                if axis >= span_start - edge_pad && axis <= span_end + edge_pad {
                     is_click_interactive = true;
                 }
             }
@@ -4657,7 +4711,9 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         let converter_open = crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed);
 
         // --- Left Edge (Volume) ---
-        if !fg_fs && !radial_menu_open && !converter_open {
+        let dock_blocks_left =
+            crate::utils::dock_enabled() && crate::utils::dock_position(app_handle) == "left";
+        if !fg_fs && !radial_menu_open && !converter_open && !dock_blocks_left {
             let at_left_edge =
                 is_at_monitor_left_edge(cursor.x, cursor.y, mon_x, mon_y, mon_h, 8);
 
@@ -4709,7 +4765,9 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         }
 
         // --- Right Edge (Brightness) ---
-        if !fg_fs && !radial_menu_open && !converter_open {
+        let dock_blocks_right =
+            crate::utils::dock_enabled() && crate::utils::dock_position(app_handle) == "right";
+        if !fg_fs && !radial_menu_open && !converter_open && !dock_blocks_right {
             let at_right_edge =
                 is_at_monitor_right_edge(cursor.x, cursor.y, mon_x, mon_y, mon_w, mon_h, 8);
 
@@ -5358,9 +5416,13 @@ pub(crate) fn notch_mode_reserves_work_area(mode: Option<&str>) -> bool {
 /// every re-registration path self-healing.
 pub fn reconcile_main_appbar(app: &AppHandle) {
     let _guard = lock_main_appbar();
+    let enabled = get_setting_str(app, "zenith-notch-enabled").as_deref() != Some("false");
     let mode = get_setting_str(app, "zenith-notch-mode");
     if let Some(main_win) = app.get_webview_window("main") {
-        set_main_appbar_reservation(main_win, notch_mode_reserves_work_area(mode.as_deref()));
+        set_main_appbar_reservation(
+            main_win,
+            enabled && notch_mode_reserves_work_area(mode.as_deref()),
+        );
     }
 }
 
@@ -5491,6 +5553,9 @@ fn register_dock_appbar_on_monitor_inner(
     if !crate::utils::dock_enabled() {
         return;
     }
+    if get_setting_str(window.app_handle(), "zenith-dock-mode").as_deref() != Some("fixed") {
+        return;
+    }
     let resolved_monitor = explicit_monitor
         .clone()
         .or_else(|| crate::utils::get_target_monitor(window.app_handle(), "zenith-dock-display"));
@@ -5528,8 +5593,8 @@ fn register_dock_appbar_on_monitor_inner(
         unsafe {
             use windows::Win32::Foundation::RECT;
             use windows::Win32::UI::Shell::{
-                SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
-                APPBARDATA,
+                SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS,
+                ABM_REMOVE, ABM_SETPOS, APPBARDATA,
             };
             use windows::Win32::UI::WindowsAndMessaging::{
                 GetWindowLongPtrW, GetWindowRect, RegisterWindowMessageW, SetWindowLongPtrW,
@@ -5577,25 +5642,77 @@ fn register_dock_appbar_on_monitor_inner(
                 }
             }
 
-            abd.uEdge = ABE_BOTTOM;
-            abd.rc = RECT {
-                left: m_pos.x,
-                top: m_pos.y + m_size.height as i32 - pr,
-                right: m_pos.x + m_size.width as i32,
-                bottom: m_pos.y + m_size.height as i32,
+            let dock_pos = crate::utils::dock_position(window.app_handle());
+            let (win_x, win_y, win_w, win_h) = crate::utils::dock_window_geometry(
+                window.app_handle(),
+                *m_pos,
+                *m_size,
+                scale,
+            );
+            let (final_x, final_y, final_w, final_h) = match dock_pos {
+                "left" => {
+                    abd.uEdge = ABE_LEFT;
+                    abd.rc = RECT {
+                        left: m_pos.x,
+                        top: m_pos.y,
+                        right: m_pos.x + pr,
+                        bottom: m_pos.y + m_size.height as i32,
+                    };
+                    if is_registered {
+                        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+                        abd.rc.right = abd.rc.left + pr;
+                        SHAppBarMessage(ABM_SETPOS, &mut abd);
+                    }
+                    (
+                        m_pos.x,
+                        abd.rc.top,
+                        win_w as i32,
+                        (abd.rc.bottom - abd.rc.top).max(1),
+                    )
+                }
+                "right" => {
+                    abd.uEdge = ABE_RIGHT;
+                    abd.rc = RECT {
+                        left: m_pos.x + m_size.width as i32 - pr,
+                        top: m_pos.y,
+                        right: m_pos.x + m_size.width as i32,
+                        bottom: m_pos.y + m_size.height as i32,
+                    };
+                    if is_registered {
+                        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+                        abd.rc.left = abd.rc.right - pr;
+                        SHAppBarMessage(ABM_SETPOS, &mut abd);
+                    }
+                    (
+                        win_x,
+                        abd.rc.top,
+                        win_w as i32,
+                        (abd.rc.bottom - abd.rc.top).max(1),
+                    )
+                }
+                _ => {
+                    abd.uEdge = ABE_BOTTOM;
+                    abd.rc = RECT {
+                        left: m_pos.x,
+                        top: m_pos.y + m_size.height as i32 - pr,
+                        right: m_pos.x + m_size.width as i32,
+                        bottom: m_pos.y + m_size.height as i32,
+                    };
+                    if is_registered {
+                        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+                        abd.rc.top = abd.rc.bottom - pr;
+                        SHAppBarMessage(ABM_SETPOS, &mut abd);
+                    }
+                    (
+                        abd.rc.left,
+                        win_y,
+                        abd.rc.right - abd.rc.left,
+                        win_h as i32,
+                    )
+                }
             };
-
-            if is_registered {
-                SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-                abd.rc.top = abd.rc.bottom - pr;
-                SHAppBarMessage(ABM_SETPOS, &mut abd);
-            }
-
-            // Critical: Force the window to the actual bottom of the screen,
-            // ignoring what ABM_SETPOS might have tried to "correct" (like stacking on invisible taskbar)
-            let final_y = m_pos.y + m_size.height as i32 - ph;
-            let final_width = abd.rc.right - abd.rc.left;
-            if final_width <= 0 {
+            let _ = ph;
+            if final_w <= 0 || final_h <= 0 {
                 return;
             }
 
@@ -5604,10 +5721,10 @@ fn register_dock_appbar_on_monitor_inner(
             if GetWindowRect(hwnd, &mut current_rect).is_ok() {
                 let current_width = current_rect.right - current_rect.left;
                 let current_height = current_rect.bottom - current_rect.top;
-                if current_rect.left == abd.rc.left
+                if current_rect.left == final_x
                     && current_rect.top == final_y
-                    && current_width == final_width
-                    && current_height == ph
+                    && current_width == final_w
+                    && current_height == final_h
                 {
                     already_positioned = true;
                 }
@@ -5617,10 +5734,10 @@ fn register_dock_appbar_on_monitor_inner(
                 && SetWindowPos(
                     hwnd,
                     None,
-                    abd.rc.left,
+                    final_x,
                     final_y,
-                    final_width,
-                    ph,
+                    final_w,
+                    final_h,
                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 )
                 .is_err()
@@ -5629,10 +5746,10 @@ fn register_dock_appbar_on_monitor_inner(
             }
             let mut placed = RECT::default();
             if GetWindowRect(hwnd, &mut placed).is_err()
-                || placed.left != abd.rc.left
+                || placed.left != final_x
                 || placed.top != final_y
-                || placed.right - placed.left != final_width
-                || placed.bottom - placed.top != ph
+                || placed.right - placed.left != final_w
+                || placed.bottom - placed.top != final_h
             {
                 return;
             }
@@ -6031,9 +6148,12 @@ fn reposition_all_windows(app_handle: &AppHandle) {
     if crate::utils::dock_enabled() {
         if get_setting_str(app_handle, "zenith-dock-mode").as_deref() == Some("fixed") {
             register_all_dock_appbars(app_handle);
-        } else if let Some(dock_win) = app_handle.get_webview_window("dock") {
-            // Auto-hide mode: reposition dock at bottom of screen
-            reposition_autohide_dock(app_handle, dock_win);
+        } else {
+            unregister_all_dock_appbars(app_handle);
+            if let Some(dock_win) = app_handle.get_webview_window("dock") {
+                // Auto-hide mode: reposition dock at bottom of screen
+                reposition_autohide_dock(app_handle, dock_win);
+            }
         }
     }
     if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {

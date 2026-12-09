@@ -56,6 +56,22 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         set_native_osd_suppressed(false);
         crate::side_huds::restore_screen_warmth();
         crate::commands::set_keep_awake_native(false);
+        if let Ok(list) = NOTCH_HWNDS.lock() {
+            for (_, h) in list.iter() {
+                if *h != 0 {
+                    crate::services::unregister_appbar_native(windows::Win32::Foundation::HWND(*h as *mut _));
+                }
+            }
+        }
+        if let Ok(list) = DOCK_HWNDS.lock() {
+            for (_, h) in list.iter() {
+                if *h != 0 {
+                    crate::services::unregister_appbar_native(windows::Win32::Foundation::HWND(*h as *mut _));
+                }
+            }
+        }
+        MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
     }
     BOOL(0)
 }

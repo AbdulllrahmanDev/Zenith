@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Zenith — نموذج القائمة الدائرية المتصلة</title>
+	<style>
+		:root {
+			--bg-grad-1: #0b0d12;
+			--bg-grad-2: #141925;
+			--surface: rgba(18, 20, 26, 0.86);
+			--surface-hover: rgba(255, 255, 255, 0.11);
+			--surface-border: rgba(255, 255, 255, 0.14);
+			--text-primary: #f5f7fb;
+			--text-secondary: rgba(235, 240, 250, 0.65);
+			--accent: #38bdf8;
+			--accent-glow: rgba(56, 189, 248, 0.35);
+			--divider: rgba(255, 255, 255, 0.12);
+			--shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+		}
+
+		body.light {
+			--bg-grad-1: #e9eef6;
+			--bg-grad-2: #d8e1ee;
+			--surface: rgba(255, 255, 255, 0.88);
+			--surface-hover: rgba(15, 23, 42, 0.08);
+			--surface-border: rgba(15, 23, 42, 0.12);
+			--text-primary: #0f172a;
+			--text-secondary: rgba(15, 23, 42, 0.62);
+			--accent: #0284c7;
+			--accent-glow: rgba(2, 132, 199, 0.28);
+			--divider: rgba(15, 23, 42, 0.1);
+			--shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+		}
+
+		* {
+			box-sizing: border-box;
+			user-select: none;
+		}
+
+		html,
+		body {
+			margin: 0;
+			padding: 0;
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, Arial, sans-serif;
+			background: radial-gradient(circle at 30% 20%, var(--bg-grad-2), var(--bg-grad-1));
+			color: var(--text-primary);
+		}
+
+		.hud-bar {
+			position: fixed;
+			top: 16px;
+			left: 50%;
+			transform: translateX(-50%);
+			z-index: 50;
+			display: flex;
+			align-items: center;
+			gap: 10px;
+			padding: 8px 14px;
+			border-radius: 999px;
+			background: var(--surface);
+			border: 1px solid var(--surface-border);
+			backdrop-filter: blur(18px);
+			box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+			font-size: 12.5px;
+			white-space: nowrap;
+		}
+
+		.hud-status {
+			color: var(--text-secondary);
+			padding-inline: 6px;
+		}
+
+		.hud-status strong {
+			color: var(--accent);
+			font-weight: 600;
+		}
+
+		.hud-btn {
+			border: 1px solid var(--surface-border);
+			background: rgba(255, 255, 255, 0.06);
+			color: var(--text-primary);
+			border-radius: 999px;
+			padding: 5px 12px;
+			font-size: 12px;
+			font-weight: 500;
+			cursor: pointer;
+			transition: background 0.15s ease, transform 0.12s ease;
+		}
+
+		.hud-btn:hover {
+			background: var(--surface-hover);
+		}
+
+		.hud-btn:active {
+			transform: scale(0.96);
+		}
+
+		#stage {
+			position: fixed;
+			inset: 0;
+			z-index: 10;
+		}
+
+		.wheel-node {
+			position: fixed;
+			transform: translate(-50%, -50%) scale(0.86);
+			opacity: 0;
+			transition:
+				transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+				opacity 0.18s ease;
+			pointer-events: none;
+		}
+
+		.wheel-node.is-open {
+			transform: translate(-50%, -50%) scale(1);
+			opacity: 1;
+		}
+
+		.wheel-node.is-replacing {
+			animation: wheel-morph 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+		}
+
+		@keyframes wheel-morph {
+			0% {
+				transform: translate(-50%, -50%) scale(0.84);
+				opacity: 0.45;
+			}
+			100% {
+				transform: translate(-50%, -50%) scale(1);
+				opacity: 1;
+			}
+		}
+
+		.wheel-svg {
+			overflow: visible;
+			filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.42));
+		}
+
+		.wheel-slice {
+			pointer-events: auto;
+			cursor: pointer;
+			transition: fill 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+		}
+
+		.wheel-slice-bg {
+			fill: var(--surface);
+			stroke: var(--divider);
+			stroke-width: 1.25;
+			transition: fill 0.14s ease, stroke 0.14s ease;
+		}
+
+		.wheel-slice.is-hovered .wheel-slice-bg,
+		.wheel-slice.is-active-branch .wheel-slice-bg {
+			fill: var(--surface-hover);
+			stroke: var(--accent);
+			stroke-width: 1.5;
+		}
+
+		.wheel-slice-label {
+			fill: var(--text-primary);
+			font-size: 11px;
+			font-weight: 600;
+			text-anchor: middle;
+			pointer-events: none;
+		}
+
+		.wheel-slice-icon {
+			stroke: var(--text-primary);
+			fill: none;
+			stroke-width: 1.8;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+			pointer-events: none;
+		}
+
+		.wheel-arrow-badge {
+			pointer-events: none;
+			opacity: 0;
+			transform: scale(0.6);
+			transition: opacity 0.15s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+		}
+
+		.wheel-slice.is-hovered .wheel-arrow-badge,
+		.wheel-slice.is-active-branch .wheel-arrow-badge {
+			opacity: 1;
+			transform: scale(1);
+		}
+
+		.wheel-hub {
+			pointer-events: auto;
+			cursor: pointer;
+		}
+
+		.wheel-hub-bg {
+			fill: var(--surface);
+			stroke: var(--surface-border);
+			stroke-width: 1.5;
+			transition: fill 0.15s ease, stroke 0.15s ease;
+		}
+
+		.wheel-hub.has-back:hover .wheel-hub-bg {
+			fill: var(--surface-hover);
+			stroke: var(--accent);
+		}
+
+		.wheel-hub-title {
+			fill: var(--text-primary);
+			font-size: 11.5px;
+			font-weight: 700;
+			text-anchor: middle;
+		}
+
+		.wheel-hub-sub {
+			fill: var(--text-secondary);
+			font-size: 9.5px;
+			text-anchor: middle;
+		}
+
+		.bridge-layer {
+			position: fixed;
+			inset: 0;
+			pointer-events: none;
+			z-index: 9;
+		}
+
+		.bridge-line {
+			stroke: var(--accent);
+			stroke-width: 2.2;
+			stroke-dasharray: 5 4;
+			opacity: 0.78;
+			fill: none;
+		}
+
+		.toast {
+			position: fixed;
+			bottom: 24px;
+			left: 50%;
+			transform: translateX(-50%) translateY(16px);
+			background: var(--surface);
+			border: 1px solid var(--accent);
+			color: var(--text-primary);
+			padding: 10px 18px;
+			border-radius: 12px;
+			font-size: 13px;
+			font-weight: 600;
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 0.2s ease, transform 0.2s ease;
+			z-index: 60;
+			box-shadow: var(--shadow);
+		}
+
+		.toast.show {
+			opacity: 1;
+			transform: translateX(-50%) translateY(0);
+		}
+	</style>
+</head>
+<body>
+	<div class="hud-bar">
+		<span class="hud-status" id="hudStatus">
+			اضغط في أي مكان لفتح العجلة • مرّر على عنصر يحتوي على سهم لفتح عجلة متصلة
+		</span>
+		<button class="hud-btn" id="btnNearEdge" type="button">اختبار قرب الحافة</button>
+		<button class="hud-btn" id="btnTheme" type="button">تبديل المظهر</button>
+	</div>
+
+	<svg class="bridge-layer" id="bridgeLayer" width="100%" height="100%"></svg>
+	<div id="stage"></div>
+	<div class="toast" id="toast"></div>
+
+	<script>
+		const ICONS = {
+			apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+			system: "M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+			media: "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+			ai: "M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z",
+			windows: "M3 5h8v6H3zM13 5h8v6h-8zM3 13h8v6H3zM13 13h8v6h-8z",
+			notes: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5",
+			code: "M16 18l6-6-6-6M8 6l-6 6 6 6",
+			browser: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20",
+			volume: "M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14",
+			sun: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2",
+			power: "M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10",
+			play: "M6 4l14 8-14 8V4z",
+			translate: "M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"
+		};
+
+		const MENU_TREE = {
+			title: "القائمة الرئيسية",
+			items: [
+				{
+					id: "apps",
+					label: "التطبيقات",
+					icon: "apps",
+					children: {
+						title: "التطبيقات",
+						items: [
+							{
+								id: "dev",
+								label: "التطوير",
+								icon: "code",
+								children: {
+									title: "أدوات التطوير",
+									items: [
+										{ id: "vscode", label: "VS Code", icon: "code" },
+										{ id: "terminal", label: "Terminal", icon: "code" },
+										{ id: "git", label: "Git", icon: "code" }
+									]
+								}
+							},
+							{ id: "browser", label: "المتصفح", icon: "browser" },
+							{ id: "figma", label: "التصميم", icon: "apps" }
+						]
+					}
+				},
+				{
+					id: "system",
+					label: "النظام",
+					icon: "system",
+					children: {
+						title: "النظام",
+						items: [
+							{ id: "vol", label: "الصوت", icon: "volume" },
+							{ id: "bright", label: "السطوع", icon: "sun" },
+							{ id: "power", label: "الطاقة", icon: "power" }
+						]
+					}
+				},
+				{
+					id: "ai",
+					label: "الذكاء",
+					icon: "ai",
+					children: {
+						title: "الذكاء الاصطناعي",
+						items: [
+							{ id: "chat", label: "محادثة AI", icon: "ai" },
+							{ id: "trans", label: "ترجمة فورية", icon: "translate" },
+							{ id: "auto", label: "الأتمتة", icon: "system" }
+						]
+					}
+				},
+				{
+					id: "media",
+					label: "الوسائط",
+					icon: "media",
+					children: {
+						title: "التحكم بالوسائط",
+						items: [
+							{ id: "play", label: "تشغيل / إيقاف", icon: "play" },
+							{ id: "next", label: "التالي", icon: "play" }
+						]
+					}
+				},
+				{ id: "windows", label: "النوافذ", icon: "windows" },
+				{ id: "notes", label: "ملاحظات", icon: "notes" }
+			]
+		};
+
+		const INNER_R = 44;
+		const OUTER_R = 122;
+		const WHEEL_SPAN = OUTER_R + 18;
+		const CHILD_OFFSET = OUTER_R * 2 + 28;
+
+		const stage = document.getElementById("stage");
+		const bridgeLayer = document.getElementById("bridgeLayer");
+		const hudStatus = document.getElementById("hudStatus");
+		const toast = document.getElementById("toast");
+
+		let openWheels = [];
+		let hoverTimer = null;
+		let toastTimer = null;
+
+		function polarToCartesian(cx, cy, r, angleRad) {
+			return { x: cx + r * Math.cos(angleRad), y: cy + r * Math.sin(angleRad) };
+		}
+
+		function annularSectorPath(cx, cy, rIn, rOut, startAngle, endAngle) {
+			const p1 = polarToCartesian(cx, cy, rOut, startAngle);
+			const p2 = polarToCartesian(cx, cy, rOut, endAngle);
+			const p3 = polarToCartesian(cx, cy, rIn, endAngle);
+			const p4 = polarToCartesian(cx, cy, rIn, startAngle);
+			const largeArc = endAngle - startAngle > Math.PI ? 1 : 0;
+			return [
+				`M ${p1.x} ${p1.y}`,
+				`A ${rOut} ${rOut} 0 ${largeArc} 1 ${p2.x} ${p2.y}`,
+				`L ${p3.x} ${p3.y}`,
+				`A ${rIn} ${rIn} 0 ${largeArc} 0 ${p4.x} ${p4.y}`,
+				"Z"
+			].join(" ");
+		}
+
+		function showToast(msg) {
+			toast.textContent = msg;
+			toast.classList.add("show");
+			clearTimeout(toastTimer);
+			toastTimer = setTimeout(() => toast.classList.remove("show"), 1800);
+		}
+
+		function fitsInViewport(x, y) {
+			const margin = WHEEL_SPAN;
+			return (
+				x - margin >= 8 &&
+				x + margin <= window.innerWidth - 8 &&
+				y - margin >= 64 &&
+				y + margin <= window.innerHeight - 8
+			);
+		}
+
+		function clampCenter(x, y) {
+			return {
+				x: Math.max(WHEEL_SPAN + 10, Math.min(window.innerWidth - WHEEL_SPAN - 10, x)),
+				y: Math.max(WHEEL_SPAN + 66, Math.min(window.innerHeight - WHEEL_SPAN - 10, y))
+			};
+		}
+
+		function renderAll() {
+			stage.innerHTML = "";
+			bridgeLayer.innerHTML = "";
+
+			openWheels.forEach((w, level) => {
+				if (level > 0 && w.bridgeFrom) {
+					const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+					line.setAttribute("x1", w.bridgeFrom.x);
+					line.setAttribute("y1", w.bridgeFrom.y);
+					line.setAttribute("x2", w.x);
+					line.setAttribute("y2", w.y);
+					line.setAttribute("class", "bridge-line");
+					bridgeLayer.appendChild(line);
+				}
+
+				const node = document.createElement("div");
+				node.className = "wheel-node is-open" + (w.replaced ? " is-replacing" : "");
+				node.style.left = `${w.x}px`;
+				node.style.top = `${w.y}px`;
+				node.style.zIndex = String(20 + level);
+
+				const size = OUTER_R * 2 + 44;
+				const cx = size / 2;
+				const cy = size / 2;
+
+				const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+				svg.setAttribute("width", size);
+				svg.setAttribute("height", size);
+				svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+				svg.setAttribute("class", "wheel-svg");
+
+				const items = w.menu.items;
+				const sliceAngle = (Math.PI * 2) / items.length;
+				const startOffset = -Math.PI / 2 - sliceAngle / 2;
+
+				items.forEach((item, idx) => {
+					const a0 = startOffset + idx * sliceAngle;
+					const a1 = a0 + sliceAngle;
+					const mid = (a0 + a1) / 2;
+
+					const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+					g.setAttribute(
+						"class",
+						"wheel-slice" + (w.activeItemId === item.id ? " is-active-branch" : "")
+					);
+
+					const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+					path.setAttribute("d", annularSectorPath(cx, cy, INNER_R, OUTER_R, a0, a1));
+					path.setAttribute("class", "wheel-slice-bg");
+					g.appendChild(path);
+
+					const iconPos = polarToCartesian(cx, cy, (INNER_R + OUTER_R) / 2 - 9, mid);
+					const iconSvg = document.createElementNS("http://www.w3.org/2000/svg", "path");
+					iconSvg.setAttribute("d", ICONS[item.icon] || ICONS.apps);
+					iconSvg.setAttribute("class", "wheel-slice-icon");
+					iconSvg.setAttribute(
+						"transform",
+						`translate(${iconPos.x - 10}, ${iconPos.y - 10}) scale(0.84)`
+					);
+					g.appendChild(iconSvg);
+
+					const lblPos = polarToCartesian(cx, cy, (INNER_R + OUTER_R) / 2 + 15, mid);
+					const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+					text.setAttribute("x", lblPos.x);
+					text.setAttribute("y", lblPos.y + 3);
+					text.setAttribute("class", "wheel-slice-label");
+					text.textContent = item.label;
+					g.appendChild(text);
+
+					if (item.children) {
+						const arrowPos = polarToCartesian(cx, cy, OUTER_R + 12, mid);
+						const arrowG = document.createElementNS("http://www.w3.org/2000/svg", "g");
+						arrowG.setAttribute("class", "wheel-arrow-badge");
+						const deg = (mid * 180) / Math.PI;
+						const pill = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+						pill.setAttribute("cx", arrowPos.x);
+						pill.setAttribute("cy", arrowPos.y);
+						pill.setAttribute("r", 9);
+						pill.setAttribute("fill", "var(--accent)");
+						arrowG.appendChild(pill);
+
+						const chev = document.createElementNS("http://www.w3.org/2000/svg", "path");
+						chev.setAttribute("d", "M -2 -3.5 L 2.5 0 L -2 3.5");
+						chev.setAttribute("stroke", "#fff");
+						chev.setAttribute("stroke-width", "1.9");
+						chev.setAttribute("stroke-linecap", "round");
+						chev.setAttribute("stroke-linejoin", "round");
+						chev.setAttribute("fill", "none");
+						chev.setAttribute("transform", `translate(${arrowPos.x}, ${arrowPos.y}) rotate(${deg})`);
+						arrowG.appendChild(chev);
+						g.appendChild(arrowG);
+					}
+
+					g.addEventListener("mouseenter", () => {
+						g.classList.add("is-hovered");
+						const hubTitle = svg.querySelector(".wheel-hub-title");
+						if (hubTitle && w.stack.length === 0) hubTitle.textContent = item.label;
+
+						clearTimeout(hoverTimer);
+						if (item.children) {
+							hoverTimer = setTimeout(() => {
+								openChildWheel(level, item, mid);
+							}, 140);
+						} else {
+							openWheels = openWheels.slice(0, level + 1);
+							w.activeItemId = null;
+						}
+					});
+
+					g.addEventListener("mouseleave", () => {
+						g.classList.remove("is-hovered");
+						clearTimeout(hoverTimer);
+					});
+
+					g.addEventListener("click", (e) => {
+						e.stopPropagation();
+						if (item.children) {
+							openChildWheel(level, item, mid);
+						} else {
+							showToast(`تم تنفيذ: ${item.label}`);
+						}
+					});
+
+					svg.appendChild(g);
+				});
+
+				// Center Hub
+				const hub = document.createElementNS("http://www.w3.org/2000/svg", "g");
+				const hasBack = w.stack.length > 0;
+				hub.setAttribute("class", "wheel-hub" + (hasBack ? " has-back" : ""));
+
+				const hubBg = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+				hubBg.setAttribute("cx", cx);
+				hubBg.setAttribute("cy", cy);
+				hubBg.setAttribute("r", INNER_R - 4);
+				hubBg.setAttribute("class", "wheel-hub-bg");
+				hub.appendChild(hubBg);
+
+				const hubTitle = document.createElementNS("http://www.w3.org/2000/svg", "text");
+				hubTitle.setAttribute("x", cx);
+				hubTitle.setAttribute("y", cy - 2);
+				hubTitle.setAttribute("class", "wheel-hub-title");
+				hubTitle.textContent = hasBack ? "← رجوع" : w.menu.title;
+				hub.appendChild(hubTitle);
+
+				const hubSub = document.createElementNS("http://www.w3.org/2000/svg", "text");
+				hubSub.setAttribute("x", cx);
+				hubSub.setAttribute("y", cy + 13);
+				hubSub.setAttribute("class", "wheel-hub-sub");
+				hubSub.textContent = hasBack ? w.menu.title : "Zenith";
+				hub.appendChild(hubSub);
+
+				if (hasBack) {
+					hub.addEventListener("click", (e) => {
+						e.stopPropagation();
+						const prevMenu = w.stack.pop();
+						w.menu = prevMenu;
+						w.activeItemId = null;
+						w.replaced = true;
+						hudStatus.innerHTML = `تم الرجوع إلى: <strong>${prevMenu.title}</strong>`;
+						renderAll();
+					});
+				}
+
+				svg.appendChild(hub);
+				node.appendChild(svg);
+				stage.appendChild(node);
+			});
+		}
+
+		function openChildWheel(parentLevel, item, angleRad) {
+			const parent = openWheels[parentLevel];
+			if (!parent || !item.children) return;
+			if (openWheels[parentLevel + 1]?.menu === item.children) return;
+
+			const targetX = parent.x + Math.cos(angleRad) * CHILD_OFFSET;
+			const targetY = parent.y + Math.sin(angleRad) * CHILD_OFFSET;
+
+			if (fitsInViewport(targetX, targetY)) {
+				parent.activeItemId = item.id;
+				openWheels = openWheels.slice(0, parentLevel + 1);
+				openWheels.push({
+					x: targetX,
+					y: targetY,
+					menu: item.children,
+					stack: [],
+					activeItemId: null,
+					replaced: false,
+					bridgeFrom: {
+						x: parent.x + Math.cos(angleRad) * OUTER_R,
+						y: parent.y + Math.sin(angleRad) * OUTER_R
+					}
+				});
+				hudStatus.innerHTML = `توسيع خارجي: <strong>${item.label}</strong> (توجد مساحة كافية)`;
+				renderAll();
+			} else {
+				// No space in that direction -> replace the open wheel in-place
+				parent.stack.push(parent.menu);
+				parent.menu = item.children;
+				parent.activeItemId = null;
+				parent.replaced = true;
+				openWheels = openWheels.slice(0, parentLevel + 1);
+				hudStatus.innerHTML = `لا توجد مساحة نحو الحافة ← <strong>تم استبدال العجلة مكانها</strong> (${item.label})`;
+				renderAll();
+			}
+		}
+
+		function spawnRootAt(x, y) {
+			const clamped = clampCenter(x, y);
+			openWheels = [
+				{
+					x: clamped.x,
+					y: clamped.y,
+					menu: MENU_TREE,
+					stack: [],
+					activeItemId: null,
+					replaced: false,
+					bridgeFrom: null
+				}
+			];
+			renderAll();
+		}
+
+		document.body.addEventListener("click", (e) => {
+			if (e.target.closest(".hud-bar")) return;
+			spawnRootAt(e.clientX, e.clientY);
+		});
+
+		document.getElementById("btnNearEdge").addEventListener("click", (e) => {
+			e.stopPropagation();
+			spawnRootAt(window.innerWidth - WHEEL_SPAN - 16, window.innerHeight / 2);
+			hudStatus.innerHTML = `وضع اختبار الحافة: مرّر على <strong>التطبيقات</strong> أو <strong>الذكاء</strong> لتجربة الاستبدال التلقائي`;
+		});
+
+		document.getElementById("btnTheme").addEventListener("click", (e) => {
+			e.stopPropagation();
+			document.body.classList.toggle("light");
+		});
+
+		window.addEventListener("load", () => {
+			spawnRootAt(window.innerWidth / 2, window.innerHeight / 2);
+		});
+	</script>
+</body>
+</html>

@@ -494,6 +494,8 @@ pub(super) fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, se
         crate::services::reconcile_main_appbar(&app_clone);
         if dock_is_fixed && crate::utils::dock_enabled() {
             crate::services::register_all_dock_appbars(&app_clone);
+        } else {
+            crate::services::unregister_all_dock_appbars(&app_clone);
         }
     });
 }

@@ -132,7 +132,7 @@ export async function applyTheme(
 	}
 
 	const op = opacity;
-	const opExpanded = Math.min(1.0, opacity + 0.12);
+	const opExpanded = op;
 
 	const setVar = (key: string, val: string) => {
 		root.style.setProperty(`--zenith-${key}`, val);

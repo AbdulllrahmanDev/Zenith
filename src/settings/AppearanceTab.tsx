@@ -1,5 +1,6 @@
 import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, PanelTop } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSlider } from "./SettingsSlider";
 import { ZenithSelect } from "../components/ZenithSelect";
 import { useI18n } from "../i18n";
 
@@ -86,14 +87,14 @@ export function AppearanceTab({
 					desc={a.backgroundOpacityDesc(Math.round(themeOpacity * 100))}
 					divider={showAdvancedSliders}
 				>
-					<input
-						type="range"
-						min="0.1"
-						max="1.0"
-						step="0.05"
+					<SettingsSlider
+						min={0.1}
+						max={1.0}
+						step={0.05}
 						value={themeOpacity}
-						onChange={(e) => handleOpacityChange(parseFloat(e.target.value))}
-						className="settings-slider"
+						onChange={handleOpacityChange}
+						formatValue={(v) => `${Math.round(v * 100)}%`}
+						ariaLabel={a.backgroundOpacity}
 					/>
 				</SettingRow>
 
@@ -104,14 +105,14 @@ export function AppearanceTab({
 							label={a.colorSaturation}
 							desc={a.colorSaturationDesc(Math.round(themeSaturation * 100))}
 						>
-							<input
-								type="range"
-								min="0.0"
-								max="1.0"
-								step="0.02"
+							<SettingsSlider
+								min={0.0}
+								max={1.0}
+								step={0.02}
 								value={themeSaturation}
-								onChange={(e) => handleSaturationChange(parseFloat(e.target.value))}
-								className="settings-slider"
+								onChange={handleSaturationChange}
+								formatValue={(v) => `${Math.round(v * 100)}%`}
+								ariaLabel={a.colorSaturation}
 							/>
 						</SettingRow>
 
@@ -121,14 +122,14 @@ export function AppearanceTab({
 							desc={a.backgroundBrightnessDesc(Math.round(themeBrightness * 100))}
 							divider={false}
 						>
-							<input
-								type="range"
-								min="0.0"
-								max="1.0"
-								step="0.02"
+							<SettingsSlider
+								min={0.0}
+								max={1.0}
+								step={0.02}
 								value={themeBrightness}
-								onChange={(e) => handleBrightnessChange(parseFloat(e.target.value))}
-								className="settings-slider"
+								onChange={handleBrightnessChange}
+								formatValue={(v) => `${Math.round(v * 100)}%`}
+								ariaLabel={a.backgroundBrightness}
 							/>
 						</SettingRow>
 					</>

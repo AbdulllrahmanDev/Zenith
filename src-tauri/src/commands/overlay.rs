@@ -21,10 +21,46 @@ pub fn hide_native_osd() {
     }
 }
 
+fn ensure_settings_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(win) = app.get_webview_window("settings") {
+        return Some(win);
+    }
+    let win = tauri::WebviewWindowBuilder::new(
+        app,
+        "settings",
+        tauri::WebviewUrl::App("settings.html".into()),
+    )
+    .title("Settings")
+    .inner_size(740.0, 620.0)
+    .min_inner_size(640.0, 520.0)
+    .decorations(false)
+    .transparent(true)
+    .resizable(true)
+    .maximizable(true)
+    .minimizable(true)
+    .closable(false)
+    .always_on_top(false)
+    .skip_taskbar(false)
+    .shadow(false)
+    .visible(false)
+    .center()
+    .build()
+    .ok()?;
+
+    let win_clone = win.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = win_clone.hide();
+        }
+    });
+    Some(win)
+}
+
 #[tauri::command]
 pub fn open_settings_window(app: AppHandle) {
     sync_language_from_cache(&app);
-    if let Some(win) = app.get_webview_window("settings") {
+    if let Some(win) = ensure_settings_window(&app) {
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
             let mut pt = windows::Win32::Foundation::POINT::default();

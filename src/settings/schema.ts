@@ -92,6 +92,7 @@ export const SETTINGS_SCHEMA = {
 	"zenith-dock-mode": enumSetting(["fixed", "smart", "peek"] as const, "smart", {
 		"auto-hide": "smart"
 	}),
+	"zenith-dock-position": enumSetting(["bottom", "left", "right"] as const, "bottom"),
 	"zenith-dock-preview-enabled": boolSetting(true),
 	"zenith-dock-icon-only": boolSetting(false),
 	"zenith-dock-separator-enabled": boolSetting(true),
@@ -102,6 +103,8 @@ export const SETTINGS_SCHEMA = {
 	"zenith-dock-full-width": boolSetting(false),
 	"zenith-dock-scale": numSetting(1.0, { min: 0.75, max: 1.5 }),
 	"zenith-dock-icon-size": numSetting(36, { min: 24, max: 48 }),
+	"zenith-dock-floating": boolSetting(false),
+	"zenith-dock-bottom-offset": numSetting(12, { int: true, min: 0, max: 48 }),
 	"zenith-dock-stacks-enabled": boolSetting(true),
 	"zenith-dock-drag-drop-open": boolSetting(true),
 	"zenith-dock-window-actions": boolSetting(true),

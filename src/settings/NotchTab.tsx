@@ -53,6 +53,7 @@ import { PRAYER_KEYS, type PrayerKey } from "../utils/prayerSchedule";
 import { PrayerIcon } from "../components/prayer/PrayerArt";
 import { detectLocation } from "../utils/locationService";
 import { SettingRow } from "./SettingRow";
+import { SettingsSlider } from "./SettingsSlider";
 import { ZenithSelect } from "../components/ZenithSelect";
 import { StatusWidgetConfig } from "../components/StatusWidgetConfig";
 import type { WidgetConfig } from "./types";
@@ -529,14 +530,14 @@ export function NotchTab({
 						label={n.peekDelay}
 						desc={notchEdgeDelay === 0 ? n.peekDelayInstant : n.peekDelayMs(notchEdgeDelay)}
 					>
-						<input
-							type="range"
-							min="0"
-							max="800"
-							step="50"
+						<SettingsSlider
+							min={0}
+							max={800}
+							step={50}
 							value={notchEdgeDelay}
-							onChange={(e) => handleNotchEdgeDelayChange(parseInt(e.target.value))}
-							className="settings-slider"
+							onChange={handleNotchEdgeDelayChange}
+							formatValue={(v) => `${Math.round(v)}ms`}
+							ariaLabel={n.peekDelay}
 						/>
 					</SettingRow>
 				)}
@@ -588,14 +589,14 @@ export function NotchTab({
 									label={n.workDelay}
 									desc={numericWorkDelay === 0 ? n.workDelayInstant : n.workDelaySec(secText)}
 								>
-									<input
-										type="range"
-										min="0"
-										max="5000"
-										step="500"
+									<SettingsSlider
+										min={0}
+										max={5000}
+										step={500}
 										value={numericWorkDelay}
-										onChange={(e) => handleNotchWorkDelayChange(parseInt(e.target.value, 10))}
-										className="settings-slider"
+										onChange={handleNotchWorkDelayChange}
+										formatValue={(v) => `${v % 1000 === 0 ? v / 1000 : (v / 1000).toFixed(1)}s`}
+										ariaLabel={n.workDelay}
 									/>
 								</SettingRow>
 							);

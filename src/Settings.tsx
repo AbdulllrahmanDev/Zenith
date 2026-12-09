@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, Monitor, Layers, MousePointer, Languages, Info, CheckSquare, Compass, ArrowRightLeft, ChevronDown, Workflow } from "lucide-react";
+import { X, Minus, Maximize2, Minimize2, Settings, Palette, PanelTop, PanelBottom, PanelRight, MousePointer, Languages, Info, CheckSquare, Aperture, ArrowRightLeft, ChevronDown, Workflow } from "lucide-react";
 import { ZenithAiIcon } from "./icons/ZenithAiIcon";
 import { useSettings, GeneralTab } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
@@ -41,11 +41,11 @@ const SIDEBAR_ENTRIES: SidebarEntry[] = [
 	{ kind: "tab", id: "general", labelKey: "general", icon: Settings },
 	{ kind: "tab", id: "appearance", labelKey: "appearance", icon: Palette },
 	{ kind: "tab", id: "notch", labelKey: "notch", icon: PanelTop },
+	{ kind: "tab", id: "dock", labelKey: "dock", icon: PanelBottom },
 	{ kind: "tab", id: "tasks", labelKey: "tasks", icon: CheckSquare },
 	{ kind: "tab", id: "ai", labelKey: "ai", icon: ZenithAiIcon },
 	{ kind: "tab", id: "automations", labelKey: "automations", icon: Workflow },
-	{ kind: "tab", id: "dock", labelKey: "dock", icon: Monitor },
-	{ kind: "tab", id: "overlays", labelKey: "overlays", icon: Layers },
+	{ kind: "tab", id: "overlays", labelKey: "overlays", icon: PanelRight },
 	{ kind: "mouse-group", icon: MousePointer },
 	{ kind: "tab", id: "translator", labelKey: "translator", icon: Languages },
 	{ kind: "tab", id: "about", labelKey: "about", icon: Info }
@@ -243,7 +243,7 @@ function SettingsApp() {
 												onClick={() => setActiveTab("mouse-compass")}
 											>
 												<div className="sidebar-tab-icon">
-													<Compass size={13} strokeWidth={1.6} />
+													<Aperture size={13} strokeWidth={1.6} />
 												</div>
 												<span>{t.settingsWindow.tabs.mouseCompass}</span>
 											</button>
@@ -492,6 +492,8 @@ function SettingsApp() {
 							toggleDock={settings.toggleDock}
 							dockMode={settings.dockMode}
 							setDockModeValue={settings.setDockModeValue}
+							dockPosition={settings.dockPosition}
+							setDockPositionValue={settings.setDockPositionValue}
 							dockEdgeDelay={settings.dockEdgeDelay}
 							handleDockEdgeDelayChange={settings.handleDockEdgeDelayChange}
 							dockDisplay={settings.dockDisplay}
@@ -519,6 +521,10 @@ function SettingsApp() {
 							handleDockScaleChange={settings.handleDockScaleChange}
 							dockIconSize={settings.dockIconSize}
 							handleDockIconSizeChange={settings.handleDockIconSizeChange}
+							dockFloating={settings.dockFloating}
+							toggleDockFloating={settings.toggleDockFloating}
+							dockBottomOffset={settings.dockBottomOffset}
+							handleDockBottomOffsetChange={settings.handleDockBottomOffsetChange}
 							dockStacksEnabled={settings.dockStacksEnabled}
 							toggleDockStacksEnabled={settings.toggleDockStacksEnabled}
 							dockDragDropOpen={settings.dockDragDropOpen}
@@ -548,6 +554,8 @@ function SettingsApp() {
 					)}
 					{activeTab === "overlays" && (
 						<OverlaysTab
+							dockEnabled={settings.dockEnabled}
+							dockPosition={settings.dockPosition}
 							volumeOverlayEnabled={settings.volumeOverlayEnabled}
 							toggleVolumeOverlay={settings.toggleVolumeOverlay}
 							volumeEdgeEnabled={settings.volumeEdgeEnabled}

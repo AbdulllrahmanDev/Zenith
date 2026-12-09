@@ -191,6 +191,8 @@ const Dock = memo(function Dock() {
 	const iconsRef = useRef<Record<string, string>>({});
 	const [, setIconsTick] = useState(0);
 	const dockMode = useSetting("zenith-dock-mode");
+	const dockPosition = useSetting("zenith-dock-position");
+	const isVertical = dockPosition === "left" || dockPosition === "right";
 	const dockPreviewEnabled = useSetting("zenith-dock-preview-enabled");
 	const dockIconOnly = useSetting("zenith-dock-icon-only");
 	const dockSeparatorEnabled = useSetting("zenith-dock-separator-enabled");
@@ -258,6 +260,8 @@ const Dock = memo(function Dock() {
 	const globalScale = useSetting("zenith-scale");
 	const dockScale = useSetting("zenith-dock-scale");
 	const dockIconSize = useSetting("zenith-dock-icon-size");
+	const dockFloating = useSetting("zenith-dock-floating");
+	const dockBottomOffset = useSetting("zenith-dock-bottom-offset");
 	const scale = globalScale * dockScale;
 	const dockBaseHeight = Math.max(56, dockIconSize + 20);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -286,16 +290,6 @@ const Dock = memo(function Dock() {
 			clearInterval(interval);
 		};
 	}, []);
-
-	// Measure the dock pill when the popup opens; the card tucks ~14px
-	// behind the pill (which paints above it), so the seam stays fused even
-	// if the measurement is off by a few px at some scale.
-	useEffect(() => {
-		if (showAddPopup) {
-			const h = dockRef.current?.getBoundingClientRect().height ?? 0;
-			if (h > 0) setPopupBottom(h / (scale || 1) - 14);
-		}
-	}, [showAddPopup, scale]);
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
@@ -333,13 +327,37 @@ const Dock = memo(function Dock() {
 	// standard maximized window is in the foreground, so the reserved strip no
 	// longer looks like a cut-out around the centered pill.
 	const isAdaptive =
+		dockPosition === "bottom" &&
 		(dockFullWidth || (dockAdaptive && isMaximized)) &&
 		dockMode === "fixed" &&
 		isExpanded &&
 		!isHidden &&
 		isVisible;
 	const showDockWings =
-		dockMode === "fixed" && dockFixedWings && isExpanded && !isHidden && isVisible;
+		dockPosition === "bottom" &&
+		dockMode === "fixed" &&
+		dockFixedWings &&
+		isExpanded &&
+		!isHidden &&
+		isVisible;
+	const isFloating = dockFloating && !isAdaptive;
+	const floatingOffset = isFloating ? dockBottomOffset : 0;
+
+	// Measure the dock pill when the popup opens; the card tucks ~14px
+	// behind the pill (which paints above it), so the seam stays fused even
+	// if the measurement is off by a few px at some scale.
+	useEffect(() => {
+		if (showAddPopup) {
+			const h = dockRef.current?.getBoundingClientRect().height ?? 0;
+			if (h > 0) {
+				setPopupBottom(
+					isFloating
+						? (h + floatingOffset) / (scale || 1) + 8
+						: h / (scale || 1) - 14
+				);
+			}
+		}
+	}, [showAddPopup, scale, floatingOffset, isFloating]);
 	// Nearly full width — 24px margin per side at the visual (scaled) size.
 	// Pre-transform: visual = width * scale, so width = (viewport - 48*scale) / scale.
 	const adaptiveWidth = viewportWidth / scale;
@@ -408,7 +426,8 @@ const Dock = memo(function Dock() {
 				const hasPreview = !!previewData;
 				const fullSpan = showDockWings || isAdaptive;
 				const minBarHeight = fullSpan
-					? Math.max(Math.round(rect.height), Math.round(dockBaseHeight * scale))
+					? Math.max(Math.round(rect.height), Math.round(dockBaseHeight * scale)) +
+						(isFloating ? floatingOffset : 0)
 					: Math.round(rect.height);
 				const barTop = fullSpan
 					? Math.min(Math.round(rect.y), window.innerHeight - minBarHeight)
@@ -427,15 +446,29 @@ const Dock = memo(function Dock() {
 		};
 
 		updateRect();
+		const settleTimer = setTimeout(updateRect, 260);
 		window.addEventListener("resize", updateRect);
 		const observer = new ResizeObserver(updateRect);
 		if (dockRef.current) observer.observe(dockRef.current);
 
 		return () => {
+			clearTimeout(settleTimer);
 			window.removeEventListener("resize", updateRect);
 			observer.disconnect();
 		};
-	}, [pinnedApps, activeApps, isHidden, previewData, scale, dockBaseHeight, showDockWings, isAdaptive]);
+	}, [
+		pinnedApps,
+		activeApps,
+		isHidden,
+		previewData,
+		scale,
+		dockBaseHeight,
+		showDockWings,
+		isAdaptive,
+		isFloating,
+		floatingOffset,
+		dockPosition
+	]);
 
 	useEffect(() => {
 		const unsubStoreSync = subscribeTauriSettingsSync();
@@ -939,6 +972,9 @@ const Dock = memo(function Dock() {
 
 	// The tallest the expanded bar has been, which sets the region's bottom band.
 	const dockBandHeightRef = useRef(0);
+	useEffect(() => {
+		dockBandHeightRef.current = 0;
+	}, [dockPosition]);
 	const sendDockRegion = useMemo(
 		() =>
 			createRegionSender((rects) => {
@@ -957,11 +993,18 @@ const Dock = memo(function Dock() {
 	useEffect(() => {
 		const bar = dockRef.current?.getBoundingClientRect();
 		if (bar && isExpanded && !isHidden && isVisible) {
-			dockBandHeightRef.current = Math.max(dockBandHeightRef.current, bar.height);
+			dockBandHeightRef.current = Math.max(
+				dockBandHeightRef.current,
+				isVertical ? bar.width : bar.height
+			);
 		}
-		const band = (dockBandHeightRef.current || 72 * scale) + 64 * scale;
+		const band = (dockBandHeightRef.current || 72 * scale) + floatingOffset + 64 * scale;
 		const wanted: RegionRect[] = [
-			{ x: 0, y: window.innerHeight - band, width: window.innerWidth, height: band }
+			dockPosition === "left"
+				? { x: 0, y: 0, width: band, height: window.innerHeight }
+				: dockPosition === "right"
+					? { x: window.innerWidth - band, y: 0, width: band, height: window.innerHeight }
+					: { x: 0, y: window.innerHeight - band, width: window.innerWidth, height: band }
 		];
 		if (isDragging) {
 			wanted.push({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
@@ -1406,7 +1449,7 @@ const Dock = memo(function Dock() {
 
 	return (
 		<div
-			className={`dock-container ${isDragging ? "dragging" : ""}`}
+			className={`dock-container dock-pos-${dockPosition} ${isVertical ? "dock-vertical" : ""} ${isDragging ? "dragging" : ""}`}
 			onClick={closeMenu}
 			style={
 				{
@@ -1414,7 +1457,8 @@ const Dock = memo(function Dock() {
 					"--dock-img-size": `${Math.round(dockIconSize * (28 / 36))}px`,
 					"--dock-icon-only-img-size": `${Math.round(dockIconSize * (32 / 36))}px`,
 					"--dock-svg-size": `${Math.round(dockIconSize * (24 / 36))}px`,
-					"--dock-base-height": `${dockBaseHeight}px`
+					"--dock-base-height": `${dockBaseHeight}px`,
+					"--dock-bottom-offset": `${floatingOffset}px`
 				} as CSSProperties
 			}
 		>
@@ -1463,14 +1507,19 @@ const Dock = memo(function Dock() {
 					width: "100%",
 					height: "100%",
 					display: "flex",
-					justifyContent: "center",
-					alignItems: "flex-end"
+					justifyContent:
+						dockPosition === "left"
+							? "flex-start"
+							: dockPosition === "right"
+								? "flex-end"
+								: "center",
+					alignItems: isVertical ? "center" : "flex-end"
 				}}
 			>
 				<motion.div
 					ref={dockRef}
 					layout
-					className={`dock ${isExpanded && !isHidden ? "dock-expanded" : ""} ${isImpacted && !isExpanded && !isHidden ? "dock-impacted" : ""} ${dockIconOnly ? "dock-icon-only" : ""} ${isAdaptive ? "dock-adaptive" : ""}`}
+					className={`dock ${isExpanded && !isHidden ? "dock-expanded" : ""} ${isImpacted && !isExpanded && !isHidden ? "dock-impacted" : ""} ${dockIconOnly ? "dock-icon-only" : ""} ${isAdaptive ? "dock-adaptive" : ""} ${isFloating ? "dock-floating" : ""}`}
 					onMouseEnter={() => setIsDockHovered(true)}
 					onMouseLeave={() => {
 						setIsDockHovered(false);
@@ -1478,7 +1527,8 @@ const Dock = memo(function Dock() {
 						setPressedApp(null);
 					}}
 					initial={{
-						y: -800,
+						x: dockPosition === "left" ? -150 : dockPosition === "right" ? 150 : 0,
+						y: isVertical ? 0 : -800,
 						opacity: 1,
 						width: 34,
 						height: 34,
@@ -1488,22 +1538,91 @@ const Dock = memo(function Dock() {
 						borderBottomRightRadius: 17
 					}}
 					animate={{
-						y: !isReady ? -800 : isVisible ? (isHidden ? 100 : 0) : 150,
+						x: !isReady
+							? dockPosition === "left"
+								? -150
+								: dockPosition === "right"
+									? 150
+									: 0
+							: dockPosition === "left"
+								? isVisible
+									? isHidden
+										? -Math.max(100, Math.round(dockBaseHeight * scale) + 40)
+										: floatingOffset
+									: -150
+								: dockPosition === "right"
+									? isVisible
+										? isHidden
+											? Math.max(100, Math.round(dockBaseHeight * scale) + 40)
+											: -floatingOffset
+										: 150
+									: 0,
+						y: isVertical
+							? 0
+							: !isReady
+								? -800
+								: isVisible
+									? isHidden
+										? Math.max(100, Math.round(dockBaseHeight * scale) + 40)
+										: -floatingOffset
+									: 150,
 						width:
-							isExpanded && !isHidden && isVisible ? (isAdaptive ? adaptiveWidth : "auto") : 34,
+							isExpanded && !isHidden && isVisible
+								? isVertical
+									? "auto"
+									: isAdaptive
+										? adaptiveWidth
+										: "auto"
+								: 34,
 						height: isExpanded && !isHidden && isVisible ? "auto" : 34,
 						borderTopLeftRadius: isAdaptive
 							? 0
-							: (isImpacted || isExpanded) && !isHidden && isVisible
-								? 18
-								: 17,
+							: isFloating
+								? (isImpacted || isExpanded) && !isHidden && isVisible
+									? 18
+									: 17
+								: dockPosition === "left"
+									? 0
+									: (isImpacted || isExpanded) && !isHidden && isVisible
+										? 18
+										: 17,
 						borderTopRightRadius: isAdaptive
 							? 0
-							: (isImpacted || isExpanded) && !isHidden && isVisible
-								? 18
-								: 17,
-						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
-						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
+							: isFloating
+								? (isImpacted || isExpanded) && !isHidden && isVisible
+									? 18
+									: 17
+								: dockPosition === "right"
+									? 0
+									: (isImpacted || isExpanded) && !isHidden && isVisible
+										? 18
+										: 17,
+						borderBottomLeftRadius: isAdaptive
+							? 0
+							: isFloating
+								? (isImpacted || isExpanded) && !isHidden && isVisible
+									? 18
+									: 17
+								: dockPosition === "left" || dockPosition === "bottom"
+									? (isImpacted || isExpanded) && !isHidden && isVisible
+										? 0
+										: 17
+									: (isImpacted || isExpanded) && !isHidden && isVisible
+										? 18
+										: 17,
+						borderBottomRightRadius: isAdaptive
+							? 0
+							: isFloating
+								? (isImpacted || isExpanded) && !isHidden && isVisible
+									? 18
+									: 17
+								: dockPosition === "right" || dockPosition === "bottom"
+									? (isImpacted || isExpanded) && !isHidden && isVisible
+										? 0
+										: 17
+									: (isImpacted || isExpanded) && !isHidden && isVisible
+										? 18
+										: 17,
 						opacity: isVisible ? 1 : 0,
 						scale: scale
 					}}
@@ -1519,10 +1638,14 @@ const Dock = memo(function Dock() {
 						opacity: { type: "tween", duration: 0.2 },
 						scale: { duration: 0 }
 					}}
-					style={{ originX: 0.5, originY: 1, minWidth: 34 }}
+					style={{
+						originX: dockPosition === "left" ? 0 : dockPosition === "right" ? 1 : 0.5,
+						originY: isVertical ? 0.5 : 1,
+						minWidth: 34
+					}}
 					onContextMenu={(e) => handleContextMenu(e, null)}
 				>
-					<EdgeSurface edge="bottom" flares={!isAdaptive && isExpanded && !isHidden} />
+					<EdgeSurface edge={dockPosition} flares={!isAdaptive && !isFloating && isExpanded && !isHidden} />
 					<AnimatePresence>
 						{isExpanded && (
 							<motion.div
@@ -1641,7 +1764,7 @@ const Dock = memo(function Dock() {
 
 								<Reorder.Group
 									as="div"
-									axis="x"
+									axis={isVertical ? "y" : "x"}
 									values={pinnedItems.map(itemKey)}
 									onReorder={handleReorder}
 									className="dock-reorder-group"

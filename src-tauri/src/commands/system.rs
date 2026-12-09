@@ -70,6 +70,8 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
         || key == "zenith-dock-adaptive"
         || key == "zenith-dock-scale"
         || key == "zenith-dock-icon-size"
+        || key == "zenith-dock-floating"
+        || key == "zenith-dock-bottom-offset"
     {
         re_register_appbars(&app, &settings);
     } else if key == "zenith-notch-mode" || key == "bloom-notch-mode" {
@@ -82,6 +84,24 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
         tauri::async_runtime::spawn_blocking(move || {
             crate::services::apply_main_appbar_mode(&app_clone, reserve);
         });
+    } else if key == "zenith-dock-mode" || key == "bloom-dock-mode" {
+        let is_fixed = settings
+            .get("zenith-dock-mode")
+            .or_else(|| settings.get("bloom-dock-mode"))
+            .and_then(|v| v.as_str())
+            == Some("fixed");
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if is_fixed && crate::utils::dock_enabled() {
+                crate::services::register_all_dock_appbars(&app_clone);
+            } else {
+                crate::services::unregister_all_dock_appbars(&app_clone);
+            }
+        });
+    } else if key == "zenith-dock-position" {
+        crate::services::unregister_all_dock_appbars(&app);
+        reposition_displays(app.clone());
+        re_register_appbars(&app, &settings);
     } else if key == "zenith-notch-display"
         || key == "bloom-notch-display"
         || key == "zenith-dock-display"
@@ -825,6 +845,9 @@ pub(super) fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result
     if imported.contains_key("zenith-scale")
         || imported.contains_key("bloom-scale")
         || imported.contains_key("zenith-notch-floating")
+        || imported.contains_key("zenith-dock-floating")
+        || imported.contains_key("zenith-dock-bottom-offset")
+        || imported.contains_key("zenith-dock-position")
         || imported.contains_key("zenith-notch-display")
         || imported.contains_key("bloom-notch-display")
         || imported.contains_key("zenith-dock-display")
@@ -1063,6 +1086,9 @@ pub fn setup_settings_watcher(app: AppHandle) {
                             "zenith-scale"
                                 | "bloom-scale"
                                 | "zenith-notch-floating"
+                                | "zenith-dock-floating"
+                                | "zenith-dock-bottom-offset"
+                                | "zenith-dock-position"
                                 | "zenith-notch-mode"
                                 | "bloom-notch-mode"
                                 | "zenith-notch-display"
@@ -1098,6 +1124,9 @@ pub fn setup_settings_watcher(app: AppHandle) {
                             "zenith-scale"
                                 | "bloom-scale"
                                 | "zenith-notch-floating"
+                                | "zenith-dock-floating"
+                                | "zenith-dock-bottom-offset"
+                                | "zenith-dock-position"
                                 | "zenith-notch-mode"
                                 | "bloom-notch-mode"
                                 | "zenith-notch-display"

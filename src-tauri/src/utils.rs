@@ -1442,6 +1442,46 @@ pub fn get_zenith_scale(_app: &tauri::AppHandle) -> f64 {
         .unwrap_or(1.0)
 }
 
+pub fn dock_position(app: &tauri::AppHandle) -> &'static str {
+    match get_setting_str(app, "zenith-dock-position").as_deref() {
+        Some("left") => "left",
+        Some("right") => "right",
+        _ => "bottom",
+    }
+}
+
+pub fn dock_window_geometry(
+    app: &tauri::AppHandle,
+    m_pos: tauri::PhysicalPosition<i32>,
+    m_size: tauri::PhysicalSize<u32>,
+    scale: f64,
+) -> (i32, i32, u32, u32) {
+    match dock_position(app) {
+        "left" => {
+            let pw = ((420.0 * scale) as u32).min(m_size.width);
+            (m_pos.x, m_pos.y, pw, m_size.height)
+        }
+        "right" => {
+            let pw = ((420.0 * scale) as u32).min(m_size.width);
+            (
+                m_pos.x + m_size.width as i32 - pw as i32,
+                m_pos.y,
+                pw,
+                m_size.height,
+            )
+        }
+        _ => {
+            let ph = ((600.0 * scale) as u32).min(m_size.height);
+            (
+                m_pos.x,
+                m_pos.y + m_size.height as i32 - ph as i32,
+                m_size.width,
+                ph,
+            )
+        }
+    }
+}
+
 pub fn get_dock_reserved_logical_height(app: &tauri::AppHandle) -> f64 {
     let dock_scale = get_setting_str(app, "zenith-dock-scale")
         .and_then(|s| s.parse::<f64>().ok())
@@ -1451,7 +1491,19 @@ pub fn get_dock_reserved_logical_height(app: &tauri::AppHandle) -> f64 {
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(36.0)
         .clamp(24.0, 48.0);
-    56.0_f64.max(icon_size + 20.0) * get_zenith_scale(app) * dock_scale
+    let full_width = dock_position(app) == "bottom"
+        && get_setting_str(app, "zenith-dock-full-width").as_deref() == Some("true");
+    let floating = !full_width
+        && get_setting_str(app, "zenith-dock-floating").as_deref() == Some("true");
+    let bottom_offset = if floating {
+        get_setting_str(app, "zenith-dock-bottom-offset")
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(12.0)
+            .clamp(0.0, 48.0)
+    } else {
+        0.0
+    };
+    56.0_f64.max(icon_size + 20.0) * get_zenith_scale(app) * dock_scale + bottom_offset
 }
 
 /// Automatic size factor for the notch on a display of the given logical

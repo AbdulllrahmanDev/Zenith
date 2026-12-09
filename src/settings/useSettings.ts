@@ -11,7 +11,7 @@ import {
 	useSetting
 } from "./settingsStore";
 import { getStoredLanguage, getTranslations } from "../i18n";
-import { hexToHsl } from "../theme";
+import { applyTheme, hexToHsl } from "../theme";
 import {
 	addCustomFolder,
 	removeCustomFolder,
@@ -136,7 +136,10 @@ export function useSettings() {
 	const dockWingMedia = useSetting("zenith-dock-wing-media");
 	const dockFullWidth = useSetting("zenith-dock-full-width");
 	const dockScale = useSetting("zenith-dock-scale");
+	const dockPosition = useSetting("zenith-dock-position");
 	const dockIconSize = useSetting("zenith-dock-icon-size");
+	const dockFloating = useSetting("zenith-dock-floating");
+	const dockBottomOffset = useSetting("zenith-dock-bottom-offset");
 	const dockStacksEnabled = useSetting("zenith-dock-stacks-enabled");
 	const dockDragDropOpen = useSetting("zenith-dock-drag-drop-open");
 	const dockWindowActions = useSetting("zenith-dock-window-actions");
@@ -883,7 +886,7 @@ export function useSettings() {
 	};
 
 	const saveSettingDebounced = (key: string, value: string | null, delayMs = 90) => {
-		pendingLocalWrites.current[key] = { value, until: Date.now() + 900 };
+		pendingLocalWrites.current[key] = { value, until: Date.now() + Math.max(1200, delayMs + 900) };
 		settingsStore.setLocal(key, value, { persist: false });
 		try {
 			if (value === null) localStorage.removeItem(key);
@@ -1822,11 +1825,24 @@ export function useSettings() {
 	};
 
 	const handleDockScaleChange = (val: number) => {
-		saveSetting("zenith-dock-scale", val.toFixed(2));
+		saveSettingDebounced("zenith-dock-scale", val.toFixed(2), 120);
+	};
+
+	const setDockPositionValue = (pos: "bottom" | "left" | "right") => {
+		saveSetting("zenith-dock-position", pos);
 	};
 
 	const handleDockIconSizeChange = (val: number) => {
-		saveSetting("zenith-dock-icon-size", String(Math.round(val)));
+		saveSettingDebounced("zenith-dock-icon-size", String(Math.round(val)), 120);
+	};
+
+	const toggleDockFloating = () => {
+		saveSetting("zenith-dock-floating", String(!dockFloating));
+	};
+
+	const handleDockBottomOffsetChange = (val: number) => {
+		const clamped = Math.max(0, Math.min(48, Math.round(val)));
+		saveSettingDebounced("zenith-dock-bottom-offset", String(clamped), 120);
 	};
 
 	const toggleDockStacksEnabled = () => {
@@ -1953,12 +1969,12 @@ export function useSettings() {
 
 	const handleDockEdgeDelayChange = (val: number) => {
 		setDockEdgeDelay(val);
-		saveSetting("zenith-dock-edge-delay", val.toString());
+		saveSettingDebounced("zenith-dock-edge-delay", val.toString(), 120);
 	};
 
 	const handleNotchEdgeDelayChange = (val: number) => {
 		setNotchEdgeDelay(val);
-		saveSetting("zenith-notch-edge-delay", val.toString());
+		saveSettingDebounced("zenith-notch-edge-delay", val.toString(), 120);
 	};
 
 	const toggleNotchWorkNever = () => {
@@ -1986,7 +2002,7 @@ export function useSettings() {
 	};
 
 	const handleThresholdChange = (val: number) => {
-		saveSetting("zenith-low-battery-threshold", val.toString());
+		saveSettingDebounced("zenith-low-battery-threshold", val.toString(), 120);
 	};
 
 	const handleScaleChange = (val: number) => {
@@ -2315,17 +2331,20 @@ export function useSettings() {
 
 	const handleOpacityChange = (value: number) => {
 		setThemeOpacity(value);
-		saveSetting("zenith-theme-opacity", String(value));
+		void applyTheme(themeMode, themeColor, value, themeSaturation, themeBrightness);
+		saveSettingDebounced("zenith-theme-opacity", String(value), 120);
 	};
 
 	const handleSaturationChange = (value: number) => {
 		setThemeSaturation(value);
-		saveSetting("zenith-theme-saturation", String(value));
+		void applyTheme(themeMode, themeColor, themeOpacity, value, themeBrightness);
+		saveSettingDebounced("zenith-theme-saturation", String(value), 120);
 	};
 
 	const handleBrightnessChange = (value: number) => {
 		setThemeBrightness(value);
-		saveSetting("zenith-theme-brightness", String(value));
+		void applyTheme(themeMode, themeColor, themeOpacity, themeSaturation, value);
+		saveSettingDebounced("zenith-theme-brightness", String(value), 120);
 	};
 
 	// ── City search ──
@@ -2578,8 +2597,14 @@ export function useSettings() {
 		toggleDockFullWidth,
 		dockScale,
 		handleDockScaleChange,
+		dockPosition,
+		setDockPositionValue,
 		dockIconSize,
 		handleDockIconSizeChange,
+		dockFloating,
+		toggleDockFloating,
+		dockBottomOffset,
+		handleDockBottomOffsetChange,
 		dockStacksEnabled,
 		toggleDockStacksEnabled,
 		dockDragDropOpen,

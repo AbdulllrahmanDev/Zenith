@@ -40,7 +40,7 @@ export const en = {
 			dock: "Dock",
 			overlays: "Overlays",
 			mouse: "Mouse",
-			mouseCompass: "Compass",
+			mouseCompass: "Radial Menu",
 			mouseConverter: "Converter",
 			translator: "Translator",
 			about: "About"
@@ -314,6 +314,13 @@ export const en = {
 		dockScaleDesc: (pct: number) => `Scale the dock bar independently (${pct}%)`,
 		dockIconSize: "App Icon Size",
 		dockIconSizeDesc: (px: number) => `Size of app icons inside the dock (${px}px)`,
+		dockFloating: "Floating Dock",
+		dockFloatingDesc: "Detach the dock from the bottom edge as a rounded floating pill",
+		dockBottomOffset: "Bottom Elevation",
+		dockBottomOffsetDesc: (px: number) =>
+			px === 0
+				? "Resting on the bottom edge (0px)"
+				: `Distance from the bottom of the screen (${px}px)`,
 		fixedWings: "Fixed-Mode Side Wings",
 		fixedWingsDesc: "Use the empty space beside the fixed Dock for clock, system & media",
 		wingTray: "Clock & System Wing",
@@ -351,6 +358,15 @@ export const en = {
 		modeFixed: "Fixed",
 		modeSmart: "Smart",
 		modePeek: "Peek",
+		position: "Dock Position",
+		positionDesc: "Choose which screen edge the dock attaches to",
+		positionBottom: "Bottom",
+		positionLeft: "Left",
+		positionRight: "Right",
+		positionSideWarningLeft:
+			"Side overlays on the left edge (Volume & Mic) are automatically disabled while the Dock is on the left to prevent overlap.",
+		positionSideWarningRight:
+			"Side overlays on the right edge (Brightness & Warmth) are automatically disabled while the Dock is on the right to prevent overlap.",
 		peekDelay: "Peek Delay",
 		peekDelayInstant: "Reveal instantly on bottom-edge contact",
 		peekDelayMs: (ms: number) => `Rest on the bottom edge for ${ms}ms to reveal`,
@@ -422,7 +438,11 @@ export const en = {
 		micHud: "Microphone HUD",
 		micHudDesc: "Side bar for microphone mute and gain on the left edge",
 		warmthHud: "Night Light HUD",
-		warmthHudDesc: "Side bar for screen color warmth on the right edge"
+		warmthHudDesc: "Side bar for screen color warmth on the right edge",
+		dockConflictLeft:
+			"Left-edge overlays (Volume & Mic) are currently paused because the Dock is placed on the left side.",
+		dockConflictRight:
+			"Right-edge overlays (Brightness & Warmth) are currently paused because the Dock is placed on the right side."
 	},
 	about: {
 		title: "Zenith",

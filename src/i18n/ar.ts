@@ -40,7 +40,7 @@ export const ar: TranslationDict = {
 			dock: "شريط Dock",
 			overlays: "الأشرطة الجانبية",
 			mouse: "الماوس",
-			mouseCompass: "البوصلة",
+			mouseCompass: "القائمة الدائرية",
 			mouseConverter: "المُحوّل",
 			translator: "المترجم",
 			about: "حول"
@@ -314,6 +314,13 @@ export const ar: TranslationDict = {
 		dockScaleDesc: (pct: number) => `تغيير حجم شريط الدوك بشكل مستقل (${pct}%)`,
 		dockIconSize: "حجم أيقونات التطبيقات",
 		dockIconSizeDesc: (px: number) => `حجم أيقونات البرامج داخل الدوك (${px}px)`,
+		dockFloating: "دوك عائم",
+		dockFloatingDesc: "فصل الدوك عن الحافة السفلية كشريط عائم بحواف دائرية",
+		dockBottomOffset: "ارتفاع الدوك عن الأسفل",
+		dockBottomOffsetDesc: (px: number) =>
+			px === 0
+				? "ملاصق للحافة السفلية (0px)"
+				: `المسافة بين الدوك وأسفل الشاشة (${px}px)`,
 		fixedWings: "الأجنحة الجانبية في الوضع الثابت",
 		fixedWingsDesc: "استغلال الفراغ يمين ويسار الـ Dock للساعة والحالة والميديا",
 		wingTray: "جناح الساعة والنظام",
@@ -351,6 +358,15 @@ export const ar: TranslationDict = {
 		modeFixed: "ثابت",
 		modeSmart: "ذكي",
 		modePeek: "إطلالة عند التمرير",
+		position: "موقع الدوك",
+		positionDesc: "اختر حافة الشاشة التي يظهر عليها الدوك",
+		positionBottom: "أسفل الشاشة",
+		positionLeft: "يسار الشاشة",
+		positionRight: "يمين الشاشة",
+		positionSideWarningLeft:
+			"تنبيه: عند وضع الدوك على يسار الشاشة، يتم تعطيل الأشرطة الجانبية اليسرى (الصوت والميكروفون) تلقائياً لتجنب التداخل.",
+		positionSideWarningRight:
+			"تنبيه: عند وضع الدوك على يمين الشاشة، يتم تعطيل الأشرطة الجانبية اليمنى (السطوع ودفء الشاشة) تلقائياً لتجنب التداخل.",
 		peekDelay: "تأخير الإظهار",
 		peekDelayInstant: "إظهار فوري عند لمس الحافة السفلية",
 		peekDelayMs: (ms: number) => `الانتظار ${ms} مللي ثانية على الحافة السفلية للإظهار`,
@@ -422,7 +438,11 @@ export const ar: TranslationDict = {
 		micHud: "مؤشر الميكروفون",
 		micHudDesc: "شريط التحكم بكتم ومستوى الميكروفون على الحافة اليسرى",
 		warmthHud: "شريط الوضع الليلي",
-		warmthHudDesc: "شريط التحكم بدفء ألوان الشاشة على الحافة اليمنى"
+		warmthHudDesc: "شريط التحكم بدفء ألوان الشاشة على الحافة اليمنى",
+		dockConflictLeft:
+			"الأشرطة الجانبية اليسرى (الصوت والميكروفون) متوقفة مؤقتاً لأن الدوك موضوع حالياً على يسار الشاشة.",
+		dockConflictRight:
+			"الأشرطة الجانبية اليمنى (السطوع ودفء الشاشة) متوقفة مؤقتاً لأن الدوك موضوع حالياً على يمين الشاشة."
 	},
 	about: {
 		title: "Zenith",

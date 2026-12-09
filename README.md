@@ -1,9 +1,10 @@
 <div align="center">
 
-<img 
-  src="https://github.com/user-attachments/assets/962887ec-636b-4e0f-90eb-0862c0feefca" 
-  width="72"
-/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/zenith-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/zenith-logo-light.svg" />
+  <img alt="Zenith Logo" src="./assets/zenith-logo-dark.svg" width="76" />
+</picture>
 
 # Zenith
 
@@ -11,7 +12,7 @@
 
 <!-- HERO SHOWCASE — full-width cinematic shot or video -->
 <!-- ![Hero](your-hero-url) -->
-<img width="1920" height="1080" alt="Zenith Hero" src="https://github.com/user-attachments/assets/22041f25-a69e-457d-80d9-7dfbfbed2d29" />
+<img width="1920" height="1080" alt="Zenith Hero" src="./assets/zenith-hero.jpg" />
 
 <video width="1920" height="1080" src="https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1">
 
@@ -36,7 +37,7 @@ This wakes it up.
 <!-- ![Island Demo](your-island-gif-url) -->
 
 <p align="center">
-  <img width="430" height="70" alt="Zenith Island" src="https://github.com/user-attachments/assets/0d723558-9df4-4214-b20e-4a1f97eb1f22" />
+  <img width="430" height="70" alt="Zenith Island" src="./assets/zenith-island.png" />
 </p>
 
 A notch at the top of your screen that adapts to what you're doing.
@@ -49,14 +50,55 @@ Watch it transform.
 <!-- SHOWCASE: GIF — music mode reacting to a song -->
 <!-- ![Music Visualizer](your-music-gif-url) -->
 
-**Command Center** — WiFi, Bluetooth, Do Not Disturb, volume, brightness. Everything you usually dig through settings for.
+**Command Center** — WiFi, Bluetooth, Do Not Disturb, Keep Awake, Dock & Notch mode toggles, volume, and brightness. Everything you usually dig through settings for.
 
-<!-- SHOWCASE: GIF — command center toggling controls -->
-<!-- ![Command Center](your-command-center-gif-url) -->
+<p align="center">
+  <img width="540" alt="Command Center" src="./assets/command-center.png" />
+</p>
 
-**Status** — Battery, weather. Your desktop, summarized.
+**Calendar & Pomodoro** — A month view with a built-in Pomodoro focus timer. Focus without switching apps.
 
-**Calendar** — A month view with a Pomodoro timer. Focus without switching apps.
+<p align="center">
+  <img width="540" alt="Calendar and Pomodoro" src="./assets/calendar-pomodoro.jpg" />
+</p>
+
+**Prayer Times** — Live Hijri date, full daily prayer schedule, and a real-time countdown to the next prayer with Athan support.
+
+<p align="center">
+  <img width="540" alt="Prayer Times" src="./assets/prayer-times.jpg" />
+</p>
+
+**Tasks & Notes** — Manage local tasks, Google Tasks, and Notion databases alongside quick Markdown notes right inside the Island.
+
+<p align="center">
+  <img width="540" alt="Tasks" src="./assets/tasks.jpg" />
+  <br/>
+  <img width="540" alt="Notes" src="./assets/notes.png" />
+</p>
+
+**AI Assistant** — Chat with Local AI (Qwen 2.5, Google Gemma 3 & 4 via `llama.cpp`) or Cloud AI (Gemini, Groq, OpenAI, Custom). Supports voice dictation, drag-and-drop PDFs, images, and code analysis.
+
+<p align="center">
+  <img width="540" alt="AI Assistant" src="./assets/ai-chat.jpg" />
+</p>
+
+**Automations, n8n & Telegram** — Schedule recurring AI tasks, trigger local or cloud n8n workflows, review/approve email drafts in the Notch, and control your desktop remotely via Telegram.
+
+<p align="center">
+  <img width="540" alt="Automations" src="./assets/automations.jpg" />
+</p>
+
+**Smart Clipboard** — Searchable clipboard history with pinned items, link/image filters, instant translation, and one-click AI actions.
+
+<p align="center">
+  <img width="540" alt="Smart Clipboard" src="./assets/clipboard.jpg" />
+</p>
+
+**Fixed Top Bar Mode** — Switch from a floating Island to a full-width menu bar with live CPU, RAM, network speed telemetry, and docked side panels.
+
+<p align="center">
+  <img width="820" alt="Fixed Top Bar Mode" src="./assets/fixed-topbar.jpg" />
+</p>
 
 Each transition is spring-loaded.
 Width, height, border-radius, position — all animate independently.
@@ -70,7 +112,7 @@ It feels mechanical. In a good way.
 <!-- ![Dock Demo](your-dock-gif-url) -->
 
 <p align="center">
-  <img width="576" height="102" alt="Zenith Dock" src="https://github.com/user-attachments/assets/96229f0e-1246-4baf-b8ad-3e8f77142a12" />
+  <img width="576" height="102" alt="Zenith Dock" src="./assets/zenith-dock.png" />
 </p>
 
 A taskbar that actually moves.
@@ -87,6 +129,18 @@ It _is_ your taskbar.
 
 <!-- SHOWCASE: GIF — dock hover previews in action -->
 <!-- ![Window Previews](your-preview-gif-url) -->
+
+---
+
+## Radial Mouse Compass
+
+Hold your mouse trigger anywhere on the screen to summon a cursor-centered radial launcher wheel for instant app and workspace switching (`Main`, `Design`, `Work`). Selecting a folder or group opens a **nested radial sub-menu** (a menu inside a menu) with a center back button.
+
+<p align="center">
+  <img width="360" alt="Radial Mouse Compass" src="./assets/radial-compass.jpg" />
+  <br/>
+  <img width="480" alt="Radial Mouse Compass Apps and Workspaces" src="./assets/radial-compass-apps.jpg" />
+</p>
 
 ---
 
