@@ -24,6 +24,8 @@ pub static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 pub static DOCK_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static DOCK_RECTS: std::sync::LazyLock<Mutex<HashMap<String, IntRect>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+pub static OVERLAY_ACTIVE_SIDE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
 pub static NOTCH_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static NOTCH_RECTS: std::sync::LazyLock<Mutex<HashMap<String, IntRect>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));

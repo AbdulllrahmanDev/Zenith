@@ -426,6 +426,13 @@ export const en = {
 	},
 	overlays: {
 		group: "Overlays",
+		workMode: "Work Mode (Hold Ctrl)",
+		workModeDesc: "Require holding Ctrl when touching the left or right screen edges to reveal side bars",
+		cycleKey: "Cycle Same-Side Overlays",
+		cycleKeyDesc: "Press this key while a side bar is open to flip between overlays on the same edge",
+		cycleKeyOff: "Off",
+		sideLeft: "Left",
+		sideRight: "Right",
 		volumeHud: "Volume HUD",
 		volumeHudDesc: "Zenith volume overlay",
 		showOnEdgeHover: "Show on Edge Hover",

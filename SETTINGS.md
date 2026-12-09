@@ -128,6 +128,13 @@ Edit `settings.json` with any text editor while Zenith is running. Changes are a
 
 | Key                                | Type                 | Default  | Description                                                              |
 | ---------------------------------- | -------------------- | -------- | ------------------------------------------------------------------------ |
+| `zenith-overlays-work-mode`         | `"true"` / `"false"` | `"false"` | Require holding `Ctrl` when touching the left or right screen edges to reveal side overlays. |
+| `zenith-overlays-cycle-key`         | `"alt"` / `"tab"` / `"shift"` / `"space"` / `"off"` | `"alt"` | Shortcut key to cycle between overlays placed on the same side. |
+| `zenith-volume-overlay-side`        | `"left"` / `"right"` | `"left"` | Screen edge for the volume HUD. |
+| `zenith-brightness-overlay-side`    | `"left"` / `"right"` | `"right"` | Screen edge for the brightness HUD. |
+| `zenith-mic-overlay-side`           | `"left"` / `"right"` | `"left"` | Screen edge for the microphone HUD. |
+| `zenith-warmth-overlay-side`        | `"left"` / `"right"` | `"right"` | Screen edge for the night light / warmth HUD. |
+| `zenith-keyboard-overlay-side`      | `"left"` / `"right"` | `"right"` | Screen edge for the keyboard & lock HUD. |
 | `zenith-volume-overlay-enabled`     | `"true"` / `"false"` | `"true"` | Show Zenith volume HUD when volume changes (replaces native Windows OSD). |
 | `zenith-volume-edge-enabled`        | `"true"` / `"false"` | `"true"` | Trigger volume HUD by hovering the left screen edge.                     |
 | `zenith-brightness-overlay-enabled` | `"true"` / `"false"` | `"true"` | Show Zenith brightness HUD when brightness changes.                       |

@@ -426,6 +426,13 @@ export const ar: TranslationDict = {
 	},
 	overlays: {
 		group: "الأشرطة الجانبية",
+		workMode: "وضع العمل (الضغط على Ctrl)",
+		workModeDesc: "يتطلب الضغط مع الاستمرار على مفتاح Ctrl عند لمس الحافة اليسرى أو اليمنى لإظهار الأشرطة الجانبية",
+		cycleKey: "اختصار التقليب بين الأشرطة",
+		cycleKeyDesc: "اضغط هذا المفتاح أثناء ظهور شريط جانبي للتبديل بين الخصائص الموجودة في نفس الجانب",
+		cycleKeyOff: "معطّل",
+		sideLeft: "يسار",
+		sideRight: "يمين",
 		volumeHud: "مؤشر مستوى الصوت",
 		volumeHudDesc: "شريط التحكم بالصوت الخاص بـ Zenith",
 		showOnEdgeHover: "الإظهار عند الحافة",

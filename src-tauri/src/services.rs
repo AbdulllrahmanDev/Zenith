@@ -2365,6 +2365,8 @@ static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_RIGHT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
+static MH_OVERLAY_CYCLE_KEY_DOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 static MH_LEFT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_RIGHT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LAST_MONITOR_UPDATE_MS: AtomicI64 = AtomicI64::new(0);
@@ -4709,6 +4711,10 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
 
         let radial_menu_open = MOUSE_RADIAL_MENU_OPEN.load(Ordering::Relaxed);
         let converter_open = crate::converter::CONVERTER_OVERLAY_OPEN.load(Ordering::Relaxed);
+        let overlays_work_mode =
+            get_setting_str(app_handle, "zenith-overlays-work-mode").as_deref() == Some("true");
+        let ctrl_held = !overlays_work_mode
+            || is_vk_down(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL);
 
         // --- Left Edge (Volume) ---
         let dock_blocks_left =
@@ -4743,7 +4749,9 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                             && cursor.y <= ny + nh
                     });
 
-            if at_left_edge || in_mixer || over_card {
+            let left_edge_trigger =
+                at_left_edge && (ctrl_held || MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0);
+            if left_edge_trigger || in_mixer || over_card {
                 MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
             } else if cursor_crossed_past_left_edge(cursor.x, mon_x) {
                 MH_LEFT_EXPIRY_MS.store(0, Ordering::Relaxed);
@@ -4771,7 +4779,30 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let at_right_edge =
                 is_at_monitor_right_edge(cursor.x, cursor.y, mon_x, mon_y, mon_w, mon_h, 8);
 
-            if at_right_edge {
+            let right_edge_trigger =
+                at_right_edge && (ctrl_held || MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0);
+            let over_right_card = !at_right_edge
+                && MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+                && app_handle
+                    .primary_monitor()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|m| {
+                        let zenith_scale = crate::utils::get_zenith_scale(app_handle);
+                        let ms = m.size();
+                        let mp = m.position();
+                        let sc = m.scale_factor() * zenith_scale;
+                        let nw = (42.0 * sc) as i32;
+                        let nh = (196.0 * sc) as i32;
+                        let nx = mp.x + ms.width as i32 - nw;
+                        let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
+                        cursor.x >= nx
+                            && cursor.x <= nx + nw
+                            && cursor.y >= ny
+                            && cursor.y <= ny + nh
+                    });
+
+            if right_edge_trigger || over_right_card {
                 MH_RIGHT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
             } else if cursor_crossed_past_right_edge(cursor.x, mon_x, mon_w) {
                 MH_RIGHT_EXPIRY_MS.store(0, Ordering::Relaxed);
@@ -4790,6 +4821,37 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 let _ = app_handle.emit("brightness-edge-hover", false);
                 MH_LAST_RIGHT_EDGE_HOVER.store(0, Ordering::Relaxed);
             }
+        }
+
+        // --- Overlay Cycle Key (for same-side overlays) ---
+        if crate::state::OVERLAY_ACTIVE_SIDE.load(Ordering::Relaxed) != 0
+            && !radial_menu_open
+            && !converter_open
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                VK_MENU, VK_SHIFT, VK_SPACE, VK_TAB,
+            };
+            let cycle_vk = match get_setting_str(app_handle, "zenith-overlays-cycle-key")
+                .as_deref()
+                .unwrap_or("alt")
+            {
+                "alt" => Some(VK_MENU),
+                "tab" => Some(VK_TAB),
+                "shift" => Some(VK_SHIFT),
+                "space" => Some(VK_SPACE),
+                _ => None,
+            };
+            if let Some(vk) = cycle_vk {
+                let down = is_vk_down(vk);
+                let was_down = MH_OVERLAY_CYCLE_KEY_DOWN.swap(down, Ordering::Relaxed);
+                if down && !was_down {
+                    let _ = app_handle.emit_to("overlay", "overlay-cycle", ());
+                }
+            } else {
+                MH_OVERLAY_CYCLE_KEY_DOWN.store(false, Ordering::Relaxed);
+            }
+        } else {
+            MH_OVERLAY_CYCLE_KEY_DOWN.store(false, Ordering::Relaxed);
         }
 
         // --- Overlay cursor passthrough ---

@@ -425,6 +425,16 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
 }
 
 #[tauri::command]
+pub fn set_overlay_active_side(side: String) {
+    let val = match side.as_str() {
+        "left" => 1,
+        "right" => 2,
+        _ => 0,
+    };
+    crate::state::OVERLAY_ACTIVE_SIDE.store(val, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tauri::command]
 pub fn sync_overlay_position(app: AppHandle) {
     crate::services::sync_overlays(&app);
 }

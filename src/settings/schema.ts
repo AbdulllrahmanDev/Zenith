@@ -79,13 +79,20 @@ export const SETTINGS_SCHEMA = {
 	"zenith-notifications-muted-apps": strSetting("[]"),
 
 	// Overlays / Side HUDs
+	"zenith-overlays-work-mode": boolSetting(false),
+	"zenith-overlays-cycle-key": enumSetting(["alt", "tab", "shift", "space", "off"] as const, "alt"),
 	"zenith-volume-overlay-enabled": boolSetting(true),
+	"zenith-volume-overlay-side": enumSetting(["left", "right"] as const, "left"),
 	"zenith-volume-edge-enabled": boolSetting(true),
 	"zenith-brightness-overlay-enabled": boolSetting(true),
+	"zenith-brightness-overlay-side": enumSetting(["left", "right"] as const, "right"),
 	"zenith-brightness-edge-enabled": boolSetting(true),
 	"zenith-keyboard-overlay-enabled": boolSetting(true),
+	"zenith-keyboard-overlay-side": enumSetting(["left", "right"] as const, "right"),
 	"zenith-mic-overlay-enabled": boolSetting(true),
+	"zenith-mic-overlay-side": enumSetting(["left", "right"] as const, "left"),
 	"zenith-warmth-overlay-enabled": boolSetting(true),
+	"zenith-warmth-overlay-side": enumSetting(["left", "right"] as const, "right"),
 
 	// Dock
 	"zenith-dock-enabled": boolSetting(false),

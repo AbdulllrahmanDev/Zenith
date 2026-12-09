@@ -117,7 +117,14 @@ export function useSettings() {
 	const [shelfPersist, setShelfPersist] = useState(
 		() => localStorage.getItem("zenith-shelf-persist") === "true"
 	);
+	const overlaysWorkMode = useSetting("zenith-overlays-work-mode");
+	const overlaysCycleKey = useSetting("zenith-overlays-cycle-key");
 	const volumeOverlayEnabled = useSetting("zenith-volume-overlay-enabled");
+	const volumeOverlaySide = useSetting("zenith-volume-overlay-side");
+	const brightnessOverlaySide = useSetting("zenith-brightness-overlay-side");
+	const micOverlaySide = useSetting("zenith-mic-overlay-side");
+	const warmthOverlaySide = useSetting("zenith-warmth-overlay-side");
+	const keyboardOverlaySide = useSetting("zenith-keyboard-overlay-side");
 	const volumeEdgeEnabled = useSetting("zenith-volume-edge-enabled");
 	const brightnessOverlayEnabled = useSetting("zenith-brightness-overlay-enabled");
 	const brightnessEdgeEnabled = useSetting("zenith-brightness-edge-enabled");
@@ -1508,6 +1515,34 @@ export function useSettings() {
 		saveSetting("zenith-media-layout", layout);
 	};
 
+	const toggleOverlaysWorkMode = () => {
+		saveSetting("zenith-overlays-work-mode", String(!overlaysWorkMode));
+	};
+
+	const setOverlaysCycleKey = (val: "alt" | "tab" | "shift" | "space" | "off") => {
+		saveSetting("zenith-overlays-cycle-key", val);
+	};
+
+	const setVolumeOverlaySide = (side: "left" | "right") => {
+		saveSetting("zenith-volume-overlay-side", side);
+	};
+
+	const setBrightnessOverlaySide = (side: "left" | "right") => {
+		saveSetting("zenith-brightness-overlay-side", side);
+	};
+
+	const setMicOverlaySide = (side: "left" | "right") => {
+		saveSetting("zenith-mic-overlay-side", side);
+	};
+
+	const setWarmthOverlaySide = (side: "left" | "right") => {
+		saveSetting("zenith-warmth-overlay-side", side);
+	};
+
+	const setKeyboardOverlaySide = (side: "left" | "right") => {
+		saveSetting("zenith-keyboard-overlay-side", side);
+	};
+
 	const toggleVolumeOverlay = () => {
 		const next = !volumeOverlayEnabled;
 		saveSetting("zenith-volume-overlay-enabled", String(next));
@@ -2632,6 +2667,20 @@ export function useSettings() {
 		handleRemoveDockExtraFolder,
 
 		// Overlays
+		overlaysWorkMode,
+		toggleOverlaysWorkMode,
+		overlaysCycleKey,
+		setOverlaysCycleKey,
+		volumeOverlaySide,
+		setVolumeOverlaySide,
+		brightnessOverlaySide,
+		setBrightnessOverlaySide,
+		micOverlaySide,
+		setMicOverlaySide,
+		warmthOverlaySide,
+		setWarmthOverlaySide,
+		keyboardOverlaySide,
+		setKeyboardOverlaySide,
 		volumeOverlayEnabled,
 		toggleVolumeOverlay,
 		volumeEdgeEnabled,

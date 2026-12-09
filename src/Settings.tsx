@@ -556,6 +556,20 @@ function SettingsApp() {
 						<OverlaysTab
 							dockEnabled={settings.dockEnabled}
 							dockPosition={settings.dockPosition}
+							overlaysWorkMode={settings.overlaysWorkMode}
+							toggleOverlaysWorkMode={settings.toggleOverlaysWorkMode}
+							overlaysCycleKey={settings.overlaysCycleKey}
+							setOverlaysCycleKey={settings.setOverlaysCycleKey}
+							volumeOverlaySide={settings.volumeOverlaySide}
+							setVolumeOverlaySide={settings.setVolumeOverlaySide}
+							brightnessOverlaySide={settings.brightnessOverlaySide}
+							setBrightnessOverlaySide={settings.setBrightnessOverlaySide}
+							micOverlaySide={settings.micOverlaySide}
+							setMicOverlaySide={settings.setMicOverlaySide}
+							warmthOverlaySide={settings.warmthOverlaySide}
+							setWarmthOverlaySide={settings.setWarmthOverlaySide}
+							keyboardOverlaySide={settings.keyboardOverlaySide}
+							setKeyboardOverlaySide={settings.setKeyboardOverlaySide}
 							volumeOverlayEnabled={settings.volumeOverlayEnabled}
 							toggleVolumeOverlay={settings.toggleVolumeOverlay}
 							volumeEdgeEnabled={settings.volumeEdgeEnabled}

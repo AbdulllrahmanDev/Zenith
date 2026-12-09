@@ -854,3 +854,25 @@ body,
 		sans-serif;
 	line-height: 1;
 }
+
+.overlay-side-left .volume-notch,
+.overlay-side-left .brightness-notch,
+.overlay-side-left .mic-notch,
+.overlay-side-left .warmth-notch,
+.overlay-side-left .keyboard-notch,
+.volume-notch-wrapper.overlay-side-left > .edge-surface {
+	border-radius: 0 18px 18px 0;
+}
+
+.overlay-side-right .volume-notch,
+.overlay-side-right .brightness-notch,
+.overlay-side-right .mic-notch,
+.overlay-side-right .warmth-notch,
+.overlay-side-right .keyboard-notch,
+.volume-notch-wrapper.overlay-side-right > .edge-surface {
+	border-radius: 18px 0 0 18px;
+}
+
+.volume-notch-wrapper.overlay-side-right {
+	flex-direction: row-reverse;
+}

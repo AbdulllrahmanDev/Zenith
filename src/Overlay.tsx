@@ -194,7 +194,8 @@ function VolumeNotch({
 	mixerExpanded,
 	onMixerExpandedChange,
 	canSwitchToMic,
-	onSwitchToMic
+	onSwitchToMic,
+	side = "left"
 }: {
 	volume: number;
 	isMuted: boolean;
@@ -203,6 +204,7 @@ function VolumeNotch({
 	onMixerExpandedChange: (expanded: boolean) => void;
 	canSwitchToMic?: boolean;
 	onSwitchToMic?: () => void;
+	side?: "left" | "right";
 }) {
 	const { t, dir } = useI18n();
 	const percentage = Math.round(volume * 100);
@@ -385,8 +387,8 @@ function VolumeNotch({
 
 	return (
 		<motion.div
-			className="volume-notch-wrapper"
-			style={{ transformOrigin: "left center" }}
+			className={`volume-notch-wrapper overlay-side-${side}`}
+			style={{ transformOrigin: `${side} center` }}
 			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={
@@ -411,7 +413,7 @@ function VolumeNotch({
 			}
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
-			<EdgeSurface edge="left" />
+			<EdgeSurface edge={side} />
 			<motion.div
 				ref={shellRef}
 				className="volume-notch"
@@ -548,12 +550,14 @@ function BrightnessNotch({
 	brightness,
 	onBrightnessChange,
 	canSwitchToWarmth,
-	onSwitchToWarmth
+	onSwitchToWarmth,
+	side = "right"
 }: {
 	brightness: number;
 	onBrightnessChange: (val: number) => void;
 	canSwitchToWarmth?: boolean;
 	onSwitchToWarmth?: () => void;
+	side?: "left" | "right";
 }) {
 	const { t } = useI18n();
 	const barRef = useRef<HTMLDivElement>(null);
@@ -580,8 +584,8 @@ function BrightnessNotch({
 
 	return (
 		<motion.div
-			className="brightness-notch-wrapper"
-			style={{ transformOrigin: "right center" }}
+			className={`brightness-notch-wrapper overlay-side-${side}`}
+			style={{ transformOrigin: `${side} center` }}
 			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={{
@@ -595,7 +599,7 @@ function BrightnessNotch({
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
 			<div className="brightness-notch">
-				<EdgeSurface edge="right" />
+				<EdgeSurface edge={side} />
 				<motion.div
 					className="brightness-notch-content-group"
 					initial={{ opacity: 0, x: 10 }}
@@ -648,7 +652,8 @@ function MicNotch({
 	onMicVolumeChange,
 	onMicMuteToggle,
 	canSwitchToVolume,
-	onSwitchToVolume
+	onSwitchToVolume,
+	side = "left"
 }: {
 	volume: number;
 	isMuted: boolean;
@@ -656,6 +661,7 @@ function MicNotch({
 	onMicMuteToggle: () => void;
 	canSwitchToVolume?: boolean;
 	onSwitchToVolume?: () => void;
+	side?: "left" | "right";
 }) {
 	const { t } = useI18n();
 	const percentage = Math.round(volume * 100);
@@ -693,8 +699,8 @@ function MicNotch({
 
 	return (
 		<motion.div
-			className="mic-notch-wrapper"
-			style={{ transformOrigin: "left center" }}
+			className={`mic-notch-wrapper overlay-side-${side}`}
+			style={{ transformOrigin: `${side} center` }}
 			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={{
@@ -707,7 +713,7 @@ function MicNotch({
 			}}
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
-			<EdgeSurface edge="left" />
+			<EdgeSurface edge={side} />
 			<div className="mic-notch">
 				<motion.div
 					className="mic-notch-content-group"
@@ -785,13 +791,15 @@ function WarmthNotch({
 	onWarmthChange,
 	onWarmthToggle,
 	canSwitchToBrightness,
-	onSwitchToBrightness
+	onSwitchToBrightness,
+	side = "right"
 }: {
 	warmth: number;
 	onWarmthChange: (val: number) => void;
 	onWarmthToggle: () => void;
 	canSwitchToBrightness?: boolean;
 	onSwitchToBrightness?: () => void;
+	side?: "left" | "right";
 }) {
 	const { t } = useI18n();
 	const barRef = useRef<HTMLDivElement>(null);
@@ -829,8 +837,8 @@ function WarmthNotch({
 
 	return (
 		<motion.div
-			className="warmth-notch-wrapper"
-			style={{ transformOrigin: "right center" }}
+			className={`warmth-notch-wrapper overlay-side-${side}`}
+			style={{ transformOrigin: `${side} center` }}
 			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={{
@@ -844,7 +852,7 @@ function WarmthNotch({
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
 			<div className="warmth-notch">
-				<EdgeSurface edge="right" />
+				<EdgeSurface edge={side} />
 				<motion.div
 					className="warmth-notch-content-group"
 					initial={{ opacity: 0, x: 10 }}
@@ -913,11 +921,11 @@ interface KeyboardHudState {
 	lang: string;
 }
 
-function KeyboardNotch({ state }: { state: KeyboardHudState }) {
+function KeyboardNotch({ state, side = "right" }: { state: KeyboardHudState; side?: "left" | "right" }) {
 	return (
 		<motion.div
-			className="keyboard-notch-wrapper"
-			style={{ transformOrigin: "right center" }}
+			className={`keyboard-notch-wrapper overlay-side-${side}`}
+			style={{ transformOrigin: `${side} center` }}
 			initial={{ scaleX: 0, scaleY: 0.6, opacity: 0, filter: "blur(10px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={{
@@ -931,7 +939,7 @@ function KeyboardNotch({ state }: { state: KeyboardHudState }) {
 			transition={{ type: "spring", stiffness: 480, damping: 28, mass: 0.65 }}
 		>
 			<div className="keyboard-notch">
-				<EdgeSurface edge="right" />
+				<EdgeSurface edge={side} />
 				<motion.div
 					className="keyboard-notch-content-group"
 					initial={{ opacity: 0, x: 8 }}
@@ -1076,12 +1084,59 @@ function OverlayApp() {
 	const warmthOverlayEnabled = useSetting("zenith-warmth-overlay-enabled");
 	const dockEnabled = useSetting("zenith-dock-enabled");
 	const dockPosition = useSetting("zenith-dock-position");
+	const volumeSide = useSetting("zenith-volume-overlay-side");
+	const brightnessSide = useSetting("zenith-brightness-overlay-side");
+	const micSide = useSetting("zenith-mic-overlay-side");
+	const warmthSide = useSetting("zenith-warmth-overlay-side");
+	const keyboardSide = useSetting("zenith-keyboard-overlay-side");
 	const dockBlocksLeft = dockEnabled && dockPosition === "left";
 	const dockBlocksRight = dockEnabled && dockPosition === "right";
-	const effectiveVolumeOverlay = volumeOverlayEnabled && !dockBlocksLeft;
-	const effectiveMicOverlay = micOverlayEnabled && !dockBlocksLeft;
-	const effectiveBrightnessOverlay = brightnessOverlayEnabled && !dockBlocksRight;
-	const effectiveWarmthOverlay = warmthOverlayEnabled && !dockBlocksRight;
+	const effectiveVolumeOverlay =
+		volumeOverlayEnabled && !(volumeSide === "left" ? dockBlocksLeft : dockBlocksRight);
+	const effectiveMicOverlay =
+		micOverlayEnabled && !(micSide === "left" ? dockBlocksLeft : dockBlocksRight);
+	const effectiveBrightnessOverlay =
+		brightnessOverlayEnabled && !(brightnessSide === "left" ? dockBlocksLeft : dockBlocksRight);
+	const effectiveWarmthOverlay =
+		warmthOverlayEnabled && !(warmthSide === "left" ? dockBlocksLeft : dockBlocksRight);
+	const effectiveKeyboardOverlay =
+		keyboardOverlayEnabled && !(keyboardSide === "left" ? dockBlocksLeft : dockBlocksRight);
+
+	type SideHudMode = "volume" | "mic" | "brightness" | "warmth";
+	const leftOverlays = useMemo<SideHudMode[]>(() => {
+		const list: SideHudMode[] = [];
+		if (effectiveVolumeOverlay && volumeSide === "left") list.push("volume");
+		if (effectiveMicOverlay && micSide === "left") list.push("mic");
+		if (effectiveBrightnessOverlay && brightnessSide === "left") list.push("brightness");
+		if (effectiveWarmthOverlay && warmthSide === "left") list.push("warmth");
+		return list;
+	}, [
+		effectiveVolumeOverlay,
+		volumeSide,
+		effectiveMicOverlay,
+		micSide,
+		effectiveBrightnessOverlay,
+		brightnessSide,
+		effectiveWarmthOverlay,
+		warmthSide
+	]);
+	const rightOverlays = useMemo<SideHudMode[]>(() => {
+		const list: SideHudMode[] = [];
+		if (effectiveBrightnessOverlay && brightnessSide === "right") list.push("brightness");
+		if (effectiveWarmthOverlay && warmthSide === "right") list.push("warmth");
+		if (effectiveVolumeOverlay && volumeSide === "right") list.push("volume");
+		if (effectiveMicOverlay && micSide === "right") list.push("mic");
+		return list;
+	}, [
+		effectiveBrightnessOverlay,
+		brightnessSide,
+		effectiveWarmthOverlay,
+		warmthSide,
+		effectiveVolumeOverlay,
+		volumeSide,
+		effectiveMicOverlay,
+		micSide
+	]);
 	const [keyboardHud, setKeyboardHud] = useState<KeyboardHudState>({
 		kind: "layout",
 		active: true,
@@ -1223,20 +1278,17 @@ function OverlayApp() {
 
 		const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
 			if (splashActiveRef.current || converterLockRef.current) return;
-			const canShowLeft =
-				(effectiveVolumeOverlay && volumeEdgeEnabled) || effectiveMicOverlay;
-			if (!canShowLeft) return;
+			const edgePool = leftOverlays.filter((m) =>
+				m === "volume" ? volumeEdgeEnabled : m === "brightness" ? brightnessEdgeEnabled : true
+			);
+			if (edgePool.length === 0) return;
 			if (event.payload) {
-				setMode((prev) => {
-					if (prev === "mic" && effectiveMicOverlay) return "mic";
-					if (effectiveVolumeOverlay && volumeEdgeEnabled) return "volume";
-					return effectiveMicOverlay ? "mic" : prev;
-				});
+				setMode((prev) => (edgePool.includes(prev as SideHudMode) ? prev : edgePool[0]));
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 			} else {
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 				timeoutRef.current = setTimeout(
-					() => setMode((prev) => (prev === "volume" || prev === "mic" ? "idle" : prev)),
+					() => setMode((prev) => (leftOverlays.includes(prev as SideHudMode) ? "idle" : prev)),
 					mixerExpandedRef.current ? 700 : 1500
 				);
 			}
@@ -1253,27 +1305,24 @@ function OverlayApp() {
 
 		const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
 			if (splashActiveRef.current || converterLockRef.current) return;
-			const canShowRight =
-				(effectiveBrightnessOverlay && brightnessEdgeEnabled) || effectiveWarmthOverlay;
-			if (!canShowRight) return;
+			const edgePool = rightOverlays.filter((m) =>
+				m === "volume" ? volumeEdgeEnabled : m === "brightness" ? brightnessEdgeEnabled : true
+			);
+			if (edgePool.length === 0) return;
 			if (event.payload) {
-				setMode((prev) => {
-					if (prev === "warmth" && effectiveWarmthOverlay) return "warmth";
-					if (effectiveBrightnessOverlay && brightnessEdgeEnabled) return "brightness";
-					return effectiveWarmthOverlay ? "warmth" : prev;
-				});
+				setMode((prev) => (edgePool.includes(prev as SideHudMode) ? prev : edgePool[0]));
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 			} else {
 				if (timeoutRef.current) clearTimeout(timeoutRef.current);
 				timeoutRef.current = setTimeout(
-					() => setMode((prev) => (prev === "brightness" || prev === "warmth" ? "idle" : prev)),
+					() => setMode((prev) => (rightOverlays.includes(prev as SideHudMode) ? "idle" : prev)),
 					1500
 				);
 			}
 		});
 
 		const keyboardHudPromise = listen<KeyboardHudState>("keyboard-hud-change", (event) => {
-			if (splashActiveRef.current || converterLockRef.current || !keyboardOverlayEnabled) return;
+			if (splashActiveRef.current || converterLockRef.current || !effectiveKeyboardOverlay) return;
 			setKeyboardHud(event.payload);
 			setMode("keyboard");
 			resetHideTimeout(1400);
@@ -1363,9 +1412,11 @@ function OverlayApp() {
 		volumeEdgeEnabled,
 		effectiveBrightnessOverlay,
 		brightnessEdgeEnabled,
-		keyboardOverlayEnabled,
+		effectiveKeyboardOverlay,
 		effectiveMicOverlay,
 		effectiveWarmthOverlay,
+		leftOverlays,
+		rightOverlays,
 		mouseRadialEnabled,
 		resetHideTimeout
 	]);
@@ -1537,7 +1588,48 @@ function OverlayApp() {
 		handleWarmthChange(next);
 	}, [warmth, handleWarmthChange]);
 
-	const isLeft = mode === "volume" || mode === "mic";
+	const currentSide: "left" | "right" =
+		mode === "volume"
+			? volumeSide
+			: mode === "brightness"
+				? brightnessSide
+				: mode === "mic"
+					? micSide
+					: mode === "warmth"
+						? warmthSide
+						: mode === "keyboard"
+							? keyboardSide
+							: "right";
+	const isLeft = currentSide === "left";
+	const sameSideOverlays = isLeft ? leftOverlays : rightOverlays;
+
+	const cycleCurrentSide = useCallback(() => {
+		if (sameSideOverlays.length <= 1) return;
+		const idx = sameSideOverlays.indexOf(mode as SideHudMode);
+		const next = sameSideOverlays[(idx + 1 + sameSideOverlays.length) % sameSideOverlays.length];
+		if (mixerExpandedRef.current) collapseMixer();
+		setMode(next);
+		resetHideTimeout();
+	}, [sameSideOverlays, mode, collapseMixer, resetHideTimeout]);
+
+	useEffect(() => {
+		const isSideHud = mode === "volume" || mode === "brightness" || mode === "mic" || mode === "warmth";
+		invoke("set_overlay_active_side", { side: isSideHud ? currentSide : "none" }).catch(() => {});
+	}, [mode, currentSide]);
+
+	useEffect(() => {
+		let unlisten: (() => void) | undefined;
+		listen("overlay-cycle", () => {
+			cycleCurrentSide();
+		})
+			.then((fn) => {
+				unlisten = fn;
+			})
+			.catch(() => {});
+		return () => {
+			unlisten?.();
+		};
+	}, [cycleCurrentSide]);
 
 	const sendOverlayRegion = useMemo(
 		() =>
@@ -1758,12 +1850,9 @@ function OverlayApp() {
 								onVolumeChange={handleVolumeChange}
 								mixerExpanded={mixerExpanded}
 								onMixerExpandedChange={handleMixerExpandedChange}
-								canSwitchToMic={effectiveMicOverlay}
-								onSwitchToMic={() => {
-									if (mixerExpandedRef.current) collapseMixer();
-									setMode("mic");
-									resetHideTimeout();
-								}}
+								side={volumeSide}
+								canSwitchToMic={sameSideOverlays.length > 1}
+								onSwitchToMic={cycleCurrentSide}
 								key="volume-island"
 							/>
 						)}
@@ -1773,11 +1862,9 @@ function OverlayApp() {
 								isMuted={micMuted}
 								onMicVolumeChange={handleMicVolumeChange}
 								onMicMuteToggle={handleMicMuteToggle}
-								canSwitchToVolume={effectiveVolumeOverlay}
-								onSwitchToVolume={() => {
-									setMode("volume");
-									resetHideTimeout();
-								}}
+								side={micSide}
+								canSwitchToVolume={sameSideOverlays.length > 1}
+								onSwitchToVolume={cycleCurrentSide}
 								key="mic-island"
 							/>
 						)}
@@ -1785,11 +1872,9 @@ function OverlayApp() {
 							<BrightnessNotch
 								brightness={brightness}
 								onBrightnessChange={handleBrightnessChange}
-								canSwitchToWarmth={effectiveWarmthOverlay}
-								onSwitchToWarmth={() => {
-									setMode("warmth");
-									resetHideTimeout();
-								}}
+								side={brightnessSide}
+								canSwitchToWarmth={sameSideOverlays.length > 1}
+								onSwitchToWarmth={cycleCurrentSide}
 								key="brightness-island"
 							/>
 						)}
@@ -1798,15 +1883,15 @@ function OverlayApp() {
 								warmth={warmth}
 								onWarmthChange={handleWarmthChange}
 								onWarmthToggle={handleWarmthToggle}
-								canSwitchToBrightness={effectiveBrightnessOverlay}
-								onSwitchToBrightness={() => {
-									setMode("brightness");
-									resetHideTimeout();
-								}}
+								side={warmthSide}
+								canSwitchToBrightness={sameSideOverlays.length > 1}
+								onSwitchToBrightness={cycleCurrentSide}
 								key="warmth-island"
 							/>
 						)}
-						{mode === "keyboard" && <KeyboardNotch state={keyboardHud} key="keyboard-island" />}
+						{mode === "keyboard" && (
+							<KeyboardNotch state={keyboardHud} side={keyboardSide} key="keyboard-island" />
+						)}
 					</AnimatePresence>
 				</div>
 			)}

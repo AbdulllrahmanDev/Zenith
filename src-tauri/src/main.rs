@@ -235,6 +235,7 @@ fn main() {
             launch_radial_item,
             set_splash_fullscreen,
             sync_overlay_position,
+            set_overlay_active_side,
             media_play_pause,
             media_next,
             media_previous,
