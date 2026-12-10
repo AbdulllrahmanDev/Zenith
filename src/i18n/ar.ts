@@ -770,6 +770,7 @@ export const ar: TranslationDict = {
 		navTasks: "المهام والملاحظات",
 		navAi: "الذكاء الاصطناعي",
 		navClipboard: "الحافظة",
+		navShare: "المشاركة",
 		systemTray: "منطقة الإعلام",
 		notificationsBtnTitle: "الإشعارات: نقرة يسار للوحة النوتش، نقرة يمين لمركز إجراءات ويندوز",
 		zenithSettings: "إعدادات Zenith",

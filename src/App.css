@@ -3927,3 +3927,11 @@ img {
 .notification-notch-countdown.is-paused {
 	opacity: 0.45;
 }
+
+.shelf-empty-actions {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}

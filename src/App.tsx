@@ -1103,21 +1103,30 @@ function App() {
 		}
 
 		const proceedWithStartup = () => {
+			let marked = false;
+			// Reveals the notch and tells Rust it may reserve the fixed-mode
+			// strip. The strip is never reserved before this, so a notch that
+			// cannot paint never leaves an empty gap at the top.
+			const markReady = () => {
+				if (marked) return;
+				marked = true;
+				setStartupAnimating(true);
+				setIsReady(true);
+				// WebView2 may only create its render child once shown, so
+				// refresh the drop targets.
+				invoke("setup_shelf_drop").catch(() => {});
+				invoke("notch_frontend_ready").catch(() => {});
+				setTimeout(() => {
+					setIsImpacted(true);
+					setIsExpanded(true);
+				}, 240);
+				setTimeout(() => setStartupAnimating(false), 4000);
+			};
 			const checkVisibility = async () => {
 				try {
 					const win = getCurrentWebviewWindow();
-					const visible = await win.isVisible();
-					if (visible) {
-						setStartupAnimating(true);
-						setIsReady(true);
-						// The window is shown here; WebView2 may only create its
-						// render child now, so refresh the drop targets.
-						invoke("setup_shelf_drop").catch(() => {});
-						setTimeout(() => {
-							setIsImpacted(true);
-							setIsExpanded(true);
-						}, 240);
-						setTimeout(() => setStartupAnimating(false), 4000);
+					if (await win.isVisible()) {
+						markReady();
 						return true;
 					}
 				} catch (e) {}
@@ -1130,7 +1139,11 @@ function App() {
 				if (await checkVisibility()) {
 					clearInterval(interval);
 				} else if (attempts > 20) {
+					// The window is shown late on slow machines or when the
+					// notch display was missing at launch. Never stay stuck
+					// unready: showing the notch also shows the window.
 					clearInterval(interval);
+					markReady();
 				}
 			}, 200);
 
@@ -1994,39 +2007,69 @@ function App() {
 		}
 	}, [onlineShareResult]);
 
-	const startOnlineShare = useCallback(async () => {
-		if (onlineShareLoading || shelfItemsRef.current.length === 0) return;
-		setOnlineShareLoading(true);
-		setOnlineShareError(null);
-		setOnlineShareStatus(t.notchUi.shelfOnlineSharePreparing);
-		try {
-			const payload = shelfItemsRef.current.map((item) => ({
-				path: item.type === "file" ? (item.path ?? null) : null,
-				name: item.name,
-				text: item.type === "text" ? (item.text ?? "") : null
-			}));
-			const res = await invoke<OnlineShareResult>("online_share_items", {
-				input: {
-					items: payload,
-					lang
+	const startOnlineShare = useCallback(
+		async (overrideItems?: ShelfItem[]) => {
+			const itemsToShare = overrideItems ?? shelfItemsRef.current;
+			const provider = localStorage.getItem("zenith-share-provider") || "tunnel";
+			if (onlineShareLoading || (itemsToShare.length === 0 && provider !== "tunnel")) return;
+			setOnlineShareLoading(true);
+			setOnlineShareError(null);
+			setOnlineShareStatus(t.notchUi.shelfOnlineSharePreparing);
+			try {
+				const payload = itemsToShare.map((item) => ({
+					path: item.type === "file" ? (item.path ?? null) : null,
+					name: item.name,
+					text: item.type === "text" ? (item.text ?? "") : null
+				}));
+				const res = await invoke<OnlineShareResult>("online_share_items", {
+					input: {
+						items: payload,
+						lang
+					}
+				});
+				setOnlineShareResult(res);
+				setOnlineShareStatus(null);
+				const autoCopy = localStorage.getItem("zenith-share-auto-copy") !== "false";
+				if (autoCopy) {
+					void writeText(res.url);
+					setOnlineShareCopied(true);
+					window.setTimeout(() => setOnlineShareCopied(false), 1800);
 				}
-			});
-			setOnlineShareResult(res);
-			setOnlineShareStatus(null);
-			const autoCopy = localStorage.getItem("zenith-share-auto-copy") !== "false";
-			if (autoCopy) {
-				void writeText(res.url);
-				setOnlineShareCopied(true);
-				window.setTimeout(() => setOnlineShareCopied(false), 1800);
+			} catch (e: any) {
+				const msg = typeof e === "string" ? e : t.notchUi.shelfOnlineShareError;
+				setOnlineShareError(msg);
+				setOnlineShareStatus(null);
+			} finally {
+				setOnlineShareLoading(false);
 			}
-		} catch (e) {
-			const msg = typeof e === "string" ? e : t.notchUi.shelfOnlineShareError;
-			setOnlineShareError(msg);
-			setOnlineShareStatus(null);
-		} finally {
-			setOnlineShareLoading(false);
+		},
+		[onlineShareLoading, lang, t.notchUi.shelfOnlineSharePreparing, t.notchUi.shelfOnlineShareError]
+	);
+
+	const pickAndStartOnlineShare = useCallback(async () => {
+		if (onlineShareLoading || lanDropLoading) return;
+		const provider = localStorage.getItem("zenith-share-provider") || "tunnel";
+		if (provider === "tunnel") {
+			await startOnlineShare([]);
+			return;
 		}
-	}, [onlineShareLoading, lang, t.notchUi.shelfOnlineSharePreparing, t.notchUi.shelfOnlineShareError]);
+		try {
+			const { open } = await import("@tauri-apps/plugin-dialog");
+			const selected = await open({ multiple: true });
+			const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
+			if (paths.length === 0) return;
+			addShelfItems(paths, "local");
+			const items: ShelfItem[] = paths.map((p) => ({
+				id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+				type: "file",
+				name: p.split("\\").pop()?.split("/").pop() || p,
+				path: p,
+				timestamp: Date.now(),
+				source: "local"
+			}));
+			await startOnlineShare(items);
+		} catch {}
+	}, [onlineShareLoading, lanDropLoading, startOnlineShare]);
 
 	useEffect(() => {
 		if (windowLabel !== "main") return;
@@ -4272,6 +4315,7 @@ function App() {
 			list.push({ id: "automations", label: t.automationsPanel.title });
 		}
 		if (settingsClipboardEnabled) list.push({ id: "clipboard", label: nu.navClipboard });
+		list.push({ id: "shelf", label: nu.navShare });
 		return list;
 	}, [
 		showFixedWings,
@@ -4285,7 +4329,8 @@ function App() {
 		nu.navPrayer,
 		nu.navTasks,
 		nu.navAi,
-		nu.navClipboard
+		nu.navClipboard,
+		nu.navShare
 	]);
 
 	const handleNavSelect = useCallback((panel: NotchNavTabId) => {
@@ -4309,6 +4354,7 @@ function App() {
 		notchPanelMode === "ai-chat" ||
 		notchPanelMode === "automations" ||
 		notchPanelMode === "clipboard" ||
+		notchPanelMode === "shelf" ||
 		notchPanelMode === "translator" ||
 		(showAthanBanner && isOpen)
 			? 26
@@ -6344,18 +6390,36 @@ function App() {
 											) : shelfItems.length === 0 ? (
 												<div className="shelf-empty">
 													<span>{nu.shelfEmpty}</span>
-													<button
-														type="button"
-														className="shelf-landrop-trigger"
-														disabled={lanDropLoading}
-														onClick={(e) => {
-															e.stopPropagation();
-															void startLanDrop();
-														}}
-													>
-														<Wifi size={13} />
-														<span>{nu.shelfLanDropBtn}</span>
-													</button>
+													<div className="shelf-empty-actions">
+														<button
+															type="button"
+															className="shelf-landrop-trigger"
+															disabled={lanDropLoading || onlineShareLoading}
+															onClick={(e) => {
+																e.stopPropagation();
+																void startLanDrop();
+															}}
+														>
+															<Wifi size={13} />
+															<span>{nu.shelfLanDropBtn}</span>
+														</button>
+														<button
+															type="button"
+															className="shelf-landrop-trigger"
+															disabled={onlineShareLoading || lanDropLoading}
+															onClick={(e) => {
+																e.stopPropagation();
+																void pickAndStartOnlineShare();
+															}}
+														>
+															<Globe size={13} />
+															<span>
+																{onlineShareLoading
+																	? nu.shelfOnlineShareWorking
+																	: nu.shelfOnlineShareBtn}
+															</span>
+														</button>
+													</div>
 												</div>
 											) : (
 												<>

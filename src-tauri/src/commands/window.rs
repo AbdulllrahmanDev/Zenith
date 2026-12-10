@@ -360,6 +360,16 @@ pub async fn sync_appbar(app: AppHandle) {
     sync_overlays(&app);
 }
 
+/// The notch webview reports that it has rendered and is visible. Only now may
+/// fixed mode reserve the top strip (see `NOTCH_FRONTEND_READY`).
+#[tauri::command]
+pub async fn notch_frontend_ready(app: AppHandle) {
+    if !NOTCH_FRONTEND_READY.swap(true, Ordering::SeqCst) {
+        crate::diagnostics::record("notch_ready", "frontend reported ready");
+    }
+    crate::services::reconcile_main_appbar(&app);
+}
+
 #[tauri::command]
 pub async fn change_dock_mode(app: AppHandle, mode: String) {
     // A disabled dock keeps the new mode in settings (init_dock applies it on

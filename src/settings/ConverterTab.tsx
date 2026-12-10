@@ -9,7 +9,6 @@ import {
 	BookOpen,
 	Box,
 	Braces,
-	CheckCircle2,
 	ChevronDown,
 	ChevronUp,
 	Compass,
@@ -1638,7 +1637,26 @@ export function ConverterTab({
 					<div className="zn-core-banner-top">
 						<div className="zn-core-banner-info">
 							<div className="zn-core-status-icon ready">
-								<CheckCircle2 size={15} />
+								<svg
+									className="zn-core-verified-badge"
+									width="22"
+									height="22"
+									viewBox="0 0 24 24"
+									fill="none"
+									aria-hidden="true"
+								>
+									<path
+										d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"
+										fill="currentColor"
+									/>
+									<path
+										d="m9 12 2 2 4-4"
+										stroke="#ffffff"
+										strokeWidth="2.2"
+										strokeLinecap="round"
+										strokeLinejoin="round"
+									/>
+								</svg>
 							</div>
 							<div className="zn-core-text">
 								<div className="zn-core-title">

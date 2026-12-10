@@ -9,6 +9,10 @@ use tauri::{AppHandle, PhysicalPosition, PhysicalSize};
 
 pub static COMMAND_SENDER: OnceLock<Sender<SystemCommand>> = OnceLock::new();
 pub static MAIN_APPBAR_REGISTERED: AtomicBool = AtomicBool::new(false);
+/// Set once the notch webview reports that it has rendered. Until then the
+/// fixed-mode top strip is not reserved, so a notch that never paints (slow
+/// WebView2, missing monitor, JS failure) cannot leave an empty gap.
+pub static NOTCH_FRONTEND_READY: AtomicBool = AtomicBool::new(false);
 pub static DOCK_APPBAR_REGISTERED: AtomicBool = AtomicBool::new(false);
 pub static CURRENT_DOCK_OVERLAP: AtomicI32 = AtomicI32::new(-1);
 pub static CURRENT_NOTCH_OVERLAP: AtomicI32 = AtomicI32::new(-1);

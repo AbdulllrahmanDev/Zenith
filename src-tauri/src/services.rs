@@ -5333,7 +5333,14 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
                 ..Default::default()
             };
 
-            if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+            let frontend_ready = NOTCH_FRONTEND_READY.load(Ordering::Relaxed);
+            if !frontend_ready {
+                crate::diagnostics::record(
+                    "main_appbar",
+                    "deferred until the notch frontend reports ready",
+                );
+            }
+            if frontend_ready && !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
                 let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
                 let registered = SHAppBarMessage(ABM_NEW, &mut abd);
                 crate::diagnostics::record(
@@ -6457,6 +6464,34 @@ unsafe extern "system" fn display_monitor_proc(
 
 static WEBVIEWS_WATCHED_AT: OnceLock<Instant> = OnceLock::new();
 static RECOVERING_FROM_WEBVIEW_FAILURE: AtomicBool = AtomicBool::new(false);
+/// Marks a process started by the one automatic WebView2 startup retry.
+const WEBVIEW_RETRY_ENV: &str = "ZENITH_WEBVIEW_RETRY";
+
+fn show_webview_failure_message(arabic: bool) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
+    };
+    let (title, text) = if arabic {
+        (
+            "Zenith",
+            "تعذّر تشغيل محرك العرض (WebView2) بعد محاولتين، لذلك أُغلق Zenith وأُعيد شريط مهام ويندوز.\n\nجرّب إعادة تشغيل الجهاز، أو إصلاح Microsoft Edge WebView2 Runtime من الإعدادات > التطبيقات، ثم افتح Zenith مجدداً.",
+        )
+    } else {
+        (
+            "Zenith",
+            "Zenith could not start its display engine (WebView2) after two attempts, so it closed and restored the Windows taskbar.\n\nTry restarting your PC, or repair Microsoft Edge WebView2 Runtime from Settings > Apps, then open Zenith again.",
+        )
+    };
+    unsafe {
+        let _ = MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from(title),
+            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+        );
+    }
+}
 
 /// If a webview's browser or renderer process exits (crash, or killed), the
 /// notch and dock windows stay on screen with dead content. They also stop
@@ -6464,6 +6499,14 @@ static RECOVERING_FROM_WEBVIEW_FAILURE: AtomicBool = AtomicBool::new(false);
 /// windows under them. Zenith restarts itself when that happens.
 pub fn watch_webview_processes(app: &AppHandle) {
     let _ = WEBVIEWS_WATCHED_AT.set(Instant::now());
+    // A launch that survives the startup window no longer counts as a retry,
+    // so a later failure gets its own retry again.
+    if std::env::var_os(WEBVIEW_RETRY_ENV).is_some() {
+        tauri::async_runtime::spawn(async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            std::env::remove_var(WEBVIEW_RETRY_ENV);
+        });
+    }
     for (_, window) in app.webview_windows() {
         let handle = app.clone();
         let _ = window.with_webview(move |webview| unsafe {
@@ -6517,8 +6560,27 @@ fn recover_from_webview_failure(handle: &AppHandle) {
         // A webview that dies right after launch would die again after a
         // restart, so give the taskbar back and exit instead of looping.
         if started.is_some_and(|elapsed| elapsed < Duration::from_secs(30)) {
-            crate::diagnostics::record("webview_recovery", "startup failure; exiting safely");
-            crate::commands::restore_taskbar_and_exit(&handle);
+            // Right after an update the previous instance's WebView2 processes
+            // can still hold the user data folder, so retry once before
+            // giving up. The env var is inherited by the restarted process.
+            if std::env::var_os(WEBVIEW_RETRY_ENV).is_none() {
+                crate::diagnostics::record("webview_recovery", "startup failure; retrying once");
+                std::env::set_var(WEBVIEW_RETRY_ENV, "1");
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                crate::commands::restart_zenith(handle).await;
+            } else {
+                crate::diagnostics::record(
+                    "webview_recovery",
+                    "startup failure after retry; exiting with a message",
+                );
+                set_taskbar_visibility(true, true);
+                let arabic = get_setting_str(&handle, "zenith-language").as_deref() == Some("ar");
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    show_webview_failure_message(arabic)
+                })
+                .await;
+                crate::commands::restore_taskbar_and_exit(&handle);
+            }
         } else {
             crate::diagnostics::record("webview_recovery", "restarting Zenith");
             crate::commands::restart_zenith(handle).await;

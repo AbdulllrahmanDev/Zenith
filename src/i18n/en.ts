@@ -770,6 +770,7 @@ export const en = {
 		navTasks: "Tasks & Notes",
 		navAi: "AI Chat",
 		navClipboard: "Clipboard",
+		navShare: "Share",
 		systemTray: "System Tray",
 		notificationsBtnTitle: "Notifications: Left-click for Notch panel, Right-click for Windows Action Center",
 		zenithSettings: "Zenith Settings",

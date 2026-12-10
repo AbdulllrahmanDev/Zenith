@@ -5,6 +5,7 @@ import {
 	ClipboardList,
 	Home,
 	Moon,
+	Share2,
 	Workflow
 } from "lucide-react";
 import "./NotchNavBar.css";
@@ -16,7 +17,8 @@ export type NotchNavTabId =
 	| "tasks"
 	| "ai-chat"
 	| "automations"
-	| "clipboard";
+	| "clipboard"
+	| "shelf";
 
 export interface NotchNavItem {
 	id: NotchNavTabId;
@@ -51,6 +53,8 @@ function renderNavIcon(id: NotchNavTabId) {
 			return <Workflow size={14} strokeWidth={1.8} />;
 		case "clipboard":
 			return <ClipboardList size={14} strokeWidth={1.8} />;
+		case "shelf":
+			return <Share2 size={14} strokeWidth={1.8} />;
 	}
 }
 

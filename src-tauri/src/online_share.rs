@@ -441,10 +441,6 @@ async fn share_via_tunnel(
     items: Vec<LanDropFileInput>,
     lang: Option<String>,
 ) -> Result<OnlineShareResult, String> {
-    if items.is_empty() {
-        return Err("No items selected to share".to_string());
-    }
-
     stop_tunnel_process();
     let binary = ensure_cloudflared(&app).await?;
 

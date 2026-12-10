@@ -233,6 +233,12 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
             crate::translator::shutdown();
             crate::voice::shutdown();
             crate::lan_drop::shutdown();
+            // Child processes (cloudflared, local n8n) must not outlive this
+            // process while the installer replaces files.
+            crate::online_share::shutdown();
+            crate::automations::shutdown_local_n8n();
+            crate::side_huds::restore_screen_warmth();
+            crate::commands::set_keep_awake_native(false);
             crate::commands::release_appbars(&hook_handle);
             crate::utils::set_taskbar_visibility(true, true);
             crate::state::NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
